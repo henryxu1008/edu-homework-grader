@@ -23,6 +23,7 @@ from edu_grader_api.models import (
     Enrollment,
     GuardianConsentStatus,
     GradingPolicy,
+    GradingRun,
     Question,
     QuestionVersion,
     Role,
@@ -33,6 +34,7 @@ from edu_grader_api.models import (
     User,
     VersionStatus,
 )
+from edu_grader_api.services.grader import HttpGraderClient
 from edu_grader_api.settings import settings
 
 
@@ -775,3 +777,24 @@ def test_submit_replays_a_matching_idempotency_key(client: TestClient, session: 
     assert first.json() == retry.json()
     assert session.scalar(select(func.count(SubmissionReceipt.id))) == 1
     assert session.scalar(select(StudentAttempt.status)).value == "submitted"
+
+
+def test_grader_outage_creates_review_with_readable_public_feedback(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unavailable(*args, **kwargs):
+        raise TimeoutError("private upstream detail")
+
+    monkeypatch.setattr(HttpGraderClient, "grade", unavailable)
+    student, _, assignment, _, _ = published_assignment_for_student(session)
+    response = client.post(
+        f"/v1/student/assignments/{assignment.id}/submit",
+        headers=authorize(client, student) | {"Idempotency-Key": str(uuid4())},
+    )
+    assert response.status_code == 200
+    assert "private upstream detail" not in response.text
+    run = session.scalars(select(GradingRun)).one()
+    assert run.requires_review and run.review_tasks
+    assert run.evidence_json["feedback"] == [
+        {"type": "dependency", "message": "自动批改服务暂时不可用，已转交老师复核。"}
+    ]
