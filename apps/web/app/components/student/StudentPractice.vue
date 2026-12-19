@@ -64,7 +64,7 @@ onBeforeUnmount(() => controller.abort())
             {{ item.target.kind === 'variant' ? '练习变式题' : '练习同题' }}<ArrowRight :size="16" aria-hidden="true" />
           </NuxtLink>
           <button
-            v-else-if="['M1', 'E1', 'E4'].includes(item.question_type) || (item.question_type === 'M2' && item.can_check_math)"
+            v-else-if="item.can_check"
             class="button primary" type="button" :aria-expanded="active === item.item_id" :disabled="loading"
             @click="active = active === item.item_id ? null : item.item_id"
           >
@@ -72,7 +72,7 @@ onBeforeUnmount(() => controller.abort())
           </button>
           <NuxtLink class="button secondary" :to="questionLink(item)">回看原题</NuxtLink>
         </div>
-        <PracticeCheck v-if="!item.target && active === item.item_id" :item="item" />
+        <PracticeCheck v-if="!item.target && item.can_check && active === item.item_id" :item="item" />
       </article>
     </template>
   </section>

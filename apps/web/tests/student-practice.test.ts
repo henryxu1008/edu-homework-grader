@@ -9,7 +9,7 @@ import type { PracticeItem } from '../app/lib/student-api'
 const item: PracticeItem = {
   assignment_id: 'source', item_id: 'q1', assignment_title: '加法', position: 2,
   subject: 'mathematics', question_type: 'M1', prompt: '2 + 3 = ?', reading_material: null,
-  miss_count: 3, target: null
+  miss_count: 3, can_check: true, target: null
 }
 
 async function practice(items: PracticeItem[]) {
@@ -33,9 +33,9 @@ describe('student practice', () => {
   it('links assigned variants and repeats to the exact item and offers review only for unsupported types', async () => {
     const target = { assignment_id: 'followup', assignment_title: '巩固练习', position: 5, item_id: 'f1' }
     const { wrapper } = await practice([
-      { ...item, target: { ...target, kind: 'variant' } },
-      { ...item, item_id: 'q2', miss_count: 2, target: { ...target, kind: 'repeat', item_id: 'f2' } },
-      { ...item, item_id: 'q3', miss_count: 1, question_type: 'M2' }
+      { ...item, can_check: false, target: { ...target, kind: 'variant' } },
+      { ...item, item_id: 'q2', miss_count: 2, can_check: false, target: { ...target, kind: 'repeat', item_id: 'f2' } },
+      { ...item, item_id: 'q3', miss_count: 1, question_type: 'M2', can_check: false }
     ])
     const [variant, repeat, other] = wrapper.findAll('article')
     expect(variant.text()).toContain('优先练习')
@@ -48,6 +48,17 @@ describe('student practice', () => {
     expect(other.findAll('a')).toHaveLength(1)
     expect(other.get('a').attributes('href')).toBe('/student/assignments/source?item=q3')
     expect(wrapper.find('article button').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each(['E1', 'E4'])('keeps unsupported legacy %s questions available for review only', async (kind) => {
+    const { wrapper } = await practice([{
+      ...item, subject: 'english', question_type: kind, can_check: false
+    }])
+    const card = wrapper.get('article')
+    expect(card.get('a').attributes('href')).toBe('/student/assignments/source?item=q1')
+    expect(card.find('button').exists()).toBe(false)
+    expect(card.find('form').exists()).toBe(false)
     wrapper.unmount()
   })
 

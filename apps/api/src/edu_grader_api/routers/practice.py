@@ -22,7 +22,6 @@ from ..models import (
 )
 from ..services.assignments import (
     MathAnswerValidationError,
-    is_mathjson_item,
     normalize_answer_for_item,
 )
 from ..services.grader import HttpGraderClient
@@ -66,7 +65,7 @@ def check_practice_answer(
     # Recheck publication, eligibility and outstanding assignments at submission time.
     # An item id from a cached page must never authorize testing a pending assignment.
     items = get_practice_items(session, tenant_id=tenant_id, student_id=student_id)
-    if not any(row["item_id"] == str(item_id) and row["target"] is None for row in items):
+    if not any(row["item_id"] == str(item_id) and row["can_check"] for row in items):
         raise HTTPException(status_code=404, detail="resource not found")
     item = session.scalar(
         select(AssignmentItem)
@@ -79,10 +78,9 @@ def check_practice_answer(
             Enrollment.student_id == student_id,
             Assignment.status == AssignmentStatus.PUBLISHED,
             QuestionVersion.status == VersionStatus.PUBLISHED,
-            QuestionVersion.question_type.in_(("M1", "M2", "E1", "E4")),
         )
     )
-    if item is None or (item.question_version.question_type == "M2" and not is_mathjson_item(item)):
+    if item is None:
         raise HTTPException(status_code=404, detail="resource not found")
 
     version = item.question_version

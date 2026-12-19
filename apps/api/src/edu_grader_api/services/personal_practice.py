@@ -165,8 +165,18 @@ def _can_submit(item: Row) -> bool:
     )
 
 
+def _supports_self_check(question_type: str, policy_version: str | None) -> bool:
+    # Legacy E1@1 and E4@1 questions remain readable but have no automatic grader.
+    return question_type == "M1" or (question_type, policy_version) in {
+        ("M2", "2"),
+        ("E1", "2"),
+        ("E4", "2"),
+        ("E4", "3"),
+    }
+
+
 def get_practice_items(session: Session, *, tenant_id: UUID, student_id: UUID) -> list[dict]:
-    """Rank remaining mistakes. Only rows with no target are eligible for self-check."""
+    """Rank remaining mistakes and authorize self-checks without a formal target."""
     items = _visible_items(session, tenant_id, student_id)
     missed = _published_outcomes(session, items)
     if not any(missed.values()):
@@ -244,6 +254,8 @@ def get_practice_items(session: Session, *, tenant_id: UUID, student_id: UUID) -
             "question_type": item.question_type,
             "prompt": content[item.version_id].prompt,
             "reading_material": content[item.version_id].reading_material,
+            "can_check": target is None
+            and _supports_self_check(item.question_type, content[item.version_id].policy_version),
             "can_check_math": item.question_type == "M2"
             and content[item.version_id].policy_version == "2",
             "miss_count": count,

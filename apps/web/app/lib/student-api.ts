@@ -25,6 +25,7 @@ export interface PracticeItem extends PracticeLocation {
   prompt: string
   reading_material: string | null
   miss_count: number
+  can_check: boolean
   can_check_math?: boolean
   target: (PracticeLocation & { kind: 'variant' | 'repeat' }) | null
 }

@@ -118,6 +118,7 @@ def test_private_publication_no_grade_or_answer_leak(client, session):
                 "question_type": "M1",
                 "prompt": version.prompt,
                 "reading_material": None,
+                "can_check": True,
                 "can_check_math": False,
                 "miss_count": 1,
                 "target": None,
@@ -153,7 +154,9 @@ def test_same_version_across_classes_and_pending_results_cannot_be_tried(session
     repeat.assignment.due_at = utc_now() - timedelta(days=1)
     assert _list(session, student) == []
     repeat.assignment.submission_rule_json = {"allow_late": True}
-    assert _list(session, student)[0]["target"]["kind"] == "repeat"
+    row = _list(session, student)[0]
+    assert row["target"]["kind"] == "repeat"
+    assert row["can_check"] is False
     _grade(session, student, repeat.assignment, full=True, publish=False)
     assert _list(session, student) == []
 
@@ -257,7 +260,9 @@ def test_only_assigned_accepted_direct_variant_precedes_repeat_and_clears_source
     followup.assignment.status = AssignmentStatus.DRAFT
     assert _list(session, student)[0]["target"]["kind"] == "repeat"
     followup.assignment.status = AssignmentStatus.PUBLISHED
-    assert _list(session, student)[0]["target"] == {
+    row = _list(session, student)[0]
+    assert row["can_check"] is False
+    assert row["target"] == {
         "assignment_id": str(followup.assignment_id),
         "item_id": str(followup.id),
         "assignment_title": followup.assignment.title,
@@ -278,7 +283,9 @@ def test_math_editor_only_for_m2_policy_two(session, question_type, policy, expe
         question_type=question_type, policy_version=policy, json_schema={}
     )
     _grade(session, student, assignment)
-    assert _list(session, student)[0]["can_check_math"] is expected
+    row = _list(session, student)[0]
+    assert row["can_check_math"] is expected
+    assert row["can_check"] is (question_type == "M1" or expected)
 
 
 def test_bounded_list_uses_bulk_queries_without_answer_content(session):

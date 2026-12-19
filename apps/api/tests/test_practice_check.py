@@ -98,6 +98,60 @@ def test_self_check_is_private_and_never_changes_grades(
     assert result.json()["grading"][0]["score"] == 0
 
 
+@pytest.mark.parametrize(
+    ("kind", "policy", "supported"),
+    [
+        ("E1", "1", False),
+        ("E1", "2", True),
+        ("E4", "1", False),
+        ("E4", "2", True),
+        ("E4", "3", True),
+    ],
+)
+def test_english_self_check_eligibility_matches_submission(
+    session, client, monkeypatch, kind, policy, supported
+):
+    def english_assignment(session):
+        data = published_e4_assignment_for_student(session)
+        version = data[-1]
+        version.question_type = version.grading_policy.question_type = kind
+        version.grading_policy.policy_version = policy
+        if kind == "E1":
+            version.reading_material = None
+            version.rule_json = {"accepted_answers": ["late"]}
+        elif policy == "1":
+            version.rule_json = {"rubric": "Explain the delay."}
+        elif policy == "3":
+            point = version.rule_json["scoring_points"][0]
+            version.rule_json = {
+                "scoring_points": [point | {"subject": "", "alternatives": ["bridge closure"]}],
+                "max_score": 1,
+            }
+        session.commit()
+        return data
+
+    student, _, item = _mistake(session, client, english_assignment)
+    headers = authorize(client, student)
+    listing = client.get("/v1/student/practice", headers=headers)
+    assert listing.status_code == 200
+    (row,) = listing.json()["items"]
+    assert row["item_id"] == str(item.id)
+    assert row["target"] is None
+    assert row["can_check"] is supported
+    calls = []
+
+    def grade(self, question_type, rule, answer, *, policy_version=None):
+        calls.append((question_type, policy_version))
+        return GradeResult("auto_accepted", 1, {"max_score": 1}, "test")
+
+    monkeypatch.setattr(HttpGraderClient, "grade", grade)
+    response = client.post(
+        f"/v1/student/practice/{item.id}/check", json={"text": "late"}, headers=headers
+    )
+    assert response.status_code == (200 if supported else 404)
+    assert calls == ([(kind, policy)] if supported else [])
+
+
 def test_unpublished_unsupported_or_forged_self_checks_never_reach_grader(
     session, client, monkeypatch
 ):
