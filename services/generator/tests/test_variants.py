@@ -150,3 +150,61 @@ def test_local_variant_is_repeatable_and_solvable_without_echoing_source():
     assert candidate == provider.generate(request).candidates[0]
     assert request.avoid_prompts[0] not in candidate.prompt
     assert str(candidate.rule_json["expected"] + 7) in candidate.prompt
+
+
+@pytest.mark.parametrize(
+    ("kind", "policy"), [("M1", "1"), ("M2", "2"), ("E1", "2"), ("E4", "2")]
+)
+def test_variant_output_is_bound_to_the_plan_not_the_policy_catalog(kind, policy):
+    from openai.lib._pydantic import to_strict_json_schema
+    from edu_generator.contracts import ProviderCandidatePayload
+    from edu_generator.openai_provider import _configure_rule_schema
+
+    request = _request(
+        items=[
+            dict(question_type=kind, difficulty_band="standard", target_difficulty=0.5)
+        ],
+        teacher_constraint=variant_constraint(kind, None),
+        knowledge_point="selected skill",
+        policy_version="2026.07",
+    )
+    schema = to_strict_json_schema(ProviderCandidatePayload)
+    _configure_rule_schema(schema, request)
+    batch = schema["properties"]["candidates"]
+    assert batch["maxItems"] == batch["minItems"] == 1
+    props = schema["$defs"]["GeneratedCandidate"]["properties"]
+    assert props["policy_version"]["enum"] == [policy]
+    assert props["objective_revision_id"]["enum"] == [
+        str(request.objective_revision_id)
+    ]
+    assert props["knowledge_point"]["enum"] == ["selected skill"]
+    assert props["question_type"]["enum"] == [kind]
+    assert props["reading_material"]["type"] == ("string" if kind == "E4" else "null")
+    assert props["rule_json"]["additionalProperties"] is False
+    if kind.startswith("E"):
+        assert props["verification_assertions"] == {"type": "null"}
+    else:
+        checks = schema["$defs"]["VerificationAssertions"]["properties"]
+        assert checks["declared_max_score"]["enum"] == [1]
+        assert checks["final_answer_mathjson"]["type"] == (
+            "string" if kind == "M2" else "null"
+        )
+    if kind == "E4":
+        points = props["rule_json"]["properties"]["scoring_points"]
+        assert points["items"]["properties"]["evidence_phrases"]["maxItems"] == 1
+        assert points["maxItems"] == 2
+    if kind == "M1":
+        assert props["rule_json"]["properties"]["tolerance"]["enum"] == [0]
+
+
+def test_variant_schema_does_not_widen_production_model_policy():
+    from edu_generator.contracts import ProviderFailure
+
+    with pytest.raises(ProviderFailure) as err:
+        OpenAIResponsesProvider(
+            api_key="test",
+            model="gpt-6.2-sol",
+            base_url="https://api.openai.com/v1",
+            allowed_hosts=frozenset({"api.openai.com"}),
+        )
+    assert err.value.code == "provider_model_not_pinned"

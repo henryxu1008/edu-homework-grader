@@ -27,6 +27,7 @@ from edu_generator.openai_provider import OpenAIResponsesProvider
 ROOT = Path(__file__).resolve().parents[1]
 API = "https://api.openai.com/v1"
 MODEL = "gpt-5.4-mini-2026-03-17"
+ACCEPTANCE_MODELS = (MODEL, "gpt-6.2-sol", "gpt-6.1-terra", "gpt-5.5-2026-04-23")
 
 
 class WindowsTransport(httpx.BaseTransport):
@@ -60,6 +61,14 @@ class WindowsTransport(httpx.BaseTransport):
 
 
 class WindowsProvider(OpenAIResponsesProvider):
+    @staticmethod
+    def _validate_model_id(model: str) -> str:
+        # A local assessment can target a named official release without
+        # changing the deployed provider's immutable-snapshot policy.
+        if model not in ACCEPTANCE_MODELS:
+            raise ValueError("Unsupported acceptance release")
+        return model
+
     def _create_client(self):
         return openai.OpenAI(
             api_key=self.api_key,
@@ -169,11 +178,12 @@ def main():
     if not __debug__:
         raise RuntimeError("Acceptance requires Python assertions")
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", choices=ACCEPTANCE_MODELS, default=MODEL)
     parser.add_argument("--variants", nargs="+", choices=EXAMPLES)
     args = parser.parse_args()
     provider = WindowsProvider(
         api_key="authentication-managed-by-windows",
-        model=MODEL,
+        model=args.model,
         base_url=API,
         allowed_hosts=frozenset({"api.openai.com"}),
     )
@@ -185,7 +195,7 @@ def main():
             str(ROOT / "apps/api/tests/test_openai_generation_integration.py")
         )
         test["check_representative_batch"](provider)
-        print(f"{MODEL} M1 M2 E1 E4 contract passed")
+        print(f"{args.model} M1 M2 E1 E4 contract passed")
 
 
 if __name__ == "__main__":
