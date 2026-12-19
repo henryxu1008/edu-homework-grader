@@ -60,7 +60,7 @@ from .verification_budget import (
     VerificationDependencyTimeout,
 )
 
-VARIANT_CHECK_VERSION = "variant-checks-v1"
+VARIANT_CHECK_VERSION = "variant-checks-v2"
 VALIDATOR_VERSION = "verification-v8"
 RULESET_VERSION = "rules-v8"
 _SEMANTIC_CHUNK_SIZE = 128

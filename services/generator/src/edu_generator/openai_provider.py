@@ -16,7 +16,9 @@ from .contracts import (
 )
 from .model_snapshots import validate_immutable_openai_model_id
 from .prompt_templates import resolve_prompt_template
-from .variants import VARIANT_POLICIES, numeric_prompt_format
+from .english_variants import english_prompt_format
+from .numeric_forms import numeric_prompt_format
+from .variants import VARIANT_POLICIES
 
 
 class OpenAIResponsesProvider:
@@ -194,12 +196,18 @@ def _configure_rule_schema(schema: dict, request: GenerationRequest) -> None:
         del schema["$defs"]["VerificationAssertions"]
     if kind == "M1":
         properties["prompt"]["description"] = numeric_prompt_format(
-            request.knowledge_point
+            request.knowledge_point,
+            [item.difficulty_band for item in request.items],
+            request.avoid_prompts,
         )
         properties["rule_json"] = _closed_object(
             expected={"type": "number"}, tolerance={"type": "number", "enum": [0]}
         )
         return
+    if kind in {"E1", "E4"}:
+        properties["prompt"]["description"] = english_prompt_format(
+            kind, request.knowledge_point, request.requested_count
+        )
     if kind == "E1":
         properties["rule_json"] = _closed_object(
             accepted_answers={
@@ -230,6 +238,14 @@ def _configure_rule_schema(schema: dict, request: GenerationRequest) -> None:
             }
         )
         return
+    properties["prompt"]["description"] = (
+        "同批逐项变换运算结构和条件，避免仅换字母或数字。保留知识点。"
+        "同底数幂按正整数指数运算，使用 ^ 和 ×。除法只允许除以能整除各项系数的正整数。"
+        "不得出现分式或负指数。最终最简式最多三项。"
+        "周长题随难度改变边数和边长形式，只使用一个字母 x，"
+        "题干写成“一个四边形的各边长分别为 x+2、x+3、2x+1、x+1，其中 x>0。用最简整式表示周长。”"
+        "确保给定范围内始终能构成图形。不要输出编号。"
+    )
     term = {"$ref": "#/$defs/MathJsonTerm"}
     schema["$defs"]["MathJsonTerm"] = {
         "anyOf": [

@@ -241,8 +241,18 @@ def test_consistent_but_wrong_exponent_is_detected_in_the_variant_workflow():
         "解方程：2x+1=3",
         "若 x=2，化简：x+x。",
         "化简：x/2+x",
-        "化简：x*y",
-        "化简：x^3×y^2",
+        "化简：6x/2y",
+        "化简：6x/(-2)y",
+        "化简：6x/(-2)(y+1)",
+        "化简：6x÷0",
+        "化简：6x÷x",
+        "化简：(6x+1)÷3",
+        "化简：x^y",
+        "化简：x^2^3",
+        "化简：(2x+3y+1)^10",
+        "三角形的各边长分别为 x、y、x，其中 x>y>0，且 x=1。求周长。",
+        "三角形的各边长分别为 x、y、x，其中 x>0，且 y=z+1。求周长。",
+        "三角形的各边长分别为 x、x、x，其中 x>x>0。求周长。",
         "化简：x^-3*x^4",
         "化简：x^10000000",
         "化简：x**(2**300)",
@@ -286,3 +296,112 @@ def test_budget_exhaustion_propagates_to_the_production_wrapper(error):
 
     with pytest.raises(type(error)):
         verify_algebra(candidate("化简：x+x", "2x", ["Multiply", 2, "x"]), Exhausted())
+
+
+@pytest.mark.parametrize(
+    ("prompt", "text", "expected", "variables"),
+    [
+        ("化简：3b^2+2b-(3b^2-4b+5)", "6b-5", ["Add", ["Multiply", 6, "b"], -5], "b"),
+        ("化简：(6u - 9v + 12)÷3 - u + 2v", "u-v+4", ["Add", "u", ["Multiply", -1, "v"], 4], "uv"),
+        ("化简：(-3m^4)×(2m^2)", "-6m^6", ["Multiply", -6, ["Power", "m", 6]], "m"),
+        (
+            "化简：p^3×q^2×p^2×q^4",
+            "p^5q^6",
+            ["Multiply", ["Power", "p", 5], ["Power", "q", 6]],
+            "pq",
+        ),
+        ("化简：(-t)^4×t", "t^5", ["Power", "t", 5], "t"),
+        ("展开并合并同类项：r^3×(2r^5-3r^2)+3r^5", "2r^8", ["Multiply", 2, ["Power", "r", 8]], "r"),
+        (
+            "一个三角形的各边长分别为 x+2、x+3、x+4，其中 x>0。用最简整式表示周长。",
+            "3x+9",
+            ["Add", ["Multiply", 3, "x"], 9],
+            "x",
+        ),
+        (
+            "一个四边形的各边长分别为 2(a+1)、a+3、2a+1、a+2，其中 a>0。用最简整式表示周长。",
+            "6a+8",
+            ["Add", ["Multiply", 6, "a"], 8],
+            "a",
+        ),
+        (
+            "一个五边形的各边长分别为 x+y+2、x-y+2、x+1、y+1、x+1，其中 x>y>0。用最简整式表示周长。",
+            "4x+y+7",
+            ["Add", ["Multiply", 4, "x"], "y", 7],
+            "xy",
+        ),
+        (
+            "一个六边形的各边长分别为 t^2+t+1、t^2+2、2t^2+1、t+3、t^2+t+2、t^2+3，其中 t>0。用最简整式表示周长。",
+            "6t^2+3t+12",
+            ["Add", ["Multiply", 6, ["Power", "t", 2]], ["Multiply", 3, "t"], 12],
+            "t",
+        ),
+        (
+            "一个八边形的各边长分别为 a+2b、2a+b、3a-b、2(b+1)、a+3、2a-1、b+2、a+b，其中 a>1，且 b=a+1。用只含 a 的最简整式表示周长。",
+            "16a+12",
+            ["Add", ["Multiply", 16, "a"], 12],
+            "a",
+        ),
+        (
+            "化简：(-x)^3×2y^4×x",
+            "-2y^4*x^4",
+            ["Negate", ["Multiply", 2, ["Power", "x", 4], ["Power", "y", 4]]],
+            "xy",
+        ),
+        (
+            "三角形的各边长分别为 x^2-4x+5、x^2-4x+5、1，其中 x>0。求周长。",
+            "2x^2-8x+11",
+            ["Add", ["Multiply", 2, ["Power", "x", 2]], ["Multiply", -8, "x"], 11],
+            "x",
+        ),
+    ],
+)
+def test_extended_problems_and_matching_but_wrong_answers(prompt, text, expected, variables):
+    assert verify_algebra(candidate(prompt, text, expected, variables), LocalNormalizer()) is None
+    assert verify_algebra(candidate(prompt, "0", 0, variables), LocalNormalizer()) == WRONG
+
+
+@pytest.mark.parametrize(
+    ("prompt", "text", "expected"),
+    [
+        (
+            "三角形的各边长分别为 x、x、2，其中 x>0。求周长。",
+            "2x+2",
+            ["Add", ["Multiply", 2, "x"], 2],
+        ),
+        ("三角形的各边长分别为 x、x、2x，其中 x>0。求周长。", "4x", ["Multiply", 4, "x"]),
+        ("三角形的各边长分别为 x、y、x-y，其中 x>y>0。求周长。", "2x", ["Multiply", 2, "x"]),
+        (
+            "三角形的各边长分别为 x、x、x^2，其中 x>0。求周长。",
+            "x^2+2x",
+            ["Add", ["Power", "x", 2], ["Multiply", 2, "x"]],
+        ),
+        (
+            "三角形的各边长分别为 x、x、x^2-2x+1，其中 x>0。求周长。",
+            "x^2+1",
+            ["Add", ["Power", "x", 2], 1],
+        ),
+        (
+            "三角形的各边长分别为 x、y、x，其中 x>0，且 y=x+1。求周长。",
+            "3x+1",
+            ["Add", ["Multiply", 3, "x"], 1],
+        ),
+        ("化简：x^3×y^2", "x^3y^2", ["Multiply", "x", ["Power", "x", 2], ["Power", "y", 2]]),
+        ("化简：x^3×y^2", "x^3y^2", ["Multiply", ["Power", "x", 2], ["Power", "y", 3]]),
+        ("化简：x^3×y^2", "xx^2y^2", ["Multiply", ["Power", "x", 3], ["Power", "y", 2]]),
+        ("化简：(-x)^2×x", "-x^3", ["Negate", ["Power", "x", 3]]),
+    ],
+)
+def test_invalid_geometry_or_bad_products_are_blocked(prompt, text, expected):
+    assert verify_algebra(candidate(prompt, text, expected, "xy"), LocalNormalizer()) in {
+        WRONG,
+        UNKNOWN,
+    }
+
+
+def test_signed_integer_division_requires_a_simplified_text_answer():
+    row = candidate("化简：(6x-12)÷(-3)+3x", "x+4", ["Add", "x", 4])
+    assert verify_algebra(row, LocalNormalizer()) is None
+    for text in ("1x+4", "x+2+2", "x+4+", "x+4+0"):
+        row["verification_assertions"]["final_answer_text"] = text
+        assert verify_algebra(row, LocalNormalizer()) in {WRONG, UNKNOWN}
