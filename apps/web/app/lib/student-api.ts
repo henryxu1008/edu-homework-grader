@@ -12,6 +12,30 @@ export interface StudentAssignmentGroups {
   completed: StudentAssignment[]
 }
 
+export interface PracticeLocation {
+  assignment_id: string
+  item_id: string
+  assignment_title: string
+  position: number
+}
+
+export interface PracticeItem extends PracticeLocation {
+  subject: 'mathematics' | 'english'
+  question_type: string
+  prompt: string
+  reading_material: string | null
+  miss_count: number
+  can_check_math?: boolean
+  target: (PracticeLocation & { kind: 'variant' | 'repeat' }) | null
+}
+
+export interface PracticeResult {
+  outcome: 'correct' | 'retry' | 'review'
+  score: number
+  max_score: number
+  requires_review: boolean
+}
+
 export interface StudentItem {
   id: string
   position: number

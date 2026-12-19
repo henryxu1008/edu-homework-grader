@@ -495,6 +495,12 @@ onMounted(async () => {
     if (!mounted) return
     principal.value = identity
     detail.value = assignment
+    // Select only within this assignment. Restored conflicts must still take priority.
+    const requestedItem = route.query?.item
+    if (typeof requestedItem === 'string') {
+      const index = assignment.items.findIndex(item => item.id === requestedItem)
+      if (index >= 0) current.value = index
+    }
     loadCurrentItemEditor()
     await restoreAnswers()
     if (!mounted) return

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import AssignmentPage from '../app/pages/student/assignments/[assignmentId].vue'
 import '../app/assets/css/main.css'
-import { resetDraftDatabase } from '../app/lib/drafts'
+import { draftDatabase, resetDraftDatabase } from '../app/lib/drafts'
 
 function assignmentDetail(readingMaterial: string | null) {
   return {
@@ -86,6 +86,39 @@ describe('student assignment question rendering', () => {
 
   afterEach(async () => {
     await resetDraftDatabase()
+  })
+
+  it('opens the requested item with its saved answer and saves to that item only', async () => {
+    vi.stubGlobal('useRoute', () => ({ params: { assignmentId: 'assignment-1' }, query: { item: 'item-2' } }))
+    const first = assignmentDetail(null).items[0]
+    const wrapper = await mountAssignmentPage(null, undefined, undefined, {
+      items: [first, { ...first, id: 'item-2', position: 2, prompt: 'Second', answer: { format: 'text-v1', text: 'Saved' } }]
+    })
+    expect(wrapper.get('h2').text()).toBe('Second')
+    const input = wrapper.get<HTMLTextAreaElement>('textarea[aria-label="答案"]')
+    expect(input.element.value).toBe('Saved')
+    await input.setValue('Revised')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('已同步。'))
+    expect(requestedUrls.filter(url => url.includes('/answers/'))).toEqual(['/api/core/v1/student/attempts/attempt-1/answers/item-2'])
+    wrapper.unmount()
+  })
+
+  it('prioritises a pending draft conflict over a practice link to another question', async () => {
+    vi.stubGlobal('useRoute', () => ({ params: { assignmentId: 'assignment-1' }, query: { item: 'item-2' } }))
+    await draftDatabase.drafts.put({
+      tenantId: 'tenant-1', userId: 'student-1', attemptId: 'attempt-1', itemId: 'item-1',
+      status: 'conflict', version: 1, updatedAt: 1, answer: { format: 'text-v1', text: 'Local draft' },
+      serverVersion: 2, serverAnswer: { format: 'text-v1', text: 'Server' }
+    })
+    const first = assignmentDetail(null).items[0]
+    const wrapper = await mountAssignmentPage(null, undefined, undefined, {
+      items: [first, { ...first, id: 'item-2', position: 2, prompt: 'Second' }]
+    })
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="keep-local-answer"]').exists()).toBe(true))
+    expect(wrapper.get('h2').text()).toBe(first.prompt)
+    expect(wrapper.get<HTMLTextAreaElement>('textarea[aria-label="答案"]').element.value).toBe('Local draft')
+    expect(requestedUrls.some(url => url.includes('/answers/'))).toBe(false)
+    wrapper.unmount()
   })
 
   it('renders multiline reading material before the question prompt', async () => {

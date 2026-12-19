@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ArrowRight, BookOpen, CalendarClock, Calculator, Check, Inbox, RefreshCw } from '@lucide/vue'
 import StudentHeader from '../../components/student/StudentHeader.vue'
+import StudentPractice from '../../components/student/StudentPractice.vue'
 import { fetchStudentAssignments, formatDueTime, studentAssignmentStatusLabel, studentSubject, type StudentAssignment } from '../../lib/student-api'
 import { isAssignmentWritable, studentTaskAction, studentTaskGroup } from '../../lib/student-workflow'
 
@@ -89,6 +90,7 @@ onMounted(loadAssignments)
           </article>
         </section>
       </template>
+      <StudentPractice v-if="!loading && !error" />
     </main>
   </div>
 </template>

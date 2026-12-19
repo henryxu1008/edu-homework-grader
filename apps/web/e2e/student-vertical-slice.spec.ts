@@ -491,6 +491,35 @@ test('teacher turns a reviewed M1 mistake into an AI variant and assigns only th
     await expect(page.getByRole('link', { name: '返回班级成绩' })).toHaveAttribute('href', sourceLink)
   })
 
+  await test.step('Student self-checks a published mistake without modifying the graded work', async () => {
+    const student = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await establishStudentSession(student)
+      await student.goto('/student')
+      const practice = student.getByRole('region', { name: '我的错题' })
+      const mistake = practice.locator('article', { hasText: prompt })
+      await expect(mistake).toContainText('错 1 次')
+      await mistake.getByRole('button', { name: '立即试做' }).click()
+      const answer = mistake.getByLabel('试做答案', { exact: true })
+      await answer.fill('4')
+      await mistake.getByRole('button', { name: '检查答案' }).click()
+      await expect(mistake).toContainText('再试一次')
+      await answer.fill('5')
+      await mistake.getByRole('button', { name: '检查答案' }).click()
+      await expect(mistake).toContainText('回答正确')
+      await expect(mistake).toContainText('不计入正式成绩')
+      expect(await student.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      const unchanged = await assignmentDetail(request, source.id)
+      expect(unchanged.items).toEqual(original.items)
+      expect(unchanged.grading?.[0]?.score).toBe(0)
+      await mistake.getByRole('link', { name: '回看原题' }).click()
+      await expect(student).toHaveURL(`/student/assignments/${source.id}?item=${original.items[0]!.id}`)
+      await expect(student.getByLabel('答案', { exact: true })).toHaveValue('98765')
+    } finally {
+      await student.close()
+    }
+  })
+
   await test.step('Choose a G7 math objective and send only the plan and source references', async () => {
     await page.getByLabel('课程方案').selectOption({ label: 'E2E AI Generation Mathematics' })
     await page.getByLabel('年级').selectOption({ label: 'G7' })
@@ -574,6 +603,22 @@ test('teacher turns a reviewed M1 mistake into an AI variant and assigns only th
     expect(received.items).toMatchObject([{ question_version_id: variant.versionId, prompt: variant.prompt }])
     expect(received.grading).toBeUndefined()
     expect((await assignmentDetail(request, source.id)).items).toEqual(original.items)
+    const student = await browser.newPage()
+    try {
+      await establishStudentSession(student)
+      await student.goto('/student')
+      const practice = student.getByRole('region', { name: '我的错题' })
+      const mistake = practice.locator('article', { hasText: prompt })
+      await expect(mistake).toContainText('错题变式 · 巩固练习')
+      await expect(mistake.getByRole('button', { name: '立即试做' })).toHaveCount(0)
+      await mistake.getByRole('link', { name: '练习变式题' }).click()
+      await expect(student).toHaveURL(`/student/assignments/${followUp.id}?item=${received.items[0]!.id}`)
+      await expect(student.getByRole('heading', { name: variant.prompt })).toBeVisible()
+      await student.getByLabel('答案', { exact: true }).fill(String(variant.expected))
+      await expect(student.getByText('同步状态：已同步')).toBeVisible()
+    } finally {
+      await student.close()
+    }
   })
 })
 

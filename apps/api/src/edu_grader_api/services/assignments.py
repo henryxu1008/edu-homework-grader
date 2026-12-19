@@ -501,7 +501,7 @@ def save_answer(
         raise AssignmentAccessError()
     if not _is_correction_attempt(session, attempt.id):
         _enforce_assignment_deadline(attempt.assignment)
-    stored_answer = _normalize_answer_if_needed(
+    stored_answer = normalize_answer_for_item(
         item,
         answer_json,
         answer_normalizer or HttpGraderClient(settings.grader_base_url),
@@ -537,12 +537,12 @@ def save_answer(
     return answer
 
 
-def _normalize_answer_if_needed(
+def normalize_answer_for_item(
     item: AssignmentItem,
     answer_json: dict[str, object],
     answer_normalizer: MathAnswerNormalizer,
 ) -> dict[str, object]:
-    expected_format = "mathjson-v1" if _is_mathjson_item(item) else "text-v1"
+    expected_format = "mathjson-v1" if is_mathjson_item(item) else "text-v1"
     try:
         envelope = normalize_answer_envelope(answer_json, expected_format=expected_format)
     except AnswerEnvelopeValidationError as error:
@@ -565,10 +565,6 @@ def _normalize_answer_if_needed(
 
 
 def is_mathjson_item(item: AssignmentItem) -> bool:
-    return _is_mathjson_item(item)
-
-
-def _is_mathjson_item(item: AssignmentItem) -> bool:
     version = item.question_version
     return (
         version.question_type == "M2"
