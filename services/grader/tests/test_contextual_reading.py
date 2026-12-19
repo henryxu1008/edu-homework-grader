@@ -210,3 +210,42 @@ def test_date_offsets_refer_to_the_specific_source_action(parser):
     )
     dates = [r.context.time for r in observations]
     assert [material[s.start : s.end] for s in dates] == ["on Monday", "on Tuesday"]
+
+
+@pytest.mark.parametrize(
+    "answer, reversed_points",
+    [
+        ("On Monday, Mia gave Leo two books. On Tuesday, Leo gave Mia five books.", []),
+        ("On Tuesday, Leo gave Mia five books and on Monday, Mia gave Leo two books.", []),
+        ("On Monday, Leo gave Mia two books. On Tuesday, Leo gave Mia five books.", [0]),
+        ("On Monday, Mia gave Leo two books. On Tuesday, Mia gave Leo five books.", [1]),
+        ("On Monday, Mia gave Leo two books.", []),
+    ],
+)
+def test_reciprocal_actions_only_compare_the_corresponding_roles(parser, answer, reversed_points):
+    material = "On Monday, Mia gave Leo two books. On Tuesday, Leo gave Mia five books."
+    rule = rubric(
+        ("Monday", "two books", "a pair of books"),
+        ("Tuesday", "five books", "five volumes"),
+    )
+    req = request(material, "How many books were given on Monday and on Tuesday?", answer, rule)
+    result = joint_review(req, SIMILAR, Model(), parser)
+    assert [i for i, p in enumerate(result.points) if "role" in p.risks] == reversed_points
+    if "Tuesday" not in answer:
+        assert "ownership" in result.points[1].risks
+    elif not reversed_points:
+        assert all(not p.risks for p in result.points)
+
+
+def test_reciprocal_actions_align_coordinated_source_and_question_clauses(parser):
+    material = "On Monday, Mia gave Leo two books and on Tuesday, Leo gave Mia five books."
+    question = "How many books did Mia give Leo on Monday and how many did Leo give Mia on Tuesday?"
+    rule = rubric(
+        ("Monday", "two books", "a pair of books"),
+        ("Tuesday", "five books", "five volumes"),
+    )
+    req = request(material, question, material, rule)
+    assert all(not obs.risks for obs in parser.extract(req))
+    swapped = req.model_copy(update={"text": material.replace("Leo gave Mia", "Mia gave Leo")})
+    first, second = parser.extract(swapped)
+    assert not first.risks and "role" in second.risks

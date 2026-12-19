@@ -375,13 +375,26 @@ class ContextParser:
             raise ValueError("Unexpected English parser version")
         self.nlp = spacy.load("en_core_web_sm")
 
+    def _role_reference(self, ref: Doc | Span, subjects: list[str], subject: str) -> Doc | Span:
+        # A common question ("How many did each give?") applies to both.
+        # Separate reciprocal assertions joined in one sentence when each
+        # action has its own label, preserving case and grammatical subjects.
+        if sum(token.pos_ == "VERB" for token in ref) < 2:
+            return ref
+        parts = _clauses(ref.text, subjects)
+        matches = [c for c in parts if c.mentions(subject)]
+        if len(parts) > 1 and len(matches) == 1:
+            return self.nlp(matches[0].original, disable=["ner"])
+        return ref
+
     def extract(self, request: AssistanceRequest) -> list[Observation]:
         material = request.reading_material
         source = self.nlp(material)
         question, answer = self.nlp.pipe([request.prompt, request.text], disable=["ner"])
         focus = _focus(request.prompt)
         points = request.rule.scoring_points
-        clauses = _clauses(request.text, [_words(p.subject) for p in points])
+        subjects = [_words(p.subject) for p in points]
+        clauses = _clauses(request.text, subjects)
         observations = []
         for point in points:
             anchors = _locate(material, point.evidence_phrases[0])
@@ -434,14 +447,24 @@ class ContextParser:
             # Counts and modifiers belong to one assertion. Reuse E4's
             # attribution boundaries, without dropping the named actor for
             # syntactic role analysis.
-            claim = answer
+            claim = role_claim = answer
+            role_source, role_question = sentence, question
             if paired:
                 owned, error = _owned_fact(point, points, clauses)
-                if not error:
-                    claim = self.nlp(owned)
+                if error:
+                    # A missing or ambiguous assertion cannot supply roles
+                    # for this point. Never borrow the other point's action.
+                    observations.append(Observation(context, (*risks, "ownership")))
+                    continue
+                claim = self.nlp(owned)
+                subject = _words(point.subject)
+                original = next(c.original for c in clauses if c.mentions(subject))
+                role_claim = self.nlp(original, disable=["ner"])
+                role_source = self._role_reference(sentence, subjects, subject)
+                role_question = self._role_reference(question, subjects, subject)
             if (
-                _roles_changed(sentence, answer, focus, paired=paired)
-                or _roles_changed(question, answer, focus, paired=paired)
+                _roles_changed(role_source, role_claim, focus, paired=paired)
+                or _roles_changed(role_question, role_claim, focus, paired=paired)
                 or (not paired and _roles_changed(question, sentence, focus, paired=False))
             ):
                 risks.append("role")
