@@ -186,12 +186,30 @@ def _grounded_pairs(passage: str, subjects: list[str], phrases: list[str]) -> bo
         ):
             # Two lists joined by "respectively" pair by position.
             pairs = [frozenset((words[0], words[2])), frozenset((words[1], words[3]))]
-        elif len(words) == 4 and _JOIN.search(sentence, hits[1].end(), hits[2].start()):
-            # Each side of a conjunction must stand on its own. The evidence can
-            # precede its owner, including a time label at the end of a clause.
-            pairs = [frozenset(words[:2]), frozenset(words[2:])]
         else:
-            pairs = [frozenset(words)]
+            # Split only *between* complete anchors. A conjunction in an evidence
+            # phrase, or a time label like "before lunch", is part of the anchor.
+            groups = [[words[0]]]
+            for left, right in zip(hits, hits[1:]):
+                if _JOIN.search(sentence, left.end(), right.start()):
+                    groups.append([])
+                groups[-1].append(right.group())
+            pairs = []
+            pending = None
+            for group in groups:
+                values = frozenset(group)
+                if len(values) == 1:
+                    # Allow introductory commas ("On Friday, ...") and a
+                    # trailing time label. A repeated subject alone is context.
+                    if pending is not None and (pending in subjects) != (group[0] in subjects):
+                        pairs.append(frozenset((pending, group[0])))
+                        pending = None
+                    else:
+                        pending = group[0]
+                else:
+                    # Never pair across an intervening independent clause.
+                    pending = None
+                    pairs.append(values)
         if not expected.issuperset(pairs):
             return False
         found.update(pairs)

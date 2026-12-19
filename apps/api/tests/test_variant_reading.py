@@ -440,3 +440,32 @@ def test_ground_temporal_clauses_without_permitting_swapped_evidence(link):
     grader = LocalGrader()
     assert verify_reading(value, grader) == "variant_reading_inconsistent"
     assert not grader.calls
+
+
+@pytest.mark.parametrize(
+    "passage",
+    [
+        "Mia packed a red umbrella and Noah packed a blue umbrella before Noah left.",
+        "After Mia arrived, Mia packed a red umbrella while Noah packed a blue umbrella.",
+        "Mia packed a red umbrella, Noah packed a blue umbrella, and Mia took her red umbrella home.",
+        "Mia packed a red umbrella and Noah left before Noah packed a blue umbrella.",
+        "A red umbrella belonged to Mia, while a blue umbrella belonged to Noah, who waved at Mia.",
+    ],
+)
+def test_repeated_subjects_do_not_conflate_independent_clauses(passage):
+    assert verify_reading(_linked() | {"reading_material": passage}, LocalGrader()) is None
+
+
+@pytest.mark.parametrize(
+    "passage",
+    [
+        "Mia packed a red umbrella and Noah packed a blue umbrella before Noah took a red umbrella.",
+        "After Mia arrived, Mia packed a blue umbrella and Noah packed a red umbrella.",
+        "Mia left and Noah packed a blue umbrella before Noah left.",
+    ],
+)
+def test_repeated_subjects_do_not_mask_conflicts_or_missing_support(passage):
+    assert (
+        verify_reading(_linked() | {"reading_material": passage}, LocalGrader())
+        == "variant_reading_inconsistent"
+    )
