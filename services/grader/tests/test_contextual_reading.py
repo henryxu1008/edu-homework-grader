@@ -262,6 +262,13 @@ def test_reciprocal_actions_align_coordinated_source_and_question_clauses(parser
         ("The band stopped playing. As a result, the bell rope snapped.", True),
         ("The bell rope snapping caused the band to stop playing.", False),
         ("The bell rope snapping was caused by the band stopping.", True),
+        (
+            "The band stopped playing because the bell rope had snapped, which caused a crash.",
+            False,
+        ),
+        ("The band stopped playing. A loose roof tile caused a crash.", False),
+        ("The rope broke. The band stopping caused the crash.", True),
+        ("There was a crash. The band stopping caused the bell rope to snap.", True),
     ],
 )
 def test_causal_connector_direction(parser, answer, reversed_cause):
@@ -284,3 +291,13 @@ def test_coordinated_action_keeps_its_own_or_inherited_actor(parser, answer, exp
     rule = rubric(("Mia", "a red hat", "a red cap"), ("Leo", "a green scarf", "a green wrap"))
     req = request(material, "What did Mia and Leo each give their coach?", answer, rule)
     assert [i for i, obs in enumerate(parser.extract(req)) if "role" in obs.risks] == expected
+
+
+def test_do_supported_predicate_is_compared_even_with_ambiguous_part_of_speech(parser):
+    material = "The soccer team practiced in the gym because the field was muddy."
+    rule = rubric(("", "the field was muddy", "the pitch was wet"))
+    question = "Why did the soccer team practice in the gym?"
+    correct = request(material, question, "The muddy field made them practice in the gym.", rule)
+    wrong = request(material, question, "Practicing in the gym made the field muddy.", rule)
+    assert "context" not in parser.extract(correct)[0].risks
+    assert "context" in parser.extract(wrong)[0].risks

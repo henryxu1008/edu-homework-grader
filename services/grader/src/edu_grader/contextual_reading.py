@@ -15,6 +15,7 @@ from .reading_assistance import AssistanceRequest, ReadingPointEvidence, Risk, a
 from .reading_nli import Entailment
 
 if TYPE_CHECKING:
+    from spacy.pipeline import Lemmatizer
     from spacy.tokens import Doc, Span, Token
 
 
@@ -252,7 +253,7 @@ _LIMITS = re.compile(
 )
 _CAUSAL_LINK = re.compile(
     r"\b(?:(?P<reason>as\s+a\s+result\s+of|caused\s+by|resulted\s+from)"
-    r"|caused?|led to|resulted in|made|was the reason|as a result|therefore|only after)\b",
+    r"|caused?|led to|resulted in|made|was the reason|as a result|therefore)\b",
     re.IGNORECASE,
 )
 _SPATIAL = (
@@ -280,8 +281,47 @@ def _qualifier_changed(source: str, answer: str, focus: Focus) -> bool:
     return False
 
 
+def _effect_as_cause(
+    marker: Span, complement: bool, effect: set[str], lemmatizer: Lemmatizer
+) -> bool:
+    """Compare the question with the cause governed by this connector."""
+    head = marker[0]
+    if complement:
+        # In "X as a result of Y", Y is the cause, even if fronted.
+        cause = marker[-1]
+    elif head.lower_ in ("therefore", "as"):
+        # Discourse connectors refer back to the preceding assertion.
+        # Only consider its main predicate, never the whole answer prefix.
+        if not marker.start:
+            return False
+        previous = marker.doc[marker.start - 1].sent
+        root = previous.root
+        return root.i < marker.start and root.lemma_ in effect
+    else:
+        # For "X caused Y" the cause is the grammatical subject. A
+        # relative clause ("which caused ...") has its own subject.
+        cause = _actor(head)
+        if cause is None:
+            return False
+    if any(t.lemma_ in effect for t in cause.subtree):
+        return True
+    if cause.pos_ == "NOUN" and cause.lower_.endswith("ing"):
+        # A nominalized action ("the band stopping") may retain its
+        # surface form. Reuse the installed verb rules on an isolated token.
+        from spacy.tokens import Doc
+
+        action = Doc(cause.doc.vocab, words=[cause.text], pos=["VERB"])
+        return lemmatizer(action)[0].lemma_ in effect
+    return False
+
+
 def _possible_reversal(
-    question: Doc, source: Span, answer: Doc, verb: Token | None, focus: Focus
+    question: Doc,
+    source: Span,
+    answer: Doc,
+    verb: Token | None,
+    focus: Focus,
+    lemmatizer: Lemmatizer,
 ) -> bool:
     stated = _words(answer.text)
     original = _words(source.text)
@@ -305,20 +345,21 @@ def _possible_reversal(
     if focus in ("cause", "purpose"):
         # If the action in the question becomes the cause of the evidence in
         # the answer, even a copied evidence phrase can be misleading.
-        effect = {t.lemma_ for t in question if t.pos_ == "VERB"}
+        # A verb with a common noun reading (e.g. "practice") can be
+        # tagged NOUN even as the head of a do-supported question.
+        effect = {
+            t.lemma_
+            for t in question
+            if t.pos_ == "VERB"
+            or (t.dep_ == "ROOT" and any(c.dep_ == "aux" and c.lemma_ == "do" for c in t.children))
+        }
         if any(t.dep_ == "neg" and t.head.lemma_ in effect for t in answer) and not any(
             t.dep_ == "neg" for t in question
         ):
             return True
         for link in _CAUSAL_LINK.finditer(answer.text):
-            if link["reason"]:
-                # In "X as a result of Y" only the complement of "of"
-                # expresses the cause, even when it precedes X.
-                marker = answer.char_span(*link.span(), alignment_mode="expand")
-                if marker and any(t.lemma_ in effect for t in marker[-1].subtree):
-                    return True
-            elif any(t.lemma_ in effect for t in answer if t.idx < link.start()):
-                # "X caused Y" and "X. As a result, Y" put the cause first.
+            marker = answer.char_span(*link.span(), alignment_mode="expand")
+            if marker and _effect_as_cause(marker, bool(link["reason"]), effect, lemmatizer):
                 return True
         if "only after" in stated and "only after" not in original:
             return True
@@ -381,6 +422,7 @@ class ContextParser:
         if version("en-core-web-sm") != "3.8.0" or version("spacy") != "3.8.21":
             raise ValueError("Unexpected English parser version")
         self.nlp = spacy.load("en_core_web_sm")
+        self.lemmatizer = self.nlp.get_pipe("lemmatizer")
 
     def _role_reference(self, ref: Doc | Span, subjects: list[str], subject: str) -> Doc | Span:
         # A common question ("How many did each give?") applies to both.
@@ -484,7 +526,7 @@ class ContextParser:
                 _contains(_words(claim.text), ref) for ref in point.phrases
             ):
                 risks.append("quantity")
-            if _possible_reversal(question, sentence, claim, verb, focus):
+            if _possible_reversal(question, sentence, claim, verb, focus, self.lemmatizer):
                 risks.append("context")
             observations.append(Observation(context, tuple(risks)))
         return observations
