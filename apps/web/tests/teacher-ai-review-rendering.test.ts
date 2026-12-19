@@ -214,6 +214,66 @@ describe('teacher AI review rendering', () => {
     )
   })
 
+  it.each([
+    ['variant_math_incorrect', '参考答案与独立验算结果不一致', '重新列式'],
+    ['variant_math_unverified', '无法根据题干可靠验算', '保留位数和舍入方式'],
+    ['variant_reading_incomplete', '部分作答也能得满分', '原文依据和对应分值'],
+    ['variant_reading_unverified', '提问与评分结构', '每问需要几条证据'],
+    ['variant_reading_inconsistent', '示范答案与评分规则不一致', '证据短语、各项分值和总分'],
+    ['variant_target_mismatch', '知识点或作答方向', '要求学生回答的内容'],
+  ])('explains %s from current validation findings on a completed job', async (code, reason, advice) => {
+    mocks.fetchAiValidationRuns.mockResolvedValueOnce([{
+      ...blockedValidation, revision_number: 1,
+      findings: [{ code, severity: 'blocked', evidence: {}, remediation: 'Technical detail' }],
+    }])
+    const wrapper = await mountWorkspace()
+    const feedback = wrapper.get('[aria-label="变式题校验反馈"]').text()
+    expect(feedback).toContain('不能采纳')
+    expect(feedback).toContain(reason)
+    expect(feedback).toContain(advice)
+    expect(feedback).not.toContain(code)
+    expect(wrapper.find('[data-testid="accept-candidate"]').exists()).toBe(false)
+  })
+
+  it('summarizes only current blocked drafts without disabling valid siblings', async () => {
+    mocks.fetchAiGenerationDrafts.mockResolvedValueOnce([
+      warningE4Draft, { ...warningE4Draft, id: 'draft-2', ordinal: 2, revision_number: 2 },
+    ])
+    const finding = (code: string) => ({ code, severity: 'blocked', evidence: {}, remediation: '' })
+    mocks.fetchAiValidationRuns.mockResolvedValueOnce([passedValidation]).mockResolvedValueOnce([{
+      ...blockedValidation, draft_id: 'draft-2',
+      findings: ['variant_reading_incomplete', 'variant_reading_incomplete', 'unknown-private-code'].map(finding),
+    }, {
+      ...blockedValidation, draft_id: 'draft-2', revision_number: 1,
+      findings: [finding('variant_target_mismatch')],
+    }])
+    const wrapper = await mountWorkspace()
+    const feedback = wrapper.get('[aria-label="变式题校验反馈"]')
+    expect(feedback.text()).toContain('其余候选题可以继续审核')
+    expect(feedback.findAll('li')).toHaveLength(1)
+    expect(feedback.text()).toContain('部分作答也能得满分')
+    expect(wrapper.text()).not.toContain('unknown-private-code')
+    expect(wrapper.get('[data-testid="accept-candidate"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('uses the same guidance for a blocked candidate and preserves the technical finding', () => {
+    const wrapper = mount(TeacherAiCandidateReview, { props: {
+      draft: warningE4Draft,
+      validation: {
+        ...blockedValidation, findings: [{
+          code: 'variant_reading_inconsistent', severity: 'blocked', evidence: {}, remediation: 'Technical detail',
+        }],
+      },
+    } })
+    const decision = wrapper.get('[data-testid="review-decision"]').text()
+    expect(decision).toContain('不能采纳')
+    expect(decision).toContain('示范答案与评分规则不一致')
+    expect(decision).toContain('证据短语、各项分值和总分')
+    expect(decision).not.toContain('Technical detail')
+    expect(wrapper.get('[data-testid="validation-finding"]').text()).toContain('variant_reading_inconsistent')
+    expect(wrapper.find('[data-testid="accept-candidate"]').exists()).toBe(false)
+  })
+
   it('renders E4 material and blocks acceptance until warning confirmation', async () => {
     const wrapper = mount(TeacherAiCandidateReview, {
       props: { draft: warningE4Draft, validation: warningValidation, busy: false },

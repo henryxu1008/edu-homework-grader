@@ -16,12 +16,14 @@ from .contracts import (
 )
 from .model_snapshots import validate_immutable_openai_model_id
 from .prompt_templates import resolve_prompt_template
+from .variants import VARIANT_POLICIES, numeric_prompt_format
 
 
 class OpenAIResponsesProvider:
     """OpenAI Responses adapter isolated from Core API business services."""
 
     provider_name = "openai"
+    _validate_model_id = staticmethod(validate_immutable_openai_model_id)
 
     def __init__(
         self,
@@ -41,7 +43,7 @@ class OpenAIResponsesProvider:
                 "provider_not_configured", "GENERATOR_OPENAI_MODEL is required"
             )
         try:
-            model = validate_immutable_openai_model_id(model)
+            model = self._validate_model_id(model)
         except ValueError as exc:
             raise ProviderFailure(
                 "provider_model_not_pinned",
@@ -141,11 +143,92 @@ class OpenAIResponsesProvider:
         )
 
 
+def _closed_object(**properties: dict) -> dict:
+    return {
+        "type": "object",
+        "properties": properties,
+        "additionalProperties": False,
+        "required": list(properties),
+    }
+
+
 def _configure_rule_schema(schema: dict, request: GenerationRequest) -> None:
-    """Constrain M2 variants to the Grader's MathJSON representation at generation time."""
+    """Bind routing and rule versions to the request, never a model guess."""
     properties = schema["$defs"]["GeneratedCandidate"]["properties"]
-    if not request.variant or request.items[0].question_type != "M2":
+    if not request.variant:
         properties["rule_json"] = {"type": "string"}
+        return
+    kind = request.items[0].question_type
+    schema["properties"]["candidates"].update(
+        minItems=request.requested_count, maxItems=request.requested_count
+    )
+    properties["objective_revision_id"] = {
+        "type": "string",
+        "enum": [str(request.objective_revision_id)],
+    }
+    properties["policy_version"] = {"type": "string", "enum": [VARIANT_POLICIES[kind]]}
+    properties["question_type"] = {"type": "string", "enum": [kind]}
+    if request.knowledge_point:
+        properties["knowledge_point"] = {
+            "type": "string",
+            "enum": [request.knowledge_point],
+        }
+    properties["reading_material"] = (
+        {"type": "string", "minLength": 1, "maxLength": 8000}
+        if kind == "E4"
+        else {"type": "null"}
+    )
+    if kind in {"M1", "M2"}:
+        properties["verification_assertions"] = {
+            "$ref": "#/$defs/VerificationAssertions"
+        }
+        assertions = schema["$defs"]["VerificationAssertions"]["properties"]
+        assertions["declared_max_score"] = {"type": "number", "enum": [1]}
+        assertions["final_answer_mathjson"] = (
+            {"type": "string", "minLength": 1, "maxLength": 1024}
+            if kind == "M2"
+            else {"type": "null"}
+        )
+    else:
+        properties["verification_assertions"] = {"type": "null"}
+        del schema["$defs"]["VerificationAssertions"]
+    if kind == "M1":
+        properties["prompt"]["description"] = numeric_prompt_format(
+            request.knowledge_point
+        )
+        properties["rule_json"] = _closed_object(
+            expected={"type": "number"}, tolerance={"type": "number", "enum": [0]}
+        )
+        return
+    if kind == "E1":
+        properties["rule_json"] = _closed_object(
+            accepted_answers={
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8,
+                "items": {"type": "string", "minLength": 1},
+            }
+        )
+        return
+    if kind == "E4":
+        point = _closed_object(
+            id={"type": "string", "minLength": 1, "maxLength": 40},
+            score={"type": "number", "enum": [0.5, 1]},
+            evidence_phrases={
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 1,
+                "items": {"type": "string", "minLength": 1},
+            },
+        )
+        properties["rule_json"] = _closed_object(
+            scoring_points={
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 2,
+                "items": point,
+            }
+        )
         return
     term = {"$ref": "#/$defs/MathJsonTerm"}
     schema["$defs"]["MathJsonTerm"] = {
@@ -155,8 +238,6 @@ def _configure_rule_schema(schema: dict, request: GenerationRequest) -> None:
             {"type": "array", "minItems": 2, "items": term},
         ]
     }
-    properties["policy_version"] = {"type": "string", "enum": ["2"]}
-    properties["question_type"] = {"type": "string", "enum": ["M2"]}
     properties["rule_json"] = {
         "type": "object",
         "description": (

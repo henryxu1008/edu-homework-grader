@@ -1,0 +1,282 @@
+from unittest.mock import Mock
+
+import pytest
+from edu_grader.english_dependencies import StaticSimilarity
+from edu_grader.english_orchestrator import NoopGrammarChecker, grade_english
+
+from edu_grader_api.services.questions import GradeResult
+from edu_grader_api.services.variant_reading import verify_reading
+from edu_grader_api.services.verification_budget import BudgetedGraderClient, VerificationBudget
+
+
+class LocalGrader:
+    """Use the real E4 orchestrator locally. High similarity must never bypass review."""
+
+    def __init__(self):
+        self.calls = []
+
+    def grade(self, question_type, rule_json, answer_json, *, policy_version=None):
+        assert answer_json["format"] == "text-v1"
+        result = grade_english(
+            {
+                "question_type": question_type,
+                "policy_version": policy_version,
+                "rule": rule_json,
+                "answer": {"answer": answer_json["text"]},
+            },
+            grammar_checker=NoopGrammarChecker(),
+            similarity=StaticSimilarity(0.99),
+        )
+        self.calls.append((answer_json["text"], result.decision, result.score))
+        return GradeResult(
+            decision=result.decision,
+            score=result.score,
+            evidence=result.model_dump(mode="json"),
+            grader_version="local-e4",
+        )
+
+
+def _point(*phrases, score=1, name="detail"):
+    return {"id": name, "score": score, "evidence_phrases": list(phrases)}
+
+
+def _comparison():
+    # E4-06-1, corrected by separating the two facts.
+    return {
+        "question_type": "E4",
+        "policy_version": "2",
+        "knowledge_point": "Compare two details",
+        "prompt": "What was different about the umbrellas?",
+        "reading_material": (
+            "Mia packed a red umbrella for the rainy walk. "
+            "Noah packed a blue umbrella for the sunny walk."
+        ),
+        "explanation": "Compare colors.\nFinal answer: Mia packed a red umbrella and Noah packed a blue umbrella.",
+        "rule_json": {
+            "scoring_points": [
+                _point("red umbrella", score=0.5, name="mia"),
+                _point("blue umbrella", score=0.5, name="noah"),
+            ]
+        },
+    }
+
+
+def test_two_sided_comparison_awards_partial_scores_on_the_whole_rule():
+    grader = LocalGrader()
+    candidate = _comparison()
+    assert verify_reading(candidate, grader) is None
+    assert grader.calls == [
+        ("Mia packed a red umbrella and Noah packed a blue umbrella.", "needs_review", 1),
+        ("red umbrella", "needs_review", 0.5),
+        ("blue umbrella", "needs_review", 0.5),
+    ]
+
+
+def test_real_comparison_grouped_as_alternatives_is_rejected_only_for_new_variants():
+    candidate = _comparison()
+    rule = {"scoring_points": [_point("red umbrella", "blue umbrella")]}
+    candidate["rule_json"] = rule
+    grader = LocalGrader()
+    assert verify_reading(candidate, grader) == "variant_reading_incomplete"
+    assert not grader.calls
+    old = grader.grade(
+        "E4", rule, {"format": "text-v1", "text": "red umbrella"}, policy_version="2"
+    )
+    assert (old.decision, old.score) == ("needs_review", 1)
+
+
+@pytest.mark.parametrize(
+    ("topic", "question"),
+    [
+        ("Compare two details", "What did Mia pack?"),
+        ("Change over time", "What happened in the library?"),
+        ("Reading", "What changed between Tuesday and Friday?"),
+        ("Reading", "What was different about the umbrellas?"),
+        ("阅读", "比较两人的雨伞有何不同？"),
+    ],
+)
+def test_both_objective_and_question_can_require_multiple_facts(topic, question):
+    candidate = _comparison() | {"knowledge_point": topic, "prompt": question}
+    candidate["rule_json"] = {"scoring_points": [_point("red umbrella")]}
+    assert verify_reading(candidate, LocalGrader()) == "variant_reading_incomplete"
+
+
+def test_sequence_does_not_accept_the_given_action_as_answer():
+    # E4-03-2. The old rubric gave a full point for repeating the question.
+    candidate = {
+        "question_type": "E4",
+        "policy_version": "2",
+        "knowledge_point": "Sequence of events",
+        "prompt": "What happened immediately before Omar turned off the lamp?",
+        "reading_material": (
+            "Omar sat beside his bed and finished reading his comic book. "
+            "Then he turned off the lamp and placed the comic on the nightstand."
+        ),
+        "explanation": "Read the preceding step. Final answer: He finished reading his comic.",
+        "rule_json": {
+            "scoring_points": [_point("finished reading his comic", "turned off the lamp")]
+        },
+    }
+    grader = LocalGrader()
+    assert verify_reading(candidate, grader) == "variant_reading_incomplete"
+    candidate["rule_json"] = {"scoring_points": [_point("turned off the lamp")]}
+    echoed = candidate | {"explanation": "Final answer: He turned off the lamp."}
+    assert verify_reading(echoed, grader) == "variant_reading_inconsistent"
+    echoed["rule_json"] = {"scoring_points": [_point("he turned off the lamp")]}
+    assert verify_reading(echoed, grader) == "variant_reading_inconsistent"
+    assert not grader.calls
+    candidate["rule_json"] = {"scoring_points": [_point("finished reading his comic")]}
+    assert verify_reading(candidate, grader) is None
+    assert grader.calls == [("He finished reading his comic.", "needs_review", 1)]
+
+
+def test_sequence_question_cannot_substitute_a_different_name_for_the_passage_actor():
+    # E4-03-1. Even an individually valid answer and phrase cannot fix the wrong name.
+    candidate = {
+        "question_type": "E4",
+        "policy_version": "2",
+        "knowledge_point": "Sequence of events",
+        "prompt": "What happened immediately after Nina tied her shoelaces?",
+        "reading_material": (
+            "Mina sat on a park bench and tied her shoelaces before the race began. "
+            "Then she stood up from the bench and joined the other runners at the starting line."
+        ),
+        "explanation": "Final answer: She stood up from the bench.",
+        "rule_json": {"scoring_points": [_point("stood up from the bench")]},
+    }
+    grader = LocalGrader()
+    assert verify_reading(candidate, grader) == "variant_reading_inconsistent"
+    candidate["prompt"] = "What happened immediately after Mina tied her shoelaces?"
+    assert verify_reading(candidate, grader) is None
+
+
+def test_negative_evidence_cannot_also_cover_the_positive_time_point():
+    # E4-05-1. The word "no" by itself does not make independent scoring anchors.
+    candidate = _comparison() | {
+        "prompt": "What changed between Tuesday and Friday?",
+        "knowledge_point": "Change over time",
+        "reading_material": (
+            "On Tuesday there was a quiet reading corner. On Friday there was no quiet reading corner."
+        ),
+        "explanation": "Final answer: A quiet reading corner on Tuesday, no quiet reading corner on Friday.",
+        "rule_json": {
+            "scoring_points": [
+                _point("quiet reading corner", name="before", score=0.5),
+                _point("no quiet reading corner", name="after", score=0.5),
+            ]
+        },
+    }
+    grader = LocalGrader()
+    assert verify_reading(candidate, grader) == "variant_reading_inconsistent"
+    assert not grader.calls
+
+
+def test_correct_location_example_tolerates_whitespace_case_and_terminal_punctuation():
+    # E4-04-2.
+    candidate = {
+        "question_type": "E4",
+        "policy_version": "2",
+        "knowledge_point": "Location detail",
+        "prompt": "Where did Jordan find the blue glue?",
+        "reading_material": (
+            "He checked the shelves by the sink. That was where he finally saw the glue bottle."
+        ),
+        "explanation": "The last sentence refers back to the shelves.\nFinal answer: On the shelves by the sink.",
+        "rule_json": {"scoring_points": [_point("THE shelves   by the sink!")]},
+    }
+    assert verify_reading(candidate, LocalGrader()) is None
+
+
+def test_full_but_unscorable_model_answer_requires_a_better_example_not_a_grader_change():
+    candidate = _comparison()
+    paraphrase = "Mia’s umbrella was red, and Noah’s umbrella was blue."
+    candidate["explanation"] = "Compare the colors. Final answer: " + paraphrase
+    grader = LocalGrader()
+    result = grader.grade(
+        "E4", candidate["rule_json"], {"format": "text-v1", "text": paraphrase}, policy_version="2"
+    )
+    assert (result.decision, result.score) == ("needs_review", 0)
+    assert verify_reading(candidate, grader) == "variant_reading_inconsistent"
+
+
+@pytest.mark.parametrize(
+    "example",
+    ["", "Compare the colors.", "Final answer:  ", "Final answer: red\nFinal answer: blue"],
+)
+def test_missing_or_ambiguous_example_is_incomplete(example):
+    assert (
+        verify_reading(_comparison() | {"explanation": example}, LocalGrader())
+        == "variant_reading_incomplete"
+    )
+
+
+def test_anchors_must_be_independent_and_grounded_in_the_passage():
+    candidate = _comparison()
+    candidate["rule_json"]["scoring_points"][1]["evidence_phrases"] = ["umbrella"]
+    assert verify_reading(candidate, LocalGrader()) == "variant_reading_inconsistent"
+    candidate = _comparison()
+    candidate["reading_material"] = "Mia packed a red umbrella. Noah packed a blue umbrellaStand."
+    assert verify_reading(candidate, LocalGrader()) == "variant_reading_inconsistent"
+
+
+@pytest.mark.parametrize(
+    ("decision", "score", "evidence"),
+    [
+        ("auto_accepted", 1, {}),
+        ("needs_review", True, {}),
+        ("needs_review", float("nan"), {}),
+        ("needs_review", float("inf"), {}),
+        ("needs_review", 0, {"feedback": [{"type": "dependency"}]}),
+        ("needs_review", 1, {"requires_review": False}),
+        ("needs_review", 1, {"max_score": 2}),
+    ],
+)
+def test_invalid_or_degraded_grader_response_is_unverified(decision, score, evidence):
+    grader = Mock()
+    grader.grade.return_value = GradeResult(decision, score, evidence, "test")
+    assert verify_reading(_comparison(), grader) == "variant_reading_unverified"
+    assert grader.grade.call_count == 1
+
+
+@pytest.mark.parametrize("score", [False, 0, -1, 0.4, 1, float("nan"), float("inf")])
+def test_invalid_rubric_cannot_trigger_grading(score):
+    candidate = _comparison()
+    candidate["rule_json"]["scoring_points"][0]["score"] = score
+    grader = LocalGrader()
+    assert verify_reading(candidate, grader) == "variant_reading_incomplete"
+    assert not grader.calls
+
+
+@pytest.mark.parametrize(("score", "calls"), [(0.5, 1), (1, 2)])
+def test_probe_rejects_too_little_for_full_answers_or_too_much_for_half_answers(score, calls):
+    grader = Mock()
+    grader.grade.return_value = GradeResult("needs_review", score, {}, "test")
+    assert verify_reading(_comparison(), grader) == "variant_reading_inconsistent"
+    assert grader.grade.call_count == calls
+
+
+def test_existing_timeout_budget_stops_further_probes():
+    clock = iter([0, 0, 0, 2])
+    budget = VerificationBudget(total_seconds=1, clock=lambda: next(clock))
+    grader = LocalGrader()
+    assert (
+        verify_reading(_comparison(), BudgetedGraderClient(grader, budget))
+        == "variant_reading_unverified"
+    )
+    assert budget.terminal
+    assert len(grader.calls) == 1
+
+
+def test_probes_are_bounded_even_if_the_candidate_tries_to_add_more_points():
+    candidate = _comparison()
+    facts = [f"item {i}" for i in range(6)]
+    candidate["reading_material"] = ", ".join(facts)
+    candidate["explanation"] = "Final answer: " + ", ".join(facts)
+    points = [_point(fact, name=fact, score=1 / 6) for fact in facts]
+    candidate["rule_json"]["scoring_points"] = points
+    grader = LocalGrader()
+    assert verify_reading(candidate, grader) is None
+    assert len(grader.calls) == 7
+    points.append(_point("item 7", score=1 / 7))
+    assert verify_reading(candidate, grader) == "variant_reading_incomplete"
+    assert len(grader.calls) == 7

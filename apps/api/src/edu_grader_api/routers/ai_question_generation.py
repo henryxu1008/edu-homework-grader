@@ -976,7 +976,7 @@ _CANDIDATE_REJECTION_CODES = frozenset(
 
 
 def _job_failure_summary(job: GenerationJob) -> list[str]:
-    if job.failure_code != "candidate_validation_failed":
+    if job.failure_code != "candidate_validation_failed" and job.status.value != "partially_failed":
         return []
     summary: list[str] = []
     for attempt in sorted(job.attempts, key=lambda item: item.attempt_number):

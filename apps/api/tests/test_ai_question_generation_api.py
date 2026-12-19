@@ -445,6 +445,7 @@ def test_list_jobs_exposes_safe_rule_diagnostics_for_partially_failed_job(
     assert response.status_code == 200
     item = next(item for item in response.json()["items"] if item["id"] == str(job.id))
     assert item["failure_code"] is None
+    assert item["failure_summary"] == ["policy_rule_invalid"]
     assert item["failure_details"] == [{"path": "/accepted_answers", "keyword": "required"}]
 
 

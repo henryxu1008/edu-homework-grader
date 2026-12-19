@@ -33,21 +33,24 @@ class FakeGenerationProvider:
             question_type = item.question_type
             stable_value = self._stable_value(request, ordinal, source)
             rule_json = _rule_for(question_type, stable_value)
+            prompt = f"{request.subject} {question_type} practice item {stable_value}."
+            explanation = f"Generated for {request.grade} using objective practice. Final answer: {stable_value}"
+            if source and question_type == "M1":
+                prompt = f"Calculate: {stable_value + 7} - 7."
+            if source and question_type == "M2":
+                prompt = f"化简：3x+{stable_value}-3x"
+                rule_json = {"expected": stable_value, "variables": ["x"]}
+            if source and question_type == "E4":
+                prompt = f"What did the student give in exercise {stable_value}?"
+                explanation = "See the passage. Final answer: A complete response."
             candidates.append(
                 {
                     "objective_revision_id": str(request.objective_revision_id),
                     "question_type": question_type,
                     "policy_version": _default_policy_version_for(question_type),
-                    "prompt": (
-                        f"A shelf held {stable_value + 7} books. Seven were borrowed. How many remain?"
-                        if source and question_type == "M1"
-                        else f"{request.subject} {question_type} practice item {stable_value}."
-                    ),
+                    "prompt": prompt,
                     "rule_json": rule_json,
-                    "explanation": (
-                        f"Generated for {request.grade} using objective practice. "
-                        f"Final answer: {stable_value}"
-                    ),
+                    "explanation": explanation,
                     "knowledge_point": request.knowledge_point
                     or f"{request.subject} objective practice",
                     "difficulty": item.target_difficulty,

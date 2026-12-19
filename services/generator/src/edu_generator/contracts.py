@@ -10,6 +10,8 @@ from edu_grader_processor_policy import (
 )
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from .variants import VARIANT_POLICIES
+
 
 QuestionType = Literal["M1", "M2", "E1", "E2", "E3", "E4"]
 DifficultyBand = Literal["foundation", "standard", "stretch"]
@@ -58,6 +60,7 @@ class GenerationRequest(BaseModel):
     def _validate_variant_source(self) -> "GenerationRequest":
         if self.variant and (
             not self.avoid_prompts
+            or self.items[0].question_type not in VARIANT_POLICIES
             or len({item.question_type for item in self.items}) != 1
         ):
             raise ValueError("variants require one question type and a source prompt")

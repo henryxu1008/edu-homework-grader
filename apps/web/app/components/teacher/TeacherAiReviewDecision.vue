@@ -2,12 +2,14 @@
 import { computed } from 'vue'
 
 import type { TeacherAiDraft, TeacherAiValidationRun } from '../../lib/teacher-ai-review'
+import { findingFeedback } from '../../lib/teacher-ai-review-presentation'
 
 const props = defineProps<{
   draft: TeacherAiDraft
   validation: TeacherAiValidationRun | null
 }>()
 
+const findings = computed(() => props.validation?.findings.map(findingFeedback) ?? [])
 const state = computed(() => {
   if (props.draft.teacher_state === 'accepted') return {
     heading: '已创建题库草稿', nextStep: '请前往题库测试并发布；学生尚未看到这道题。',
@@ -16,7 +18,7 @@ const state = computed(() => {
     heading: '已拒绝', nextStep: '该候选保留审核记录，不能再修改或接受。',
   }
   if (!props.validation || props.validation.status === 'blocked') return {
-    heading: '暂不能接受', nextStep: '请修改题目、重新生成或拒绝；阻断问题解决前不能创建草稿。',
+    heading: '暂不能接受', nextStep: '请修改题目、重新生成或拒绝。问题解决前不能采纳这道题。',
   }
   if (props.validation.status === 'warning') return {
     heading: '需要教师确认', nextStep: '阅读每条提醒后，勾选“我已阅读提醒”才能接受。',
@@ -30,9 +32,10 @@ const state = computed(() => {
     <p class="eyebrow">审核结论</p>
     <h2 data-testid="review-decision-heading">{{ state.heading }}</h2>
     <p data-testid="review-decision-next-step">{{ state.nextStep }}</p>
-    <ul v-if="validation?.findings.length">
-      <li v-for="finding in validation.findings" :key="finding.code">
-        <strong>{{ finding.code }}</strong>：{{ finding.remediation }}
+    <ul v-if="findings.length">
+      <li v-for="(finding, index) in findings" :key="index">
+        <strong>{{ finding.reason }}</strong>
+        <p>{{ finding.advice }}</p>
       </li>
     </ul>
   </section>

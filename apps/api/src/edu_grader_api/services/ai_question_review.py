@@ -31,7 +31,7 @@ from ..models import (
 from ..settings import settings
 from .budget_aware_verification import run_budget_aware_candidate_verification
 from .grader import HttpGraderClient
-from .question_verification import VerificationGraderClient
+from .question_verification import VARIANT_CHECK_VERSION, VerificationGraderClient
 from .questions import create_question
 
 
@@ -238,7 +238,10 @@ def accept_review_draft(
     latest_run = _latest_validation_run(session, draft=locked_draft, for_update=True)
     if latest_run is None:
         raise ReviewStateError("validation_missing")
-    if latest_run.draft_revision_id != current_revision.id:
+    if latest_run.draft_revision_id != current_revision.id or (
+        "variant_source" in locked_draft.job.distribution_json
+        and (latest_run.feature_summary_json or {}).get("variant_check") != VARIANT_CHECK_VERSION
+    ):
         raise ReviewStateError("validation_stale")
     if latest_run.status is ValidationRunStatus.BLOCKED:
         raise ReviewStateError("validation_blocked")
@@ -510,7 +513,10 @@ def _preflight_accept(
     latest_run = _latest_validation_run(session, draft=locked_draft, for_update=True)
     if latest_run is None:
         raise ReviewStateError("validation_missing")
-    if latest_run.draft_revision_id != current_revision.id:
+    if latest_run.draft_revision_id != current_revision.id or (
+        "variant_source" in locked_draft.job.distribution_json
+        and (latest_run.feature_summary_json or {}).get("variant_check") != VARIANT_CHECK_VERSION
+    ):
         raise ReviewStateError("validation_stale")
     if latest_run.status is ValidationRunStatus.BLOCKED:
         raise ReviewStateError("validation_blocked")

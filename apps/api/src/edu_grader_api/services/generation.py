@@ -19,7 +19,7 @@ from edu_generator.contracts import (
 )
 from edu_generator.prompt_templates import PromptTemplate, resolve_prompt_template
 from edu_generator.providers import GenerationProvider
-from edu_generator.variants import variant_constraint
+from edu_generator.variants import VARIANT_SCHEMA_VERSION, variant_constraint
 from edu_grader_processor_policy import (
     ProcessorPolicyError,
     assert_deidentified_payload,
@@ -786,6 +786,7 @@ def _request_summary(
             "fingerprint": template.fingerprint,
         },
         "requested_count": requested_count,
+        **({"variant_schema_version": VARIANT_SCHEMA_VERSION} if request.variant else {}),
         "avoid_prompt_count": len(request.avoid_prompts),
         "avoid_prompt_max_length": _AVOID_PROMPT_MAX_LENGTH,
     }

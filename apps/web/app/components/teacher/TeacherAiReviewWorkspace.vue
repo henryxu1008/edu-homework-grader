@@ -18,7 +18,7 @@ import {
   type TeacherAiValidationRun,
 } from '../../lib/teacher-ai-review'
 import { fetchCurrentPrincipal } from '../../lib/student-api'
-import { reviewPresentation } from '../../lib/teacher-ai-review-presentation'
+import { reviewPresentation, variantQualityIssues } from '../../lib/teacher-ai-review-presentation'
 import TeacherAiCandidateReview from './TeacherAiCandidateReview.vue'
 import TeacherAiJobList from './TeacherAiJobList.vue'
 import { variantRejection } from '../../lib/teacher-ai-variant'
@@ -66,7 +66,20 @@ let routeLoadGeneration = 0
 let selectionRefreshGeneration = 0
 
 const selectedJobId = computed(() => queryValue(route.query.job))
-const selectedVariantSource = computed(() => jobs.value.find(job => job.id === selectedJobId.value)?.variant_source)
+const selectedJob = computed(() => jobs.value.find(job => job.id === selectedJobId.value))
+const selectedVariantSource = computed(() => selectedJob.value?.variant_source)
+const variantIssues = computed(() => {
+  const codes = new Set<string>()
+  for (const draft of drafts.value) {
+    const run = validationByDraftId.value[draft.id]
+    if (!isPendingReview(draft) || run?.status !== 'blocked'
+      || run.revision_number !== draft.revision_number) continue
+    for (const finding of run.findings) {
+      if (finding.severity === 'blocked') codes.add(finding.code)
+    }
+  }
+  return [...codes].flatMap(code => variantQualityIssues.get(code) ?? [])
+})
 const selectedDraftId = computed(() => queryValue(route.query.draft))
 const selectedDraft = computed(() => drafts.value.find((draft) => draft.id === selectedDraftId.value) ?? null)
 const nextPendingDraft = computed(() => {
@@ -896,6 +909,16 @@ watch(selectedJobId, (jobId, previousJobId) => {
       </aside>
 
       <section class="card wide ai-review-workspace__review" aria-live="polite">
+        <section v-if="!loading && variantIssues.length" class="variant-issues" aria-label="变式题校验反馈">
+          <h2>未通过校验的变式题不能采纳</h2>
+          <p>以下问题仅涉及未通过的题目，其余候选题可以继续审核。</p>
+          <ul>
+            <li v-for="issue in variantIssues" :key="issue.reason">
+              <strong>{{ issue.reason }}</strong>
+              <p>{{ issue.advice }}</p>
+            </li>
+          </ul>
+        </section>
         <TeacherAiCandidateReview
           v-if="selectedDraft"
           :draft="selectedDraft"
@@ -942,7 +965,7 @@ watch(selectedJobId, (jobId, previousJobId) => {
             接受已选 {{ selectedBatchDraftIds.length }} 题为题库草稿
           </button>
         </section>
-        <p v-else-if="!loading">请选择要审核的候选题。</p>
+        <p v-else-if="!loading && !variantIssues.length">请选择要审核的候选题。</p>
       </section>
     </div>
   </section>
@@ -952,6 +975,10 @@ watch(selectedJobId, (jobId, previousJobId) => {
 .ai-review-workspace__grid { display: grid; gap: 20px; margin-top: 32px; }
 .ai-review-workspace__grid > * { min-width: 0; }
 .ai-review-workspace__grid > aside { align-self: start; }
+.variant-issues { padding: 16px; border: 1px solid #f0d6b0; border-radius: 14px; background: #fff9f0; overflow-wrap: anywhere; }
+.variant-issues h2 { font-size: 16px; color: #904515; }
+.variant-issues p { margin: 4px 0 0; color: var(--muted); line-height: 1.6; }
+.variant-issues li { border-top: 1px solid #f0dfc5; padding-top: 10px; }
 
 [data-testid='ai-review-lifecycle'] {
   display: flex;

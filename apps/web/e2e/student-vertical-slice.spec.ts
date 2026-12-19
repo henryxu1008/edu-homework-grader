@@ -531,7 +531,7 @@ test('teacher turns a reviewed M1 mistake into an AI variant and assigns only th
     await expect(page.getByTestId('ai-review-preview')).toContainText(candidatePrompt)
     const rule = JSON.parse(await page.getByLabel('评分规则 JSON').inputValue()) as { expected: number }
     // The offline provider returns this solvable problem only when it receives the source prompt.
-    expect(candidatePrompt).toContain(`A shelf held ${rule.expected + 7} books.`)
+    expect(candidatePrompt).toContain(`Calculate: ${rule.expected + 7} - 7.`)
     const draftId = new URL(page.url()).searchParams.get('draft')
     const accepted = waitForPost(page, `/ai-generated-questions/${draftId}/accept`)
     await page.getByTestId('accept-candidate').click()

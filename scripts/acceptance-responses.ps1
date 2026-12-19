@@ -4,7 +4,8 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $inputBody = [Console]::In.ReadToEnd()
 $payload = ConvertFrom-Json -InputObject $inputBody -Depth 80
-if ($payload.model -ne 'gpt-5.4-mini-2026-03-17' -or $payload.text.format.name -ne 'generated_question_candidates' -or $payload.tools) {
+$allowedModels = @('gpt-5.4-mini-2026-03-17', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-5.5-2026-04-23')
+if ($payload.model -cnotin $allowedModels -or $payload.store -isnot [bool] -or $payload.store -or $payload.text.format.name -ne 'generated_question_candidates' -or $payload.tools) {
     throw 'Unexpected acceptance request.'
 }
 $target = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'edu-homework-grader\openai-acceptance.dpapi'

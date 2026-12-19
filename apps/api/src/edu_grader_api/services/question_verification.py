@@ -51,12 +51,16 @@ from .objective_prerequisites import (
 )
 from .question_fingerprints import FINGERPRINT_VERSION, PromptFingerprints, fingerprint_prompt
 from .questions import GradeResult
+from .variant_numeric import verify_numeric
+from .variant_algebra import verify_algebra
+from .variant_reading import verify_reading
 from .verification_budget import (
     VerificationBudget,
     VerificationBudgetExceeded,
     VerificationDependencyTimeout,
 )
 
+VARIANT_CHECK_VERSION = "variant-checks-v1"
 VALIDATOR_VERSION = "verification-v8"
 RULESET_VERSION = "rules-v8"
 _SEMANTIC_CHUNK_SIZE = 128
@@ -473,8 +477,19 @@ def _evaluate_candidate(
         and not policy_errors
     ):
         findings.extend(_e3_findings(rule_json, policy_version, prompt, grader_client))
+    code = None
+    is_variant = "variant_source" in job.distribution_json
+    if is_variant and not policy_errors and not math_semantics_blocked:
+        code = _variant_check(candidate, revision.objective.knowledge_point, grader_client)
+        if code:
+            findings.append(
+                _blocked(code, {"version": VARIANT_CHECK_VERSION}, _VARIANT_REMEDIATION[code])
+            )
     if question_type == "E4" and isinstance(rule_json, dict) and not policy_errors:
-        findings.extend(_e4_findings(rule_json, policy_version, reading_material, grader_client))
+        if not is_variant or (not math_semantics_blocked and not code):
+            findings.extend(
+                _e4_findings(rule_json, policy_version, reading_material, grader_client)
+            )
     if question_type == "E1" and isinstance(rule_json, dict):
         findings.extend(_e1_findings(rule_json))
     return _CandidateEvaluation(
@@ -492,6 +507,45 @@ def _evaluate_candidate(
         objective_prerequisite_signal=objective_prerequisite_signal,
         math_semantics_signal=math_semantics_signal,
     )
+
+
+_VARIANT_REMEDIATION = {
+    "variant_math_unverified": "Use a supported arithmetic or algebra question and specify rounding when needed.",
+    "variant_math_incorrect": "Recompute the answer from the prompt and correct the rule and explanation.",
+    "variant_target_mismatch": "Match the selected knowledge point and the requested response direction.",
+    "variant_reading_incomplete": "Split the required facts into independently scored evidence.",
+    "variant_reading_inconsistent": "Check the passage, complete example answer, and rubric against each other.",
+    "variant_reading_unverified": "Retry the reading check with a bounded rubric and a complete example answer.",
+}
+
+
+def _variant_check(
+    candidate: dict, target: str | None, grader: VerificationGraderClient
+) -> str | None:
+    """Run on every revision, including teacher edits. No model-supplied switch."""
+    kind = candidate.get("question_type")
+    prompt = candidate.get("prompt", "")
+    if target and _normalize_text(candidate.get("knowledge_point", "")) != _normalize_text(target):
+        return "variant_target_mismatch"
+    if kind == "M1":
+        return verify_numeric(candidate)
+    if kind == "M2":
+        return verify_algebra(candidate, grader)
+    if kind == "E4":
+        return verify_reading(candidate, grader)
+    if (
+        kind == "E1"
+        and target
+        and re.search(
+            r"simple past|plural nouns|third person singular|comparative adjectives|past tense of be|present participles",
+            target,
+            re.I,
+        )
+    ):
+        # Form-change exercises must ask for a missing inflection, not its lemma.
+        if len(re.findall(r"_{2,}", prompt)) != 1 or not re.search(r"\([A-Za-z-]+\)", prompt):
+            return "variant_target_mismatch"
+    return None
 
 
 def _m1_findings(
@@ -1627,6 +1681,11 @@ def _persist_run(
         status=status,
         feature_summary_json={
             "finding_count": len(findings),
+            **(
+                {"variant_check": VARIANT_CHECK_VERSION}
+                if "variant_source" in draft.job.distribution_json
+                else {}
+            ),
             "content_policy_version": CONTENT_POLICY_VERSION,
             "difficulty_signal": difficulty_signal,
             "grade_complexity_signal": grade_complexity_signal,
