@@ -136,7 +136,7 @@ class SentenceTransformerSimilarity:
             ):
                 raise ValueError("English embedding model returned an empty embedding.")
             return [
-                _valid_similarity(
+                _validated_embedding_dot_product(
                     sum(
                         float(query_value) * float(comparison_value)
                         for query_value, comparison_value in zip(
@@ -210,6 +210,14 @@ def _load_model_metadata(directory: Path) -> dict[str, str]:
     if not all(isinstance(item, str) and item for item in value.values()):
         raise EnglishDependencyError("English embedding model metadata is invalid.")
     return value
+
+
+def _validated_embedding_dot_product(value: float) -> float:
+    # Float32 normalization can leave unit vectors a few ULPs too long.
+    # Only correct roundoff from our own dot product, never external scores.
+    if 1.0 < abs(value) <= 1.0 + 1e-6:
+        return math.copysign(1.0, value)
+    return _valid_similarity(value)
 
 
 def _valid_similarity(value: float) -> float:

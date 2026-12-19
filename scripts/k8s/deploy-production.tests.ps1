@@ -290,7 +290,7 @@ BeforeEach {
         }
     }
 
-    It 'pins all managed images and verifies all four deployments and API endpoints' {
+    It 'pins manual rollback images, checks the database and verifies deployments and API endpoints' {
         & $scriptPath -ImageSha $validSha -SkipPublicHealthCheck
 
         $global:DeployProductionTestState.ApplyCount | Should -Be 1
@@ -313,6 +313,9 @@ BeforeEach {
             Get-ManifestResources `
                 -Content $global:DeployProductionTestState.AppliedManifests[0]
         )
+        $global:DeployProductionTestState.AppliedManifests[0] |
+            Should -Match 'SET TRANSACTION READ ONLY'
+        $global:DeployProductionTestState.AppliedManifests[0] | Should -Not -Match '\bupgrade\b'
         Assert-ManagedReleaseObjects -Resources $resources -IncludesProductionAlert $true
         $images = @(Get-WorkloadImages -Resources $resources)
         $images | Should -HaveCount 8
@@ -353,6 +356,8 @@ BeforeEach {
         $images | Should -Contain $languageToolImage
         $global:DeployProductionTestState.AppliedManifests[0] |
             Should -Match ('OPERATIONAL_EVALUATION_EXECUTOR_IMAGE\s+value: ' + [regex]::Escape($apiImage))
+        $global:DeployProductionTestState.AppliedManifests[0] | Should -Match '\bupgrade\b'
+        $global:DeployProductionTestState.AppliedManifests[0] | Should -Not -Match 'SET TRANSACTION READ ONLY'
     }
 
     It 'keeps shared ownership labels out of immutable deployment selectors' {
@@ -422,13 +427,23 @@ BeforeEach {
             Should -Not -Match '^rollout status deployment/'
     }
 
-    It 'restores the exact captured images after rollout failure' {
+    It 'restores captured runtime images and verifies the schema with the restored API after rollout failure' {
         $global:DeployProductionTestState.TargetDeploymentNeverReady = $true
-
-        { & $scriptPath -ImageSha $validSha -SkipPublicHealthCheck -RolloutTimeoutSeconds 1 } |
+        $digests = @{
+            api = 'sha256:' + ('a' * 64)
+            grader = 'sha256:' + ('b' * 64)
+            web = 'sha256:' + ('c' * 64)
+            languagetool = 'sha256:' + ('d' * 64)
+        } | ConvertTo-Json -Compress
+        { & $scriptPath -ImageSha $validSha -ImageDigestsJson $digests -SkipPublicHealthCheck -RolloutTimeoutSeconds 1 } |
             Should -Throw '*rollback succeeded*'
 
         $global:DeployProductionTestState.ApplyCount | Should -Be 2
+        $global:DeployProductionTestState.AppliedManifests[0] | Should -Match '\bupgrade\b'
+        $global:DeployProductionTestState.AppliedManifests[1] | Should -Not -Match '\bupgrade\b'
+        $global:DeployProductionTestState.AppliedManifests[1] | Should -Match 'SET TRANSACTION READ ONLY'
+        $global:DeployProductionTestState.AppliedManifests[1] | Should -Match 'get_current_heads'
+        $global:DeployProductionTestState.AppliedManifests[1] | Should -Match 'key: DATABASE_URL'
         $rollbackResources = @(
             Get-ManifestResources `
                 -Content $global:DeployProductionTestState.AppliedManifests[1]
@@ -436,8 +451,9 @@ BeforeEach {
         Assert-ManagedReleaseObjects -Resources $rollbackResources -IncludesProductionAlert $false
         $rollbackImages = @(Get-WorkloadImages -Resources $rollbackResources)
         $rollbackImages | Should -HaveCount 7
+        @($rollbackImages -eq 'registry.example/api@sha256:old-api') | Should -HaveCount 2
+        $rollbackImages | Should -Not -Contain 'registry.example/migrate@sha256:old-migrate'
         foreach ($expectedImage in @(
-            'registry.example/migrate@sha256:old-migrate'
             'registry.example/api@sha256:old-api'
             'registry.example/grader@sha256:old-grader'
             'registry.example/web@sha256:old-web'

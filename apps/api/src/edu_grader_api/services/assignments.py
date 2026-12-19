@@ -755,7 +755,9 @@ def _dependency_review_result(rule: dict[str, object], error: Exception) -> Grad
                     "evidence": str(error),
                 }
             ],
-            "feedback": [{"type": "dependency", "message": "????????????????"}],
+            "feedback": [
+                {"type": "dependency", "message": "自动批改服务暂时不可用，已转交老师复核。"}
+            ],
             "signals": [{"kind": "dependency", "message": str(error)}],
             "requires_review": True,
             "dependency_versions": {"grader": "unavailable"},

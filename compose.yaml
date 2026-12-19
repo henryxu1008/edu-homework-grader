@@ -61,9 +61,10 @@ services:
     build:
       context: ./infra/languagetool
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O - http://localhost:8010/v2/languages > /dev/null"]
+      # The language catalogue is reachable before the English rules are loaded.
+      test: ["CMD", "wget", "-q", "--post-data=language=en-US&text=Ready.", "-O", "/dev/null", "http://localhost:8010/v2/check"]
       interval: 10s
-      timeout: 5s
+      timeout: 30s
       retries: 10
 
   grader:

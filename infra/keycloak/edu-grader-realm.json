@@ -2,57 +2,16 @@
   "realm": "edu-grader",
   "enabled": true,
   "displayName": "Edu Homework Grader (development)",
-  "userProfile": {
-    "unmanagedAttributePolicy": "ADMIN_VIEW",
-    "attributes": [
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
       {
-        "name": "username",
-        "displayName": "${username}",
-        "validations": {
-          "length": {"min": 3, "max": 255},
-          "username-prohibited-characters": {},
-          "up-username-not-idn-homograph": {}
-        },
-        "permissions": {"view": ["admin", "user"], "edit": ["admin", "user"]},
-        "multivalued": false
-      },
-      {
-        "name": "email",
-        "displayName": "${email}",
-        "validations": {"email": {}, "length": {"max": 255}},
-        "required": {"roles": ["user"]},
-        "permissions": {"view": ["admin", "user"], "edit": ["admin", "user"]},
-        "multivalued": false
-      },
-      {
-        "name": "firstName",
-        "displayName": "${firstName}",
-        "validations": {"length": {"max": 255}, "person-name-prohibited-characters": {}},
-        "required": {"roles": ["user"]},
-        "permissions": {"view": ["admin", "user"], "edit": ["admin", "user"]},
-        "multivalued": false
-      },
-      {
-        "name": "lastName",
-        "displayName": "${lastName}",
-        "validations": {"length": {"max": 255}, "person-name-prohibited-characters": {}},
-        "required": {"roles": ["user"]},
-        "permissions": {"view": ["admin", "user"], "edit": ["admin", "user"]},
-        "multivalued": false
-      },
-      {
-        "name": "school_id",
-        "displayName": "School ID",
-        "validations": {"length": {"max": 100}},
-        "permissions": {"view": ["admin"], "edit": ["admin"]},
-        "multivalued": false
-      }
-    ],
-    "groups": [
-      {
-        "name": "user-metadata",
-        "displayHeader": "User metadata",
-        "displayDescription": "Attributes, which refer to user metadata"
+        "name": "declarative-user-profile",
+        "providerId": "declarative-user-profile",
+        "config": {
+          "kc.user.profile.config": [
+            "{\"unmanagedAttributePolicy\":\"ADMIN_VIEW\",\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{},\"up-username-not-idn-homograph\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"school_id\",\"displayName\":\"School ID\",\"validations\":{\"length\":{\"max\":100}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false}],\"groups\":[{\"name\":\"user-metadata\",\"displayHeader\":\"User metadata\",\"displayDescription\":\"Attributes, which refer to user metadata\"}]}"
+          ]
+        }
       }
     ]
   },

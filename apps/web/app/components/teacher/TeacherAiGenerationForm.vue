@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ShieldCheck, Sparkles } from '@lucide/vue'
+import { compatibleObjectives, variantRejection, type VariantQuestion } from '../../lib/teacher-ai-variant'
 
 import {
   createAiGenerationJob,
@@ -19,6 +21,11 @@ import {
   type TeacherAiQuestionType,
 } from '../../lib/teacher-ai-generation'
 import { fetchCurrentPrincipal } from '../../lib/student-api'
+
+const props = defineProps<{ variant?: VariantQuestion }>()
+const sourceBlocked = ref(false)
+let active = true
+onBeforeUnmount(() => { active = false })
 
 const difficultyBandLabels: Record<TeacherAiDifficultyBand, string> = {
   foundation: '基础',
@@ -51,7 +58,8 @@ let catalogGeneration = 0
 const selectedObjective = computed(() => objectives.value.find(
   (objective) => objective.revision.id === selectedObjectiveRevisionId.value,
 ) ?? null)
-const allowedTypes = computed(() => selectedObjective.value?.revision.allowed_question_types ?? [])
+const allowedTypes = computed(() => (selectedObjective.value?.revision.allowed_question_types ?? [])
+  .filter(type => !props.variant || type === props.variant.type))
 const requestedItems = computed(() => expandGenerationPlanCounts(counts.value))
 const requestedCount = computed(() => requestedItems.value.length)
 const maximumCount = computed(() => limits.value
@@ -62,6 +70,7 @@ const hasDisallowedType = computed(() => teacherAiQuestionTypes.some((type) => (
   && !allowedTypes.value.includes(type)
 )))
 const createDisabled = computed(() => catalogLoading.value
+  || sourceBlocked.value
   || limitsLoading.value
   || submitting.value
   || !selectedObjective.value
@@ -133,7 +142,17 @@ async function selectGrade() {
   try {
     const nextObjectives = await fetchCurriculumObjectives($fetch, profile, grade)
     if (generation !== catalogGeneration || selectedProfile.value !== profile || selectedGrade.value !== grade) return
-    subjects.value = [...new Set(nextObjectives.map((objective) => objective.subject))]
+    if (props.variant) {
+      objectives.value = compatibleObjectives(nextObjectives, props.variant.type)
+      const subject = props.variant.type.startsWith('M') ? 'mathematics' : 'english'
+      subjects.value = [subject]
+      selectedSubject.value = subject
+      if (!objectives.value.length) {
+        errorMessage.value = '该年级暂无适用于 ' + props.variant.type + ' 的课程目标，请更换课程方案或年级。'
+      }
+    } else {
+      subjects.value = [...new Set(nextObjectives.map((objective) => objective.subject))]
+    }
   } catch (error: unknown) {
     if (generation === catalogGeneration) errorMessage.value = publicErrorMessage(error, '暂时无法读取学科目录，请稍后重试。')
   } finally {
@@ -142,6 +161,7 @@ async function selectGrade() {
 }
 
 async function selectSubject() {
+  if (props.variant) return
   const profile = selectedProfile.value
   const grade = selectedGrade.value
   const subject = selectedSubject.value
@@ -174,6 +194,10 @@ async function selectSubject() {
 function selectObjective() {
   clearPendingGenerationRequest()
   resetCounts()
+  if (props.variant && selectedObjective.value) {
+    errorMessage.value = ''
+    updateCount(props.variant.type, 'standard', 1)
+  }
 }
 
 function resetCounts() {
@@ -203,13 +227,23 @@ async function submit() {
   const idempotencyKey = idempotencyKeyFor(input)
   try {
     const principal = await fetchCurrentPrincipal($fetch)
+    if (!active) return
     if (!principal.csrf_token) throw new MissingCsrfTokenError()
     const result = await createAiGenerationJob($fetch, principal.csrf_token, idempotencyKey, input)
+    if (!active) return
     clearPendingGenerationRequest()
     await navigateTo(`/teacher/ai-questions?job=${encodeURIComponent(result.id)}`)
   } catch (error: unknown) {
     if (errorStatus(error) !== null) clearPendingGenerationRequest()
-    errorMessage.value = publicErrorMessage(error, '暂时无法创建 AI 出题批次，请稍后重试。')
+    const variantError = props.variant && variantRejection(error)
+    if (variantError) {
+      sourceBlocked.value = variantError.blocked
+      errorMessage.value = variantError.message
+      selectedObjectiveRevisionId.value = ''
+      resetCounts()
+    } else {
+      errorMessage.value = publicErrorMessage(error, '暂时无法创建 AI 出题批次，请稍后重试。')
+    }
   } finally {
     submitting.value = false
   }
@@ -222,6 +256,7 @@ function generationInput(): CreateAiGenerationJobInput {
     items: requestedItems.value,
     requested_count: requestedCount.value,
     ...(constraint ? { teacher_constraint: constraint } : {}),
+    ...(props.variant ? { variant_source: props.variant.source } : {}),
   }
 }
 
@@ -267,13 +302,18 @@ class MissingCsrfTokenError extends Error {}
     <header class="teacher-page-heading">
       <div>
         <p class="eyebrow">教师端 · AI 出题</p>
-        <h1 id="ai-generation-form-heading">创建 AI 出题批次</h1>
-        <p class="teacher-page-heading__copy">先选择课程目标，再按获准题型安排本批次数量。</p>
+        <h1 id="ai-generation-form-heading">{{ variant ? 'AI 出变式' : '创建 AI 出题批次' }}</h1>
+        <p class="teacher-page-heading__copy">{{ variant ? '选择课程目标，调整难度和数量。生成的候选题由你审核后加入题库。' : '先选择课程目标，再按获准题型安排本批次数量。' }}</p>
       </div>
     </header>
 
+    <section v-if="variant && !sourceBlocked" class="variant-source" data-testid="variant-source" aria-label="来源原题">
+      <div class="variant-heading"><Sparkles :size="17" aria-hidden="true" /><h2>来源原题</h2><span>第 {{ variant.position }} 题 · {{ variant.type }}</span></div>
+      <p class="variant-prompt">{{ variant.prompt }}</p>
+      <p class="variant-privacy"><ShieldCheck :size="16" aria-hidden="true" />模型会收到上方题干、课程目标和出题要求，不附带学生的作答或成绩。请确认题干和补充要求都不含个人信息。</p>
+    </section>
     <p v-if="errorMessage" class="notice" role="alert">{{ errorMessage }}</p>
-    <form class="stack card wide" @submit.prevent="submit">
+    <form v-if="!sourceBlocked" class="stack card wide" @submit.prevent="submit">
       <label>课程方案
         <select v-model="selectedProfile" aria-label="课程方案" :disabled="submitting" @change="selectProfile">
           <option value="">请选择课程方案</option>
@@ -287,13 +327,13 @@ class MissingCsrfTokenError extends Error {}
         </select>
       </label>
       <label>学科
-        <select v-model="selectedSubject" aria-label="学科" :disabled="!selectedGrade || submitting" @change="selectSubject">
+        <select v-model="selectedSubject" aria-label="学科" :disabled="!!variant || !selectedGrade || submitting" @change="selectSubject">
           <option value="">请选择学科</option>
-          <option v-for="subject in subjects" :key="subject" :value="subject">{{ subject }}</option>
+          <option v-for="subject in subjects" :key="subject" :value="subject">{{ variant ? (subject === 'mathematics' ? '数学' : '英语') : subject }}</option>
         </select>
       </label>
       <label>课程目标
-        <select v-model="selectedObjectiveRevisionId" aria-label="课程目标" :disabled="!selectedSubject || submitting" @change="selectObjective">
+        <select v-model="selectedObjectiveRevisionId" aria-label="课程目标" :disabled="!selectedSubject || submitting || (!!variant && !objectives.length)" @change="selectObjective">
           <option value="">请选择课程目标</option>
           <option v-for="objective in objectives" :key="objective.revision.id" :value="objective.revision.id">
             {{ objective.code }} · {{ objective.revision.text }}
@@ -331,7 +371,8 @@ class MissingCsrfTokenError extends Error {}
       </section>
 
       <label>教师补充要求（可选）
-        <textarea v-model="teacherConstraint" aria-label="教师补充要求" :disabled="submitting" maxlength="1000" rows="3" />
+        <textarea v-model="teacherConstraint" aria-label="教师补充要求" :disabled="submitting" :maxlength="variant ? 500 : 1000" rows="3"
+          :placeholder="variant ? '例如，保留解题方法，换一个生活情境。最多 500 字。' : undefined" />
       </label>
       <button :disabled="createDisabled" data-testid="create-ai-generation-job" class="button primary" type="submit">
         {{ submitting ? '正在创建…' : '创建生成批次' }}
@@ -341,12 +382,21 @@ class MissingCsrfTokenError extends Error {}
 </template>
 
 <style scoped>
+.variant-source {display:grid;gap:12px;padding:18px 20px;margin-bottom:18px;border:1px solid #dcdafa;border-radius:14px;background:#f1f1ff}
+.variant-heading,.variant-privacy {display:flex;align-items:center;gap:8px}
+.variant-heading,.variant-heading h2 {font-size:15px;color:var(--accent)}
+.variant-heading span {margin-left:auto;font-size:13px}
+.variant-prompt {font-size:16px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
+.variant-privacy {color:var(--muted);font-size:13px;line-height:1.6;align-items:flex-start}
+.variant-privacy svg {flex:none;margin-top:2px}
+.ai-generation-form form,.ai-generation-form label,.ai-generation-form select {min-width:0;max-width:100%}
 .ai-generation-form__counts {
   display: grid;
   gap: 12px;
 }
 
 .ai-generation-form__type-group {
+  min-width:0;
   display: grid;
   gap: 8px;
   margin: 0;
@@ -366,6 +416,8 @@ class MissingCsrfTokenError extends Error {}
 }
 
 @media (max-width: 560px) {
+  .variant-source {padding:14px}
+  .ai-generation-form__count-control button {min-height:42px;min-width:42px}
   .ai-generation-form__count-control {
     grid-template-columns: 1fr auto auto auto;
   }

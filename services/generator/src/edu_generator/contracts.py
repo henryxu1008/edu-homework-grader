@@ -51,6 +51,17 @@ class GenerationRequest(BaseModel):
     prompt_version: str = Field(min_length=1, max_length=100)
     teacher_constraint: str | None = Field(default=None, max_length=1_000)
     avoid_prompts: list[AvoidPrompt] = Field(default_factory=list, max_length=8)
+    # Local routing only. Neither the source IDs nor this switch go to a provider.
+    variant: bool = Field(default=False, exclude=True)
+
+    @model_validator(mode="after")
+    def _validate_variant_source(self) -> "GenerationRequest":
+        if self.variant and (
+            not self.avoid_prompts
+            or len({item.question_type for item in self.items}) != 1
+        ):
+            raise ValueError("variants require one question type and a source prompt")
+        return self
 
     @model_validator(mode="after")
     def _validate_item_count(self) -> "GenerationRequest":

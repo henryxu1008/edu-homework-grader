@@ -1,3 +1,5 @@
+import type { VariantSource } from './teacher-ai-variant'
+
 type Request = <T>(url: string, options?: {
   method?: 'POST'
   headers?: Record<string, string>
@@ -35,6 +37,8 @@ export interface CurriculumObjective {
   revision: {
     id: string
     text: string
+    status?: string
+    activity_type?: string
     allowed_question_types: TeacherAiQuestionType[]
     difficulty_min: number
     difficulty_max: number
@@ -51,6 +55,7 @@ export interface CreateAiGenerationJobInput {
   items: TeacherAiGenerationPlanItem[]
   requested_count: number
   teacher_constraint?: string
+  variant_source?: VariantSource
 }
 
 export interface TeacherAiGenerationJobResult {
@@ -107,6 +112,12 @@ export function createAiGenerationJob(
     items: input.items,
     requested_count: input.requested_count,
     ...(input.teacher_constraint === undefined ? {} : { teacher_constraint: input.teacher_constraint }),
+    ...(input.variant_source && {
+      variant_source: {
+        assignment_id: input.variant_source.assignment_id,
+        assignment_item_id: input.variant_source.assignment_item_id,
+      },
+    }),
   }
   return request<TeacherAiGenerationJobResult>('/api/core/v1/ai-question-generation/jobs', {
     method: 'POST',

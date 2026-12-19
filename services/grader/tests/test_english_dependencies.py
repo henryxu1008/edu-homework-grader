@@ -65,7 +65,9 @@ def test_languagetool_maps_match_offsets_categories_and_replacements() -> None:
     assert matches[0].replacements == ["an"]
 
 
-@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf, -1.01, 1.01])
+@pytest.mark.parametrize(
+    "value", [math.nan, math.inf, -math.inf, -1.01, 1.01, -1.0000002, 1.0000002]
+)
 def test_similarity_rejects_non_cosine_scores(value: float) -> None:
     with pytest.raises(EnglishDependencyError, match="invalid similarity score"):
         StaticSimilarity(value).score("left", "right")
@@ -86,7 +88,9 @@ def test_static_similarity_scores_each_comparison_in_order() -> None:
     assert scores == [0.75, 0.75]
 
 
-def test_sentence_transformer_similarity_rejects_empty_embeddings(tmp_path, monkeypatch) -> None:
+def _model_with_vectors(
+    tmp_path, monkeypatch, vectors: list[list[float]]
+) -> SentenceTransformerSimilarity:
     (tmp_path / "metadata.json").write_text(
         '{"model_id":"test-model","revision":"test-revision","digest":"test-digest"}',
         encoding="utf-8",
@@ -99,22 +103,44 @@ def test_sentence_transformer_similarity_rejects_empty_embeddings(tmp_path, monk
         def encode(self, texts: list[str], *, normalize_embeddings: bool) -> list[list[float]]:
             assert texts == ["query", "comparison"]
             assert normalize_embeddings is True
-            return [[], []]
+            return vectors
 
     monkeypatch.setitem(
         sys.modules,
         "sentence_transformers",
         SimpleNamespace(SentenceTransformer=FakeSentenceTransformer),
     )
-    similarity = SentenceTransformerSimilarity(
+    return SentenceTransformerSimilarity(
         tmp_path,
         model_id="test-model",
         revision="test-revision",
         digest="test-digest",
     )
 
+
+def test_sentence_transformer_similarity_rejects_empty_embeddings(tmp_path, monkeypatch) -> None:
+    similarity = _model_with_vectors(tmp_path, monkeypatch, [[], []])
     with pytest.raises(EnglishDependencyError, match="could not score"):
         similarity.score_many("query", ["comparison"])
+
+
+@pytest.mark.parametrize(
+    ("dot_product", "expected"),
+    [(1.000000184951389, 1.0), (-1.0000002, -1.0), (0.9999999, 0.9999999)],
+)
+def test_model_only_clips_float32_roundoff_outside_unit_interval(
+    tmp_path, monkeypatch, dot_product: float, expected: float
+) -> None:
+    similarity = _model_with_vectors(tmp_path, monkeypatch, [[1.0], [dot_product]])
+    assert similarity.score("query", "comparison") == expected
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf, -1.0000011, 1.0000011])
+def test_model_rejects_invalid_dot_products(tmp_path, monkeypatch, value: float) -> None:
+    similarity = _model_with_vectors(tmp_path, monkeypatch, [[1.0], [value]])
+    with pytest.raises(EnglishDependencyError, match="could not score") as caught:
+        similarity.score("query", "comparison")
+    assert isinstance(caught.value.__cause__, EnglishDependencyError)
 
 
 def test_languagetool_preserves_timeout_as_stable_subtype() -> None:

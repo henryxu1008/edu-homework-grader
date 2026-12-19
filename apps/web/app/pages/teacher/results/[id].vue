@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ArrowLeft, BarChart3, Copy, ListChecks, RefreshCw, Send, UsersRound } from '@lucide/vue'
+import { ArrowLeft, BarChart3, Copy, ListChecks, RefreshCw, Send, Sparkles, UsersRound } from '@lucide/vue'
+import { canCreateVariant } from '../../../lib/teacher-ai-variant'
 import { fetchClassResults, resultLabels, reviewLink, scoreLabel, type ClassResults, type ResultState, type StudentResult } from '../../../lib/class-results'
 import { fetchTeacherAssignment, publishAttemptResults } from '../../../lib/teacher-api'
 import { fetchCurrentPrincipal } from '../../../lib/student-api'
@@ -38,8 +39,13 @@ async function load() {
   try {
     const [summary, next] = await Promise.all([fetchTeacherAssignment($fetch, id.value), fetchClassResults($fetch, id.value)])
     if (current !== generation) return
+    const initial = !results.value
     results.value = next
     assignment.value = summary
+    if (initial && route.hash?.startsWith('#item-')) {
+      await nextTick()
+      document.getElementById(route.hash.slice(1))?.scrollIntoView({ block: 'center' })
+    }
   } catch {
     if (current !== generation) return
     results.value = null
@@ -155,10 +161,14 @@ watch(id, () => {
               <NuxtLink v-if="weak.length" class="button secondary" :to="copyLink(true)">用 {{ weak.length }} 道错题创建巩固练习</NuxtLink>
             </header>
             <p class="help">只统计已完成复核的答卷。未得满分记为错题，订正后以最近一次提交为准。</p>
-            <div v-for="item in results.items" :key="item.assignment_item_id" class="question">
+            <div v-for="item in results.items" :id="'item-' + item.assignment_item_id" :key="item.assignment_item_id" class="question">
               <div><b>第 {{ item.position }} 题</b> {{ item.prompt }}</div>
               <progress :value="item.incorrect_count" :max="item.graded_count || 1" aria-label="未得满分比例" />
               <span>{{ item.graded_count ? item.incorrect_count + ' / ' + item.graded_count + ' 人未满分' : '暂无已复核答卷' }}</span>
+              <NuxtLink v-if="canCreateVariant(item)" class="variant-link"
+                :to="{ path: '/teacher/ai-questions/new', query: { assignment: id, item: item.assignment_item_id } }">
+                <Sparkles :size="15" aria-hidden="true" />AI 出变式
+              </NuxtLink>
             </div>
           </section>
         </template>
@@ -183,7 +193,10 @@ watch(id, () => {
 small {display:block;margin-top:4px}
 .text-link,h2 svg {color:var(--accent);font-weight:600}
 .analysis {margin-top:20px}
-.question {grid-template-columns:minmax(0,1fr) 20% 125px;overflow-wrap:anywhere}
+.question {grid-template-columns:minmax(0,1fr) 16% 125px 100px;overflow-wrap:anywhere}
+.question:target {background:var(--tint);border-radius:10px}
+.variant-link {display:inline-flex;justify-content:center;align-items:center;gap:5px;min-height:36px;padding:6px 10px;background:var(--tint);color:var(--accent);font-weight:600;border-radius:9px;font-size:13px}
+.variant-link:hover {background:var(--accent);color:white}
 .question b {color:var(--muted);margin-right:9px}
 .question span {text-align:right}
 @media(max-width:960px){
@@ -195,8 +208,14 @@ small {display:block;margin-top:4px}
   .result-grid strong {grid-row:1;grid-column:3;text-align:right}
   .result-grid .row-action {grid-area:2/3/4;align-self:end}
   .table-head {display:none}
-  .question {grid-template-columns:1fr auto;padding-inline:0}
+  .question {grid-template-columns:minmax(0,1fr) auto auto;padding-inline:0}
+  .variant-link {min-height:42px}
   .question>div {grid-column:1/-1}
 }
-@media(max-width:500px){.states {gap:6px}.states button {padding:10px 8px}.row-actions input{width:100%}}
+@media(max-width:500px){
+  .states {gap:6px}.states button {padding:10px 8px}.row-actions input{width:100%}
+  .question {grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  .question progress {width:100%;grid-column:1/-1}
+  .question span {text-align:left}
+}
 </style>

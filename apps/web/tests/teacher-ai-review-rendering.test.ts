@@ -105,7 +105,7 @@ async function mountWorkspace(query: Record<string, string> = { job: 'job-1', dr
   const wrapper = mount(TeacherAiReviewWorkspace, {
     global: {
       stubs: {
-        NuxtLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
+        NuxtLink: { name: 'NuxtLink', props: ['to'], template: '<a :href="to"><slot /></a>' },
       },
     },
   })
@@ -173,6 +173,23 @@ describe('teacher AI review rendering', () => {
 
     await wrapper.get('[data-testid="generation-job-job-2"]').trigger('click')
     expect(wrapper.emitted('select-job')).toEqual([['job-2']])
+  })
+
+  it('keeps the results link and the accepted question version after reloading a variant batch', async () => {
+    const source = { assignment_id: 'work', assignment_item_id: 'item' }
+    mocks.fetchAiGenerationJobs.mockResolvedValueOnce([{
+      id: 'job-1', status: 'completed', variant_source: source, failure_summary: ['variant_source_duplicate'],
+    }])
+    mocks.fetchAiGenerationDrafts.mockResolvedValueOnce([{
+      ...warningE4Draft, teacher_state: 'accepted', accepted_question_version_id: 'version-1',
+    }])
+    const wrapper = await mountWorkspace()
+    expect(wrapper.get('.source-link').attributes('href')).toBe('/teacher/results/work#item-item')
+    expect(wrapper.text()).toContain('生成结果与原题重复')
+    const link = wrapper.getComponent(TeacherAiCandidateReview).getComponent({ name: 'NuxtLink' })
+    expect(link.props('to')).toEqual({
+      path: '/teacher', query: { draft: 'version-1', assignment: 'work', item: 'item' }, hash: '#questions',
+    })
   })
 
   it('renders a safe failed batch reason', () => {

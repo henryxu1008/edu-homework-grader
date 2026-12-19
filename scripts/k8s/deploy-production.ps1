@@ -332,6 +332,38 @@ spec:
         -Value "`n  - path: managed-operational-evaluation-executor-image.yaml"
 }
 
+function Add-RollbackSchemaCheck {
+    param(
+        [Parameter(Mandatory = $true)][string]$Image,
+        [Parameter(Mandatory = $true)][string]$Destination
+    )
+
+    # The restored API image contains its own Alembic history. Its older
+    # "upgrade head" would fail after a newer migration has already committed.
+    Assert-CapturedImage -Image $Image -Name 'RollbackApi'
+    $apiImage = ConvertTo-YamlString $Image
+    $check = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'check_rollback_schema.py')
+    $checkCommand = ConvertTo-YamlString $check
+    New-ExactImagePatch `
+        -Path (Join-Path $Destination 'managed-rollback-schema.yaml') `
+        -ApiVersion 'apps/v1' `
+        -Kind 'Deployment' `
+        -Name 'api' `
+        -Spec @"
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: migrate
+          image: $apiImage
+          command: ["python", "-c", $checkCommand]
+"@
+
+    Add-Content `
+        -LiteralPath (Join-Path $Destination 'kustomization.yaml') `
+        -Value "`n  - path: managed-rollback-schema.yaml"
+}
+
 function Add-ExactImagePatches {
     param(
         [Parameter(Mandatory = $true)]
@@ -509,6 +541,8 @@ function New-RenderedRelease {
 
         [System.Collections.IDictionary]$ExactImages,
 
+        [switch]$Rollback,
+
         [Parameter(Mandatory = $true)]
         [string]$Destination
     )
@@ -536,18 +570,27 @@ function New-RenderedRelease {
             Add-OperationalEvaluationExecutorImagePatch `
                 -Image "$($ManagedRepositories.Api):$Sha" `
                 -Destination $Destination
-            foreach ($repository in $ManagedRepositories.Values) {
-                $replacement = "$repository=${repository}:$Sha"
-                $null = Invoke-NativeTool `
-                    -Tool 'kustomize' `
-                    -Arguments @('edit', 'set', 'image', $replacement)
-            }
         }
         else {
             Add-ExactImagePatches -Images $ExactImages -Destination $Destination
             Add-OperationalEvaluationExecutorImagePatch `
                 -Image ([string]$ExactImages.Api) `
                 -Destination $Destination
+        }
+
+        if ($Rollback) {
+            $apiImage = if ($usingSha) { "$($ManagedRepositories.Api):$Sha" } else { $ExactImages.Api }
+            Add-RollbackSchemaCheck -Image $apiImage -Destination $Destination
+        }
+
+        # Finish writing patches before Kustomize adds the top-level images list.
+        if ($usingSha) {
+            foreach ($repository in $ManagedRepositories.Values) {
+                $replacement = "$repository=${repository}:$Sha"
+                $null = Invoke-NativeTool `
+                    -Tool 'kustomize' `
+                    -Arguments @('edit', 'set', 'image', $replacement)
+            }
         }
 
         $renderedOutput = @(
@@ -738,6 +781,7 @@ function Restore-ManagedImages {
     try {
         $rollbackManifest = New-RenderedRelease `
             -ExactImages $Images `
+            -Rollback `
             -Destination $Destination
         Apply-RenderedRelease -ManifestPath $rollbackManifest
         Wait-DeploymentRollouts
@@ -803,8 +847,10 @@ try {
 
     $targetDestination = Join-Path $temporaryRoot 'target'
     if ([string]::IsNullOrWhiteSpace($ImageDigestsJson)) {
+        # rollback-production.yml selects an existing release by its image SHA.
         $targetManifest = New-RenderedRelease `
             -Sha $ImageSha `
+            -Rollback `
             -Destination $targetDestination
     }
     else {

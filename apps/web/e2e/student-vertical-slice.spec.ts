@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type APIResponse } from '@playwright/test'
+import { expect, test, type APIRequestContext, type APIResponse, type Page } from '@playwright/test'
 
 const apiBaseUrl = 'http://127.0.0.1:18000'
 const webBaseUrl = 'http://127.0.0.1:13000'
@@ -310,15 +310,23 @@ async function publishAddition(page: import('@playwright/test').Page, title: str
   await page.getByRole('button', { name: '创建草稿题目' }).click()
   await expect(page.getByText('草稿题目已创建')).toBeVisible()
 
+  await testAndPublishM1(page, 5)
+  const publishedQuestion = page.locator('article', {
+    has: page.getByRole('heading', { name: title }),
+  })
+  await expect(publishedQuestion).toContainText('已发布')
+}
+
+async function testAndPublishM1(page: Page, expected: number) {
   await page.getByRole('button', { name: '加载建议测试' }).click()
   await expect(page.getByRole('button', { name: '使用正确答案模板' })).toBeVisible()
-  await expect(page.getByLabel('学生答案', { exact: true })).toHaveValue('5')
+  await expect(page.getByLabel('学生答案', { exact: true })).toHaveValue(String(expected))
   const categories = [
-    ['correct', '5', 'auto_accepted', '1'],
-    ['incorrect', '4', 'auto_rejected', '0'],
+    ['correct', String(expected), 'auto_accepted', '1'],
+    ['incorrect', String(expected - 1), 'auto_rejected', '0'],
     ['empty', '', 'auto_rejected', '0'],
-    ['boundary', '5.0', 'auto_accepted', '1'],
-  ]
+    ['boundary', expected.toFixed(1), 'auto_accepted', '1'],
+  ] as const
   for (const [category, answer, decision, score] of categories) {
     await page.getByLabel('用例类别').selectOption(category)
     await page.getByLabel('学生答案').fill(answer)
@@ -332,32 +340,48 @@ async function publishAddition(page: import('@playwright/test').Page, title: str
   await expect(page.getByText('全部测试通过，可以发布。')).toBeVisible()
   await page.getByRole('button', { name: '发布题目版本' }).click()
   await expect(page.getByText('题目版本已发布')).toBeVisible()
-  const publishedQuestion = page.locator('article', {
-    has: page.getByRole('heading', { name: title }),
-  })
-  await expect(publishedQuestion).toContainText('已发布')
 }
 
-test('M1 batch confirmation survives reload and publishes a full score without a comment', async ({ browser, page, request }) => {
-  test.setTimeout(90000)
-  await publishAddition(page, '两数相加', '2 + 3 等于多少？')
+function waitForPost(page: Page, path: string) {
+  return page.waitForResponse(response => response.request().method() === 'POST'
+    && new URL(response.url()).pathname === '/api/core/v1' + path)
+}
+
+async function selectM1ForClass(page: Page, questionTitle: string) {
   await page.getByRole('navigation', { name: '教师工作区' }).getByRole('link', { name: '作业' }).click()
   await expect(page).toHaveURL(`${webBaseUrl}/teacher#assignments`)
   await expect(page.getByRole('heading', { name: '创建作业', exact: true })).toBeVisible()
 
-  await page.getByLabel('作业标题').fill('随堂练习 · 加法')
   await page
     .getByLabel('班级', { exact: true })
     .selectOption({ label: 'E2E-7A · E2E Year 7 A' })
-  await page.getByLabel('截止时间').fill(new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 16))
   await page.locator('article', {
-    has: page.getByRole('heading', { name: '两数相加' }),
+    has: page.getByRole('heading', { name: questionTitle }),
   }).getByRole('button', { name: '添加题目 M1' }).click()
+}
+
+async function publishAssignment(page: Page, title: string) {
+  await page.getByLabel('作业标题').fill(title)
+  await page.getByLabel('截止时间').fill(new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 16))
+  const created = waitForPost(page, '/assignments')
   await page.getByRole('button', { name: '创建作业草稿' }).click()
 
   await expect(page.getByText('作业草稿已创建，请确认后发布。')).toBeVisible()
   await page.getByRole('button', { name: '发布作业', exact: true }).click()
   await expect(page.getByText('作业已发布')).toBeVisible()
+  const response = await created
+  expect(response.ok()).toBe(true)
+  return {
+    id: (await response.json()).id as string,
+    input: response.request().postDataJSON(),
+  }
+}
+
+test('M1 batch confirmation survives reload and publishes a full score without a comment', async ({ browser, page, request }) => {
+  test.setTimeout(90000)
+  await publishAddition(page, '两数相加', '2 + 3 等于多少？')
+  await selectM1ForClass(page, '两数相加')
+  await publishAssignment(page, '随堂练习 · 加法')
   const student = await browser.newPage()
   try {
     await establishStudentSession(student)
@@ -400,6 +424,7 @@ test('M1 batch confirmation survives reload and publishes a full score without a
     await page.getByRole('button', { name: '发布成绩', exact: true }).click()
     await expect(page.getByText('已发布 1 份成绩。')).toBeVisible()
     await expect(page.getByRole('button', { name: '发布成绩', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'AI 出变式', exact: true })).toHaveCount(0)
     const after = await assignmentDetail(request, id)
     expect(after.grading?.[0]).toMatchObject({ score: 1, max_score: 1, feedback: [] })
     await student.setViewportSize({width: 375, height: 812})
@@ -415,6 +440,141 @@ test('M1 batch confirmation survives reload and publishes a full score without a
   } finally {
     await student.close()
   }
+})
+
+test('teacher turns a reviewed M1 mistake into an AI variant and assigns only the tested variant to the original class', async ({ page, browser, request }) => {
+  test.setTimeout(120_000)
+  const prompt = 'A box holds 2 red balls and 3 blue balls. How many balls are in the box?'
+  const source = await test.step('Publish a source assignment and submit an incorrect answer', async () => {
+    await publishAddition(page, '变式来源题', prompt)
+    await selectM1ForClass(page, '变式来源题')
+    const assignment = await publishAssignment(page, '错题变式 · 原作业')
+    const student = await browser.newPage()
+    try {
+      await establishStudentSession(student)
+      await student.goto(`${webBaseUrl}/student/assignments/${assignment.id}`)
+      await expect(student.getByRole('heading', { name: prompt })).toBeVisible()
+      await student.getByLabel('答案', { exact: true }).fill('98765')
+      await expect(student.getByText('同步状态：已同步')).toBeVisible()
+      await student.getByRole('button', { name: '提交作业' }).click()
+      await expect(student.getByText('同步状态：已提交')).toBeVisible()
+    } finally {
+      await student.close()
+    }
+    return assignment
+  })
+  const original = await assignmentDetail(request, source.id)
+  expect(original.items).toHaveLength(1)
+  const variantSource = { assignment_id: source.id, assignment_item_id: original.items[0]!.id }
+  const resultsPath = '/teacher/results/' + source.id
+  const sourceLink = `${resultsPath}#item-${variantSource.assignment_item_id}`
+
+  await test.step('Only reviewed mistakes can start variant generation', async () => {
+    await page.goto(resultsPath)
+    const question = page.locator('#item-' + variantSource.assignment_item_id)
+    await expect(question).toContainText(prompt)
+    const variant = question.getByRole('link', { name: 'AI 出变式', exact: true })
+    await expect(variant).toHaveCount(0)
+    await page.getByRole('link', { name: /去确认/ }).click()
+    await page.getByRole('checkbox').check()
+    await page.getByRole('button', { name: /批量确认/ }).click()
+    await expect(page.getByText('确定性答案已批量确认。')).toBeVisible()
+    await page.getByRole('link', { name: '管理成绩' }).click()
+    page.once('dialog', dialog => dialog.accept())
+    await page.getByRole('button', { name: '发布成绩', exact: true }).click()
+    await expect(page.getByText('已发布 1 份成绩。')).toBeVisible()
+    await expect(question).toContainText('1 / 1 人未满分')
+    expect((await assignmentDetail(request, source.id)).grading?.[0]?.score).toBe(0)
+    await variant.click()
+    await expect(page).toHaveURL(`/teacher/ai-questions/new?assignment=${source.id}&item=${variantSource.assignment_item_id}`)
+    await expect(page.getByTestId('variant-source')).toContainText(prompt)
+    await expect(page.getByRole('link', { name: '返回班级成绩' })).toHaveAttribute('href', sourceLink)
+  })
+
+  await test.step('Choose a G7 math objective and send only the plan and source references', async () => {
+    await page.getByLabel('课程方案').selectOption({ label: 'E2E AI Generation Mathematics' })
+    await page.getByLabel('年级').selectOption({ label: 'G7' })
+    const subject = page.getByLabel('学科', { exact: true })
+    await expect(subject).toBeDisabled()
+    await expect(subject).toHaveValue('mathematics')
+    const [objectiveId] = await page.getByLabel('课程目标').selectOption({
+      label: 'E2E-AI-G7-M1-M2 · Solve Grade 7 arithmetic and expression questions.',
+    })
+    await expect(page.getByTestId('question-type-M1-standard-increment')).toBeVisible()
+    await expect(page.getByTestId('question-type-M2-standard-increment')).toHaveCount(0)
+    const created = waitForPost(page, '/ai-question-generation/jobs')
+    await page.getByTestId('create-ai-generation-job').click()
+    const response = await created
+    // Exact comparison excludes student identity, attempt, score, answer and free-form prompts.
+    expect(new URL(response.url()).search).toBe('')
+    expect(response.request().postDataJSON()).toEqual({
+      curriculum_objective_revision_id: objectiveId,
+      items: [{ question_type: 'M1', difficulty_band: 'standard' }],
+      requested_count: 1,
+      variant_source: variantSource,
+    })
+    expect(response.ok()).toBe(true)
+    const job = await response.json()
+    expect(job).toMatchObject({ status: 'ready_for_review', succeeded_count: 1, failed_count: 0 })
+    expect(job.variant_source).toEqual(variantSource)
+    await expect.poll(() => new URL(page.url()).searchParams.get('job')).toBe(job.id)
+    await expect(page.getByRole('link', { name: '查看来源原题' })).toHaveAttribute('href', sourceLink)
+    await expect(page.getByLabel('目标修订')).toHaveValue(objectiveId!)
+    await expect(page.getByLabel('题型')).toHaveValue('M1')
+  })
+
+  const variant = await test.step('Review and accept the distinct candidate as a draft', async () => {
+    await expect(page.getByTestId('review-decision')).toContainText('可以接受')
+    const candidatePrompt = await page.getByLabel('题目提示').inputValue()
+    expect(candidatePrompt).not.toBe(prompt)
+    expect(candidatePrompt).not.toContain('98765')
+    await expect(page.getByTestId('ai-review-preview')).toContainText(candidatePrompt)
+    const rule = JSON.parse(await page.getByLabel('评分规则 JSON').inputValue()) as { expected: number }
+    // The offline provider returns this solvable problem only when it receives the source prompt.
+    expect(candidatePrompt).toContain(`A shelf held ${rule.expected + 7} books.`)
+    const draftId = new URL(page.url()).searchParams.get('draft')
+    const accepted = waitForPost(page, `/ai-generated-questions/${draftId}/accept`)
+    await page.getByTestId('accept-candidate').click()
+    const response = await accepted
+    expect(response.ok()).toBe(true)
+    const { accepted_question_version_id: versionId } = await response.json()
+    expect(versionId).toBeTruthy()
+    expect(versionId).not.toBe(original.items[0]!.question_version_id)
+    await expect(page.getByTestId('accepted-notice')).toContainText('已创建题库草稿')
+    await page.getByRole('link', { name: '核对这道草稿题' }).click()
+    await expect(page).toHaveURL(`/teacher?draft=${versionId}&assignment=${source.id}&item=${variantSource.assignment_item_id}#questions`)
+    return { versionId, prompt: candidatePrompt, expected: rule.expected }
+  })
+
+  await test.step('Run the four normal M1 checks before publishing the accepted version', async () => {
+    await expect(page.getByRole('button', { name: '发布题目版本' })).toBeDisabled()
+    const run = waitForPost(page, `/question-versions/${variant.versionId}/test-runs`)
+    const publish = waitForPost(page, `/question-versions/${variant.versionId}/publish`)
+    await testAndPublishM1(page, variant.expected)
+    const result = await (await run).json()
+    expect(result.status).toBe('passed')
+    expect(result.case_runs.map((item: { category: string }) => item.category).sort())
+      .toEqual(['boundary', 'correct', 'empty', 'incorrect'])
+    expect(await (await publish).json()).toMatchObject({ id: variant.versionId, status: 'published' })
+  })
+
+  await test.step('Send the new question alone to the original classroom', async () => {
+    await page.getByRole('button', { name: '用此题组卷', exact: true }).click()
+    await expect(page.getByLabel('作业标题')).toHaveValue('错题变式 · 原作业 · 变式训练')
+    await expect(page.getByLabel('班级', { exact: true })).toHaveValue(source.input.class_id)
+    await expect(page.getByLabel('作业学科')).toHaveValue('mathematics')
+    await expect(page.getByLabel('截止时间')).toHaveValue('')
+    await expect(page.getByRole('region', { name: '作业题目编排' })).toContainText(variant.prompt)
+    const followUp = await publishAssignment(page, '错题变式 · 巩固练习')
+    expect(followUp.id).not.toBe(source.id)
+    expect(followUp.input).toMatchObject({
+      class_id: source.input.class_id, subject: 'mathematics', question_version_ids: [variant.versionId],
+    })
+    const received = await assignmentDetail(request, followUp.id)
+    expect(received.items).toMatchObject([{ question_version_id: variant.versionId, prompt: variant.prompt }])
+    expect(received.grading).toBeUndefined()
+    expect((await assignmentDetail(request, source.id)).items).toEqual(original.items)
+  })
 })
 
 test('mixed submission requires both review types and can become a targeted follow-up', async ({ page, browser }) => {

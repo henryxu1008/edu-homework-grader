@@ -1,4 +1,6 @@
-import type { TeacherQuestionVersion } from './teacher-api'
+import type { ItemResult } from './class-results'
+import { canCreateVariant } from './teacher-ai-variant'
+import type { TeacherAssignment, TeacherQuestionVersion } from './teacher-api'
 
 export type AssignmentSubject = 'english' | 'mathematics'
 
@@ -53,4 +55,25 @@ export function compositionSummary(selected: TeacherQuestionVersion[]): {
     summary.types[question.question_type] = (summary.types[question.question_type] ?? 0) + 1
     return summary
   }, { count: 0, totalScore: 0, types: {} } as { count: number; totalScore: number; types: Record<string, number> })
+}
+
+export function variantPracticeDraft(
+  assignment: Pick<TeacherAssignment, 'title' | 'status' | 'class_id' | 'subject'>,
+  source: ItemResult | undefined,
+  version: TeacherQuestionVersion,
+) {
+  const { subject } = assignment
+  if (assignment.status !== 'published' || !source || !canCreateVariant(source)
+    || (subject !== 'english' && subject !== 'mathematics')
+    || source.question_type !== version.question_type || source.question_version_id === version.id
+    || !availableQuestionsForSubject([version], subject).length) {
+    throw new Error('原题的复核情况或题目状态已变化，请刷新班级成绩后重新选题。')
+  }
+  return {
+    title: assignment.title.slice(0, 190) + ' · 变式训练',
+    classId: assignment.class_id,
+    subject: subject as AssignmentSubject,
+    dueAt: '',
+    allowLate: false,
+  }
 }
