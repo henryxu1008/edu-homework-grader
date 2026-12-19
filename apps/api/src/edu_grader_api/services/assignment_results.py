@@ -70,7 +70,7 @@ def current_review_tasks(
     """Read the effective grading run and teacher decisions without loading student answers."""
     if not attempt_ids:
         return []
-    run_columns = [GradingRun.score, GradingRun.max_score]
+    run_columns = [GradingRun.score, GradingRun.max_score, GradingRun.grader_version]
     if include_feedback:
         run_columns.append(GradingRun.evidence_json)
     statement = (
@@ -87,7 +87,10 @@ def current_review_tasks(
             ),
             joinedload(ReviewTask.grading_run).load_only(*run_columns),
             joinedload(ReviewTask.decisions).load_only(
-                ReviewDecision.final_score, ReviewDecision.task_version, ReviewDecision.created_at
+                ReviewDecision.action,
+                ReviewDecision.final_score,
+                ReviewDecision.task_version,
+                ReviewDecision.created_at,
             ),
         )
         .order_by(AssignmentItem.position)

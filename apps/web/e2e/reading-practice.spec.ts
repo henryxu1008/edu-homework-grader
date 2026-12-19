@@ -1,0 +1,85 @@
+import { expect, test, type Page } from '@playwright/test'
+
+async function signIn(page: Page, role: 'student' | 'teacher') {
+  const response = await page.request.post('/api/auth/e2e-session', {
+    headers: { 'X-E2E-Token': `e2e-${role}-token` },
+  })
+  expect(response.ok()).toBe(true)
+}
+
+test('reading assistance is opt-in, flags uncertainty and keeps the teacher decision intact', async ({ page }) => {
+  await signIn(page, 'teacher')
+  const task = {
+    id: 'task-one', question_type: 'E4', reason: 'needs_review', student_name: '学生甲',
+    assignment_title: '阅读理解 · 细节辨析', position: 3, submitted_late: false, assignment_id: 'assignment-one',
+  }
+  await page.route('**/api/core/v1/review-tasks', route => route.fulfill({ json: { review_tasks: [task] } }))
+  const detail = {
+    ...task, status: 'open', version: 4, reading_assist_available: true,
+    reading_material: 'The library opened at nine. Mia borrowed two books and Leo borrowed five.',
+    prompt: 'How many books did Mia and Leo each borrow?',
+    grading: { score: 0, max_score: 1 }, answer: { text: 'Mia got two books. Leo borrowed four.' },
+  }
+  await page.route('**/api/core/v1/review-tasks/task-one', route => route.fulfill({ json: detail }))
+  let analyses = 0
+  await page.route('**/api/core/v1/review-tasks/task-one/reading-assistance', route => {
+    analyses++
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().headers()['x-csrf-token']).toBeTruthy()
+    expect(route.request().postDataJSON()).toEqual({ version: 4 })
+    return route.fulfill({ json: {
+      task_id: task.id, version: 4, requires_review: true, model: 'cross-encoder/nli-deberta-v3-small',
+      max_score: 1, suggested_score: null, points: [
+        { code: 'a', subject: 'Mia', evidence: 'Mia borrowed two books', reason: 'supported_paraphrase', risks: [], score: 0.5, max_score: 0.5 },
+        { code: 'b', subject: 'Leo', evidence: 'Leo borrowed five', reason: 'needs_check', risks: ['quantity'], score: null, max_score: 0.5 },
+      ],
+    } })
+  })
+  await page.goto('/teacher/reviews')
+  const open = page.getByRole('button', { name: '查看证据' })
+  await open.click()
+  await page.getByLabel('处理方式').selectOption('adjust_score')
+  await page.getByLabel('最终分数').fill('0.5')
+  await page.getByLabel('处理理由').fill('第一处数量正确，第二处与原文不符。')
+  expect(analyses).toBe(0)
+  await page.getByRole('button', { name: '分析阅读答案' }).click()
+  const assist = page.getByRole('region', { name: '阅读复核辅助' })
+  await expect(assist).toContainText('核对数量和单位')
+  await expect(assist).toContainText('暂不建议分数')
+  await expect(page.getByLabel('处理方式')).toHaveValue('adjust_score')
+  await expect(page.getByLabel('最终分数')).toHaveValue('0.5')
+  await expect(page.getByLabel('处理理由')).toHaveValue('第一处数量正确，第二处与原文不符。')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+
+  detail.reading_assist_available = false
+  await open.click()
+  await expect(page.getByLabel('处理方式')).toHaveValue('confirm')
+  await expect(assist).toHaveCount(0)
+  expect(analyses).toBe(1)
+})
+
+test('student sees review priorities, limited evidence and the exact assigned objective on mobile', async ({ page }) => {
+  await signIn(page, 'student')
+  const record = { class_name: '初一（2）班', subject: 'mathematics', attempt_count: 5, review_due: false, days_since_last: 1 }
+  await page.route('**/api/core/v1/student/practice', route => route.fulfill({ json: {
+    mastery: [
+      { ...record, knowledge_point: '合并同类项', level: 'weak', mastery_percent: 42, review_due: true, days_since_last: 3 },
+      { ...record, knowledge_point: '有理数乘除法', level: 'developing', mastery_percent: 71 },
+      { ...record, knowledge_point: '阅读理解 · 细节', subject: 'english', level: 'insufficient', mastery_percent: null, attempt_count: 2 },
+    ],
+    items: [{
+      assignment_id: 'source', item_id: 'original', assignment_title: '整式与运算', position: 3,
+      knowledge_point: '合并同类项', subject: 'mathematics', question_type: 'M2', review_due: true,
+      prompt: '化简 3x + 2y − x + y。', miss_count: 2, can_check: false,
+      target: { assignment_id: 'next', item_id: 'next-item', assignment_title: '整式化简专练', position: 2, kind: 'objective' },
+    }],
+  } }))
+  await page.goto('/student')
+  const practice = page.getByRole('region', { name: '我的错题' })
+  await expect(practice).toContainText('记录较少')
+  await expect(practice).toContainText('42%')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(practice.getByRole('link', { name: '练习同知识点' })).toHaveAttribute('href', '/student/assignments/next?item=next-item')
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})

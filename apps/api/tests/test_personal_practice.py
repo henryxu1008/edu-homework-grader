@@ -5,7 +5,11 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import event, select
-from test_ai_question_review import _add_validation_run, _make_review_draft
+from test_ai_question_review import (
+    _add_second_review_draft,
+    _add_validation_run,
+    _make_review_draft,
+)
 from test_assignments import authorize, published_assignment_for_student, published_question_version
 from test_assignments import client as _client
 from test_assignments import session as _session
@@ -17,6 +21,8 @@ from edu_grader_api.models import (
     AssignmentItem,
     AssignmentStatus,
     Classroom,
+    ClassTeacher,
+    CurriculumRevisionStatus,
     Enrollment,
     GradingPolicy,
     ReviewAction,
@@ -31,7 +37,8 @@ from edu_grader_api.models import (
 from edu_grader_api.services.ai_question_review import accept_review_draft
 from edu_grader_api.services.appeals import create_student_appeal, decide_appeal
 from edu_grader_api.services.assignment_results import current_review_tasks
-from edu_grader_api.services.personal_practice import get_practice_items
+from edu_grader_api.services.personal_practice import get_practice, get_practice_items
+from edu_grader_api.services.practice_mastery import estimate
 from edu_grader_api.services.question_verification import VARIANT_CHECK_VERSION
 from edu_grader_api.services.reviews import publish_attempt_results
 
@@ -108,6 +115,7 @@ def test_private_publication_no_grade_or_answer_leak(client, session):
     assert res.status_code == 200
     assert res.headers["cache-control"] == "no-store"
     assert res.json() == {
+        "mastery": [],
         "items": [
             {
                 "assignment_id": str(assignment.id),
@@ -121,9 +129,11 @@ def test_private_publication_no_grade_or_answer_leak(client, session):
                 "can_check": True,
                 "can_check_math": False,
                 "miss_count": 1,
+                "knowledge_point": None,
+                "review_due": False,
                 "target": None,
             }
-        ]
+        ],
     }
     assert (
         client.get(
@@ -164,6 +174,8 @@ def test_same_version_across_classes_and_pending_results_cannot_be_tried(session
 @pytest.mark.parametrize("full", [True, False])
 def test_correction_draft_blocks_trial_and_latest_published_result_wins(session, full):
     student, _, assignment, _, _ = published_assignment_for_student(session)
+    (version,) = _accepted_versions(session, assignment, 1)
+    assignment = _assign(session, assignment, version).assignment
     (task,) = _grade(session, student, assignment)
     appeal = create_student_appeal(
         session,
@@ -182,7 +194,7 @@ def test_correction_draft_blocks_trial_and_latest_published_result_wins(session,
         reason=None,
     )
     session.flush()
-    assert _list(session, student) == []
+    assert _practice(session, student) == {"items": [], "mastery": []}
     attempt = _submit(
         session,
         student,
@@ -195,7 +207,7 @@ def test_correction_draft_blocks_trial_and_latest_published_result_wins(session,
         _decide(session, assignment, current)
     else:
         _decide(session, assignment, current, ReviewAction.ADJUST_SCORE, 0)
-    assert _list(session, student) == []
+    assert _practice(session, student) == {"items": [], "mastery": []}
     publish_attempt_results(
         session,
         tenant_id=student.tenant_id,
@@ -204,6 +216,7 @@ def test_correction_draft_blocks_trial_and_latest_published_result_wins(session,
         attempt_id=attempt.id,
     )
     assert [row["miss_count"] for row in _list(session, student)] == ([] if full else [1])
+    assert _practice(session, student)["mastery"][0]["attempt_count"] == 1
 
 
 def test_missing_consent_cannot_read_practice(client, session):
@@ -260,6 +273,8 @@ def test_only_assigned_accepted_direct_variant_precedes_repeat_and_clears_source
     followup.assignment.status = AssignmentStatus.DRAFT
     assert _list(session, student)[0]["target"]["kind"] == "repeat"
     followup.assignment.status = AssignmentStatus.PUBLISHED
+    assert _list(session, student)[0]["target"]["kind"] == "variant"
+    draft.job.curriculum_objective_revision.status = CurriculumRevisionStatus.RETIRED
     row = _list(session, student)[0]
     assert row["can_check"] is False
     assert row["target"] == {
@@ -316,3 +331,189 @@ def test_bounded_list_uses_bulk_queries_without_answer_content(session):
     assert all(
         "answer_json" not in sql and "question_versions.rule_json" not in sql for sql in statements
     )
+
+
+def _accepted_versions(session, assignment, count, *, label="Addition"):
+    draft, _ = _make_review_draft(session)
+    draft.job.tenant_id = assignment.tenant_id
+    draft.job.teacher_user_id = assignment.created_by_user_id
+    draft.job.curriculum_objective_revision.objective.knowledge_point = label
+    draft.job.curriculum_objective_revision.objective.subject = "Mathematics"
+    versions = []
+    for index in range(count):
+        if index:
+            draft = _add_second_review_draft(session, draft)
+        _add_validation_run(session, draft, ValidationRunStatus.PASSED)
+        accepted = accept_review_draft(session, draft, assignment.created_by_user, 1, False)
+        accepted.question_version.status = VersionStatus.PUBLISHED
+        versions.append(accepted.question_version)
+    return versions
+
+
+def _practice(session, student):
+    return get_practice(session, tenant_id=student.tenant_id, student_id=student.id)
+
+
+@pytest.mark.parametrize(
+    "scores,level,percent,interval",
+    [
+        ([0, 0], "insufficient", None, None),
+        ([1, 0.5, 0], "weak", 50, 1),
+        ([1, 1, 0], "developing", 60, 3),
+        ([1, 1, 1], "secure", 80, 7),
+    ],
+)
+def test_mastery_thresholds_and_review_clock(scores, level, percent, interval):
+    now = utc_now()
+    for days in (interval - 1, interval) if interval else (0, 100):
+        when = (now - timedelta(days=days)).replace(tzinfo=None)
+        state = estimate([(when, score) for score in scores], now=now)
+        assert (state.level, state.mastery_percent) == (level, percent)
+        assert state.review_due is (days == interval)
+        assert state.days_since_last == days
+
+
+def test_mastery_counts_distinct_latest_reviews_even_without_mistakes(client, session):
+    student, classroom, assignment, _, _ = published_assignment_for_student(session)
+    a, b, c = _accepted_versions(session, assignment, 3)
+    for version in (a, b, a):
+        _grade(session, student, _assign(session, assignment, version).assignment)
+    assert _practice(session, student)["mastery"] == [
+        {
+            "class_name": classroom.name,
+            "subject": "mathematics",
+            "knowledge_point": "Addition",
+            "attempt_count": 2,
+            "mastery_percent": None,
+            "level": "insufficient",
+            "review_due": False,
+            "days_since_last": 0,
+        }
+    ]
+    for version in (a, c):
+        _grade(
+            session,
+            student,
+            _assign(session, assignment, version).assignment,
+            full=True,
+        )
+    practice = _practice(session, student)
+    assert practice["mastery"][0]["mastery_percent"] == 60
+    assert practice["mastery"][0]["attempt_count"] == 3
+    assert [item["knowledge_point"] for item in practice["items"]] == ["Addition"]
+    _grade(session, student, _assign(session, assignment, b).assignment, full=True)
+    session.commit()
+    response = client.get("/v1/student/practice", headers=authorize(client, student))
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+    assert response.json()["mastery"][0]["mastery_percent"] == 80
+    assert response.json()["mastery"][0]["level"] == "secure"
+
+
+def test_objective_target_is_unique_scoped_and_lower_priority_than_repeat(session):
+    student, classroom, assignment, _, _ = published_assignment_for_student(session)
+    a, b, c = _accepted_versions(session, assignment, 3)
+    (unrelated,) = _accepted_versions(session, assignment, 1)  # same label, different revision
+    for version in (a, b):
+        _grade(session, student, _assign(session, assignment, version).assignment)
+    _assign(session, assignment, unrelated)
+    other = Classroom(tenant=classroom.tenant, code="8B", name="Other class")
+    session.add(Enrollment(classroom=other, student=student))
+    _assign(session, assignment, c, classroom=other)
+    assert all(item["target"] is None for item in _list(session, student))
+    alternative = _assign(session, assignment, c)
+    _assign(session, assignment, c)  # multiple assignments with the same target version
+    rows = _list(session, student)
+    assert [row["can_check"] for row in rows] == [False, True]
+    assert rows[0]["target"] == {
+        "kind": "objective",
+        "assignment_id": str(alternative.assignment_id),
+        "item_id": str(alternative.id),
+        "assignment_title": alternative.assignment.title,
+        "position": 1,
+    }
+    _assign(session, assignment, b)
+    assert [row["target"]["kind"] for row in _list(session, student)] == [
+        "repeat",
+        "objective",
+    ]
+
+
+def test_review_due_precedes_frequent_errors_and_other_class_evidence_is_separate(
+    session,
+):
+    student, classroom, assignment, _, manual = published_assignment_for_student(session)
+    versions = _accepted_versions(session, assignment, 3)
+    for version in versions:
+        (task,) = _grade(session, student, _assign(session, assignment, version).assignment)
+        task.attempt_answer.attempt.submitted_at = utc_now() - timedelta(days=2)
+    _grade(session, student, assignment)
+    _grade(session, student, _assign(session, assignment, manual).assignment)
+    other = Classroom(tenant=classroom.tenant, code="8B", name="Other class")
+    session.add(Enrollment(classroom=other, student=student))
+    session.add(ClassTeacher(classroom=other, teacher=assignment.created_by_user))
+    other_item = _assign(session, assignment, versions[0], classroom=other)
+    _grade(session, student, other_item.assignment, full=True)
+    practice = _practice(session, student)
+    assert [(m["class_name"], m["level"], m["attempt_count"]) for m in practice["mastery"]] == [
+        (classroom.name, "weak", 3),
+        (other.name, "insufficient", 1),
+    ]
+    assert [row["review_due"] for row in practice["items"]] == [True, True, True, False]
+    assert practice["items"][-1]["miss_count"] == 2
+    assert practice["items"][-1]["knowledge_point"] is None
+
+
+def test_mastery_excludes_unpublished_unavailable_flagged_and_unresolved_grades(
+    session,
+):
+    student, _, assignment, _, _ = published_assignment_for_student(session)
+    a, b, c, d = _accepted_versions(session, assignment, 4)
+    _grade(session, student, _assign(session, assignment, a).assignment, publish=False)
+    (unavailable,) = _grade(session, student, _assign(session, assignment, b).assignment)
+    unavailable.grading_run.grader_version = "grader-unavailable"
+    (flagged,) = _grade(session, student, _assign(session, assignment, c).assignment)
+    flagged.decisions[0].action = ReviewAction.REPORT_RULE_PROBLEM
+    (unresolved,) = _grade(session, student, _assign(session, assignment, d).assignment)
+    unresolved.status = ReviewTaskStatus.OPEN
+    session.flush()
+    session.expire_all()
+    assert _practice(session, student) == {"mastery": [], "items": []}
+
+
+def test_active_same_revision_target_revokes_cached_self_check(client, session):
+    student, _, assignment, _, _ = published_assignment_for_student(session)
+    a, b = _accepted_versions(session, assignment, 2)
+    original = _assign(session, assignment, a)
+    _grade(session, student, original.assignment)
+    assert _list(session, student)[0]["can_check"]
+    alternative = _assign(session, assignment, b)
+    session.commit()
+    headers = authorize(client, student)
+    practice = client.get("/v1/student/practice", headers=headers).json()
+    assert practice["items"][0]["target"]["kind"] == "objective"
+    assert b.prompt not in str(practice)
+    for item in (original, alternative):
+        response = client.post(
+            f"/v1/student/practice/{item.id}/check", json={"text": "4"}, headers=headers
+        )
+        assert response.status_code == 404
+    _grade(session, student, alternative.assignment, publish=False)
+    assert _list(session, student)[0]["target"] is None
+    repeat = _assign(session, assignment, a)
+    _grade(session, student, repeat.assignment, publish=False)
+    assert _list(session, student) == []
+
+
+def test_legacy_read_only_mistake_cannot_displace_actionable_practice(session):
+    student, _, assignment, _, _ = published_assignment_for_student(session)
+    _grade(session, student, assignment)
+    version = published_question_version(
+        session,
+        teacher=assignment.created_by_user,
+        tenant=assignment.tenant,
+        question_type="M2",
+        title="Legacy",
+    )
+    _grade(session, student, _assign(session, assignment, version).assignment)
+    assert [row["can_check"] for row in _list(session, student)] == [True, False]

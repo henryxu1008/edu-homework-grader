@@ -4,7 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import StudentPractice from '../app/components/student/StudentPractice.vue'
-import type { PracticeItem } from '../app/lib/student-api'
+import type { KnowledgeMastery, PracticeItem } from '../app/lib/student-api'
 
 const item: PracticeItem = {
   assignment_id: 'source', item_id: 'q1', assignment_title: '加法', position: 2,
@@ -12,8 +12,13 @@ const item: PracticeItem = {
   miss_count: 3, can_check: true, target: null
 }
 
-async function practice(items: PracticeItem[]) {
-  const request = vi.fn().mockResolvedValueOnce({ items })
+const record: KnowledgeMastery = {
+  class_name: '甲班', subject: 'mathematics', knowledge_point: '加法', review_due: true,
+  level: 'weak', mastery_percent: 36, attempt_count: 3, days_since_last: 2
+}
+
+async function practice(items: PracticeItem[], mastery: KnowledgeMastery[] = []) {
+  const request = vi.fn().mockResolvedValueOnce({ items, mastery })
   vi.stubGlobal('$fetch', request)
   const wrapper = mount(StudentPractice, {
     global: {
@@ -29,6 +34,47 @@ async function practice(items: PracticeItem[]) {
 
 describe('student practice', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  it('links a due knowledge point to its assigned exercise and clears estimates when refresh fails', async () => {
+    const { wrapper, request } = await practice([{
+      ...item, knowledge_point: '加法', review_due: true, can_check: false,
+      target: { kind: 'objective', assignment_id: 'next', assignment_title: '专项', position: 1, item_id: 'x/y' }
+    }], [record])
+    const card = wrapper.get('article')
+    expect(card.text()).toContain('该复习了')
+    expect(card.get('a').text()).toContain('练习同知识点')
+    expect(card.get('a').attributes('href')).toBe('/student/assignments/next?item=x%2Fy')
+    expect(wrapper.get('li').text()).toContain('优先巩固')
+    expect(wrapper.get('li').text()).toContain('36%')
+    request.mockRejectedValueOnce(new Error('Private error'))
+    await wrapper.get('button[aria-label="刷新错题"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('li').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Private error')
+    wrapper.unmount()
+  })
+
+  it('shows progress without mistakes, limits rows and protects estimates with few distinct questions', async () => {
+    const { wrapper } = await practice([], [
+      { ...record, attempt_count: 2 },
+      { ...record, knowledge_point: '减法', level: 'insufficient', mastery_percent: null },
+      { ...record, knowledge_point: '乘法', level: 'secure', mastery_percent: 92, review_due: false },
+      { ...record, knowledge_point: '除法', level: 'developing', mastery_percent: 73 }
+    ])
+    expect(wrapper.find('article').exists()).toBe(false)
+    const rows = wrapper.findAll('li')
+    expect(rows).toHaveLength(3)
+    for (const row of rows.slice(0, 2)) {
+      expect(row.text()).toContain('记录较少')
+      expect(row.text()).not.toContain('%')
+      expect(row.text()).not.toContain('该复习了')
+    }
+    expect(rows[2].text()).toContain('92%')
+    await wrapper.get('button[aria-expanded="false"]').trigger('click')
+    expect(wrapper.findAll('li')).toHaveLength(4)
+    expect(wrapper.text()).toContain('73%')
+    wrapper.unmount()
+  })
 
   it('links assigned variants and repeats to the exact item and offers review only for unsupported types', async () => {
     const target = { assignment_id: 'followup', assignment_title: '巩固练习', position: 5, item_id: 'f1' }
