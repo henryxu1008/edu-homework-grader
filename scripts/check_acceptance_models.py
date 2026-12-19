@@ -35,9 +35,11 @@ def main():
     ids = []
     for model in identifiers:
         if not re.fullmatch(
-            r"gpt-(?:5(?:\.\d+)?|4\.1|4o)(?:-mini|-terra|-luna|-sol)?-\d{4}-\d\d-\d\d",
+            r"gpt-(?:5(?:\.\d+)?|4\.1|4o)(?:-mini|-nano|-terra|-luna|-sol)?(?:-\d{4}-\d\d-\d\d)?",
             model,
         ):
+            continue
+        if model in {"gpt-5.6-sol-2026-07-09", "gpt-5.6-luna-2026-07-09", "gpt-5.5-2026-04-24"}:
             continue
         try:
             validate_immutable_openai_model_id(model)
@@ -46,10 +48,10 @@ def main():
         if model != os.environ["GENERATOR_OPENAI_MODEL"]:
             ids.append(model)
     ids.sort(reverse=True)
-    ids.sort(key=lambda model: ("mini" not in model, not model.startswith("gpt-5")))
+    ids.sort(key=lambda model: (not model[-1].isdigit(), "mini" not in model))
     print("Fixed GPT candidates:", ", ".join(ids[:20]) or "none", flush=True)
     with tempfile.TemporaryDirectory() as temp:
-        for i, model in enumerate(ids[:3]):
+        for i, model in enumerate(ids[:5]):
             report = Path(temp) / f"test-{i}.xml"
             result = subprocess.run(
                 [
