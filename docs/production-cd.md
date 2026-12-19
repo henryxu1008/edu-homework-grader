@@ -12,7 +12,7 @@ Environment Secret、审批规则、分支规则，也没有连接或变更生�
 仓库更名或转移后，先核对 GitHub 身份、Environment 审批、GHCR 包权限和集群拉取权限。
 在新地址确认四个镜像及其 digest 都可用，并核对运营评估的 OIDC 工作流引用。
 不要假定历史镜像随仓库一起迁移。历史 SHA 仅在当前 GHCR 路径下有完整四个镜像时
-才能用于手动回滚。自动恢复仍采用发布前已捕获的原始镜像引用。
+才能用于手动回滚。自动恢复采用发布前已捕获的应用镜像。
 
 ## 启用前检查
 
@@ -115,9 +115,31 @@ pwsh -NoProfile -File ./scripts/k8s/bootstrap-production-deployer.ps1 `
 
 部署前，脚本会捕获 API init/API、Grader、Web、LanguageTool、激活过期和运营评估
 清理 CronJob 的镜像引用。生产告警 CronJob 已存在时也会保存其镜像。
-若 apply 后的 rollout、API ready endpoint 或公网
-检查失败，它会用这些已捕获引用重新渲染并应用回滚版本，然后再次等待四个
-Deployment rollout。
+若 apply 后的 rollout、API ready endpoint 或公网检查失败，脚本会恢复之前的
+应用镜像，再次等待四个 Deployment 完成 rollout。API 的 `migrate` 初始化容器
+使用待恢复的 API 运行镜像，以便检查该版本实际携带的迁移记录。
+
+### 回滚时的数据库检查
+
+正常发布使用四个镜像 digest，API 初始化容器执行 `alembic upgrade head`。
+自动恢复和通过 SHA 手动回滚时，部署脚本把 `scripts/k8s/check_rollback_schema.py`
+嵌入该容器的启动命令。它在只读事务中检查数据库版本，保留已提交的迁移和数据。
+这样旧 API 遇到更新的数据库版本时，无需执行无法识别该版本的旧迁移命令。
+
+数据库和目标镜像应各有一个 Alembic 版本。版本相同可启动，跨版本仅允许以下
+经 PostgreSQL 16 验证的组合。
+
+| 当前数据库 | 可恢复的较早 API |
+| --- | --- |
+| `0032_curriculum_import_review_hardening` | `0031_operational_evaluation_runs` |
+| `0033_question_test_inputs` | `0031_operational_evaluation_runs`、`0032_curriculum_import_review_hardening` |
+
+读库失败、缺少版本、存在多个 head 或版本组合未验证时，初始化容器会拒绝启动。
+新增迁移时，先用隔离数据库实测回退版本的启动和受影响表读写，再更新兼容组合及测试。
+恢复至 `0031` 或 `0032` 后，旧 API 缺少题目测试输入摘要校验。应暂停题目发布，
+待恢复新版后再对受影响的草稿重跑测试。
+
+### 失败处置
 
 - Summary 为 `failed; rollback succeeded`：集群已恢复捕获的旧镜像，但发布
   workflow 仍然失败。保留现场，关联失败 SHA，分析 Actions 日志和平台日志，
