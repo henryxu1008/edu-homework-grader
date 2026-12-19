@@ -1,0 +1,2 @@
+class_code,class_name,student_school_id,student_display_name,student_under_14,guardian_consent_status,guardian_consent_notice_version,guardian_consent_evidence_reference
+LIVE-7A,七年级联调班,STUDENT-001,联调学生,false,not_required,,

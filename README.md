@@ -151,6 +151,27 @@ DATABASE_URL=postgresql+psycopg://edu_grader:change-me@localhost:5432/edu_grader
   python -m alembic -c apps/api/alembic.ini downgrade base
 ```
 
+### 本机真实课堂联调
+
+在已安装 Python 项目依赖（`make install-python`）、前端依赖和 Playwright Chromium 的环境中，
+从仓库根目录运行以下命令。需要支持 `!override` 的 Docker Compose 及可用的本地 Docker 服务。
+
+```bash
+make web-build
+python scripts/live_classroom.py
+```
+
+脚本在独立的 Compose 项目中启动 PostgreSQL、Redis、Keycloak、Grader 和 LanguageTool，
+在宿主机启动 API 与 Nuxt 构建产物。仅绑定回环地址，使用虚构的教师、学生与名册。
+前端使用 13000 端口，API 使用 28001，Keycloak 使用 28080，数据库和 Redis 使用 25432、26379，
+Grader 和 LanguageTool 使用 18010、18011。首次运行需要构建模型和语法服务镜像。
+
+验收包括双角色 OIDC 登录、四类题目测试发布、移动端作答、自动判卷、人工复核与成绩发布、
+申诉订正，以及数据库中的模型版本和审计链校验。脚本也检查真实语法反馈和近义句排序。
+默认退出时清理本次容器和数据卷。`--serve` 仅保留服务供手工联调，按 Ctrl+C 清理。
+已有本地真实判卷服务时可加 `--external-grader` 复用。该流程不使用外部 AI 密钥，
+真实生成模型的接口验收由独立的 Live generator provider acceptance 工作流执行。
+
 ### 用一个班级验收作业流程
 
 1. 教师在工作台创建题目。数值题可以加载建议测试，逐项核对后运行测试、发布题目，接着在作业里选班级、题目和截止时间。
