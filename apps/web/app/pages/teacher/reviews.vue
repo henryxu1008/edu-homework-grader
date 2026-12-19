@@ -56,8 +56,13 @@
       <p class="prompt">{{ detail.prompt }}</p>
       <div class="evidence">
         <div><p>学生答案</p><strong>{{ detail.answer?.text ?? detail.answer?.latex ?? pretty(detail.answer) }}</strong></div>
-        <div><p>系统评分</p><strong>{{ detail.grading.score }} / {{ detail.grading.max_score }}</strong></div>
+        <div><p>系统暂分</p><strong>{{ detail.grading.score }} / {{ detail.grading.max_score }}</strong></div>
       </div>
+      <TeacherReadingAssist
+        v-if="activeTask.question_type === 'E4' && activeTask.id === detail.id && detail.status === 'open' && detail.reading_assist_available === true"
+        :key="`${detail.id}:${detail.version}`"
+        :task-id="detail.id" :version="detail.version" :disabled="saving || loading"
+      />
       <details><summary>查看评分规则、证据与复核记录</summary>
         <h3>规则快照</h3><pre>{{ pretty(detail.rule_snapshot) }}</pre>
         <h3>评分结果</h3><pre>{{ pretty(detail.grading) }}</pre>
@@ -85,6 +90,7 @@
 import { fetchClassResults, type StudentResult } from '../../lib/class-results'
 import { fetchCurrentPrincipal } from '../../lib/student-api'
 import { batchConfirmReviewTasks, decideReviewTask, fetchTeacherReviewTask, fetchTeacherReviewTasks, fetchTeacherWorkspace, publishAttemptResults, type TeacherReviewTask, type TeacherReviewTaskDetail } from '../../lib/teacher-api'
+import TeacherReadingAssist from '../../components/teacher/TeacherReadingAssist.vue'
 import TeacherWorkbenchNav from '../../components/teacher/TeacherWorkbenchNav.vue'
 
 const route = useRoute()

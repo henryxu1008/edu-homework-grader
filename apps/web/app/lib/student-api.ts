@@ -19,7 +19,20 @@ export interface PracticeLocation {
   position: number
 }
 
+export interface KnowledgeMastery {
+  class_name: string
+  subject: 'mathematics' | 'english'
+  knowledge_point: string
+  attempt_count: number
+  mastery_percent: number | null
+  level: 'insufficient' | 'weak' | 'developing' | 'secure'
+  review_due: boolean
+  days_since_last: number
+}
+
 export interface PracticeItem extends PracticeLocation {
+  knowledge_point?: string | null
+  review_due?: boolean
   subject: 'mathematics' | 'english'
   question_type: string
   prompt: string
@@ -27,7 +40,7 @@ export interface PracticeItem extends PracticeLocation {
   miss_count: number
   can_check: boolean
   can_check_math?: boolean
-  target: (PracticeLocation & { kind: 'variant' | 'repeat' }) | null
+  target: (PracticeLocation & { kind: 'variant' | 'repeat' | 'objective' }) | null
 }
 
 export interface PracticeResult {

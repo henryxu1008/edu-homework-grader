@@ -102,6 +102,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://edu_grader:change-me@localhost:5432/edu_grader"
     redis_url: str = "redis://localhost:6379/0"
     grader_base_url: str = "http://localhost:8010"
+    reading_assist_enabled: bool = False
     grader_request_timeout_seconds: float = Field(
         default=10.0,
         gt=0,

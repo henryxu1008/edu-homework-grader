@@ -46,7 +46,24 @@ export interface TeacherReviewTask {
   submitted_late: boolean
 }
 
+export interface ReadingAssistancePoint {
+  code: string
+  subject: string
+  evidence: string
+  reason: string
+  risks: string[]
+}
+
+export interface ReadingAssistance {
+  task_id: string
+  version: number
+  model: 'cross-encoder/nli-deberta-v3-small'
+  requires_review: true
+  points: ReadingAssistancePoint[]
+}
+
 export interface TeacherReviewTaskDetail {
+  reading_assist_available?: boolean
   prompt: string
   reading_material: string | null
   id: string
@@ -142,6 +159,9 @@ type Request = <T>(url: string, options?: {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
   headers?: Record<string, string>
   body?: unknown
+  signal?: AbortSignal
+  cache?: 'no-store'
+  retry?: number
 }) => Promise<T>
 
 export async function fetchTeacherWorkspace(request: Request): Promise<{
@@ -184,6 +204,15 @@ export function fetchTeacherReviewTask(
   request: Request, taskId: string,
 ): Promise<TeacherReviewTaskDetail> {
   return request(`/api/core/v1/review-tasks/${taskId}`)
+}
+
+export function fetchReadingAssistance(
+  request: Request, csrfToken: string, taskId: string, version: number, signal: AbortSignal,
+): Promise<ReadingAssistance> {
+  return request(`/api/core/v1/review-tasks/${encodeURIComponent(taskId)}/reading-assistance`, {
+    method: 'POST', headers: { 'X-CSRF-Token': csrfToken }, body: { version },
+    cache: 'no-store', retry: 0, signal,
+  })
 }
 
 export function decideReviewTask(

@@ -1,6 +1,9 @@
 """Student practice is a read-only projection of published work and grades."""
 
 from collections import defaultdict
+from dataclasses import asdict
+from math import isfinite
+from typing import NamedTuple
 from uuid import UUID
 
 from sqlalchemy import Row, and_, func, select
@@ -12,6 +15,11 @@ from ..models import (
     AssignmentStatus,
     AttemptStatus,
     Classroom,
+    CurriculumActivityType,
+    CurriculumObjective,
+    CurriculumObjectiveRevision,
+    CurriculumProfileStatus,
+    CurriculumRevisionStatus,
     Enrollment,
     GeneratedQuestionDraft,
     GeneratedQuestionReviewDecision,
@@ -20,6 +28,7 @@ from ..models import (
     GradingPolicy,
     Question,
     QuestionVersion,
+    ReviewAction,
     Role,
     StudentAttempt,
     User,
@@ -29,6 +38,15 @@ from ..models import (
 from .assignment_results import current_review_tasks, final_score, fully_reviewed
 from .assignments import SUBJECT_QUESTION_TYPES
 from .generation import GenerationServiceError, job_variant_source
+from .practice_mastery import Mastery, estimate
+
+
+class _Objective(NamedTuple):
+    class_id: UUID
+    class_name: str
+    subject: str
+    revision_id: UUID
+    knowledge_point: str
 
 
 def _visible_items(session: Session, tenant_id: UUID, student_id: UUID) -> list[Row]:
@@ -36,9 +54,13 @@ def _visible_items(session: Session, tenant_id: UUID, student_id: UUID) -> list[
     # must not allow practice against the grade of its predecessor.
     latest = (
         select(
-            StudentAttempt.assignment_id, func.max(StudentAttempt.attempt_number).label("number")
+            StudentAttempt.assignment_id,
+            func.max(StudentAttempt.attempt_number).label("number"),
         )
-        .where(StudentAttempt.tenant_id == tenant_id, StudentAttempt.student_id == student_id)
+        .where(
+            StudentAttempt.tenant_id == tenant_id,
+            StudentAttempt.student_id == student_id,
+        )
         .group_by(StudentAttempt.assignment_id)
         .subquery()
     )
@@ -47,6 +69,7 @@ def _visible_items(session: Session, tenant_id: UUID, student_id: UUID) -> list[
         session.execute(
             select(
                 Assignment.class_id,
+                Classroom.name.label("class_name"),
                 Assignment.id.label("assignment_id"),
                 Assignment.title,
                 Assignment.subject,
@@ -57,6 +80,7 @@ def _visible_items(session: Session, tenant_id: UUID, student_id: UUID) -> list[
                 AssignmentItem.position,
                 QuestionVersion.id.label("version_id"),
                 QuestionVersion.question_type,
+                GradingPolicy.policy_version,
                 StudentAttempt.id.label("attempt_id"),
                 StudentAttempt.status,
                 StudentAttempt.attempt_number,
@@ -67,8 +91,12 @@ def _visible_items(session: Session, tenant_id: UUID, student_id: UUID) -> list[
             .join(Classroom, Classroom.id == Assignment.class_id)
             .join(Enrollment, Enrollment.class_id == Classroom.id)
             .join(AssignmentItem, AssignmentItem.assignment_id == Assignment.id)
-            .join(QuestionVersion, QuestionVersion.id == AssignmentItem.question_version_id)
+            .join(
+                QuestionVersion,
+                QuestionVersion.id == AssignmentItem.question_version_id,
+            )
             .join(Question, Question.id == QuestionVersion.question_id)
+            .outerjoin(GradingPolicy, GradingPolicy.id == QuestionVersion.grading_policy_id)
             .outerjoin(latest, latest.c.assignment_id == Assignment.id)
             .outerjoin(
                 StudentAttempt,
@@ -93,40 +121,96 @@ def _visible_items(session: Session, tenant_id: UUID, student_id: UUID) -> list[
     )
 
 
-def _variant_sources(session: Session, tenant_id: UUID, items: list[Row]) -> dict[UUID, Row]:
-    """Use the accepted version and exact source pair, never a title or prompt match."""
+def _accepted_links(
+    session: Session, tenant_id: UUID, items: list[Row]
+) -> tuple[dict[UUID, _Objective], dict[UUID, Row]]:
+    """Map assigned items via the teacher's exact accepted version, never prompt similarity."""
     decision = GeneratedQuestionReviewDecision
     draft = GeneratedQuestionDraft
-    versions = {item.version_id for item in items}
+    revision = CurriculumObjectiveRevision
+    objective = CurriculumObjective
+    by_version = defaultdict(list)
     by_id = {item.item_id: item for item in items}
+    for item in items:
+        by_version[item.version_id].append(item)
+    objectives = {}
     sources = {}
-    for version_id, job in session.execute(
-        select(decision.accepted_question_version_id, GenerationJob)
+    accepted = session.execute(
+        select(
+            decision.accepted_question_version_id,
+            GenerationJob,
+            revision.id,
+            revision.allowed_question_types,
+            objective.subject,
+            objective.knowledge_point,
+            objective.code,
+            and_(
+                GenerationJob.curriculum_profile_id == objective.profile_id,
+                objective.status == CurriculumProfileStatus.ACTIVE,
+                revision.status == CurriculumRevisionStatus.ACTIVE,
+                revision.activity_type == CurriculumActivityType.SCORED_QUESTION,
+            ).label("active_mapping"),
+        )
         .select_from(decision)
         .join(draft, draft.id == decision.generated_question_draft_id)
         .join(GenerationJob, GenerationJob.id == draft.job_id)
         .join(User, User.id == decision.actor_user_id)
-        .options(load_only(GenerationJob.distribution_json))
+        .join(revision, revision.id == GenerationJob.curriculum_objective_revision_id)
+        .join(objective, objective.id == revision.objective_id)
+        .options(load_only(GenerationJob.distribution_json, GenerationJob.subject))
         .where(
-            decision.accepted_question_version_id.in_(versions),
+            decision.accepted_question_version_id.in_(by_version),
             decision.action == "accept",
             draft.teacher_state == "accepted",
             GenerationJob.tenant_id == tenant_id,
             User.tenant_id == tenant_id,
             User.role == Role.TEACHER,
         )
-    ):
+    )
+    # More than one accepted mapping is ambiguous, even with identical display labels.
+    seen = set()
+    for version_id, job, revision_id, types, subject, point, code, active in accepted:
+        if version_id in seen:
+            for item in by_version[version_id]:
+                objectives.pop(item.item_id, None)
+                sources.pop(item.item_id, None)
+            continue
+        seen.add(version_id)
+        # Match the normalization used by generation._eligible_variant_prompt.
+        subject = subject.strip().casefold()
+        active = active and (job.subject or "").strip().casefold() == subject
         try:
             source = job_variant_source(job)
         except GenerationServiceError:
             continue
-        if (
-            source is not None
-            and (original := by_id.get(source.assignment_item_id))
-            and original.assignment_id == source.assignment_id
-        ):
-            sources[version_id] = original
-    return sources
+        for item in by_version[version_id]:
+            # An explicit teacher-approved pair survives curriculum retirement.
+            # Its authority comes from the source assignment and accepted version,
+            # independently of eligibility for inferred same-objective practice.
+            if (
+                source is not None
+                and (original := by_id.get(source.assignment_item_id))
+                and original.assignment_id == source.assignment_id
+                and original.class_id == item.class_id
+                and original.subject == item.subject
+                and original.question_type == item.question_type
+            ):
+                sources[item.item_id] = original
+            if (
+                not active
+                or item.subject != subject
+                or item.question_type not in types
+                or item.question_type not in SUBJECT_QUESTION_TYPES.get(subject, ())
+            ):
+                continue
+            objectives[item.item_id] = _Objective(
+                item.class_id,
+                item.class_name,
+                subject,
+                revision_id,
+                (point or "").strip() or code,
+            )
+    return objectives, sources
 
 
 def _location(item: Row) -> dict:
@@ -138,7 +222,7 @@ def _location(item: Row) -> dict:
     }
 
 
-def _published_outcomes(session: Session, items: list[Row]) -> dict[UUID, bool]:
+def _published_outcomes(session: Session, items: list[Row]) -> dict[UUID, float]:
     """A missing entry means this item is not eligible for student feedback."""
     item_ids = defaultdict(set)
     for item in items:
@@ -147,12 +231,26 @@ def _published_outcomes(session: Session, items: list[Row]) -> dict[UUID, bool]:
     tasks = defaultdict(list)
     for task in current_review_tasks(session, attempt_ids=list(item_ids)):
         tasks[task.attempt_answer.attempt_id].append(task)
-    return {
-        task.attempt_answer.assignment_item_id: final_score(task) < task.grading_run.max_score
-        for attempt_id, ids in item_ids.items()
-        if fully_reviewed(tasks[attempt_id], ids)
-        for task in tasks[attempt_id]
-    }
+    scores = {}
+    for attempt_id, ids in item_ids.items():
+        if not fully_reviewed(tasks[attempt_id], ids):
+            continue
+        for task in tasks[attempt_id]:
+            run = task.grading_run
+            if (
+                run.grader_version == "grader-unavailable"
+                or not task.decisions
+                or any(
+                    decision.action not in (ReviewAction.CONFIRM, ReviewAction.ADJUST_SCORE)
+                    or decision.final_score is None
+                    for decision in task.decisions
+                )
+            ):
+                continue
+            score = final_score(task)
+            if isfinite(run.max_score) and run.max_score > 0 and 0 <= score <= run.max_score:
+                scores[task.attempt_answer.assignment_item_id] = score / run.max_score
+    return scores
 
 
 def _can_submit(item: Row) -> bool:
@@ -175,41 +273,85 @@ def _supports_self_check(question_type: str, policy_version: str | None) -> bool
     }
 
 
-def get_practice_items(session: Session, *, tenant_id: UUID, student_id: UUID) -> list[dict]:
-    """Rank remaining mistakes and authorize self-checks without a formal target."""
-    items = _visible_items(session, tenant_id, student_id)
-    missed = _published_outcomes(session, items)
-    if not any(missed.values()):
-        return []
-    sources = _variant_sources(session, tenant_id, items)
-    # Progress and recommendations stay in the same class. Protection against
-    # practising an active graded question applies across all enrolled classes.
-    blocked = set()
-    targets = {}
-    mistakes = {}
+def _mastery(
+    items: list[Row], scores: dict[UUID, float], objectives: dict[UUID, _Objective]
+) -> dict[_Objective, Mastery]:
+    # _visible_items is chronological. Repeating a version replaces its earlier
+    # evidence, including across assignments, without increasing sample size.
+    evidence = defaultdict(dict)
     for item in items:
-        key = (item.class_id, item.version_id)
-        source = sources.get(item.version_id)
+        objective = objectives.get(item.item_id)
+        if objective and item.item_id in scores:
+            evidence[objective][item.version_id] = (
+                item.submitted_at,
+                scores[item.item_id],
+            )
+    now = utc_now()
+    return {key: estimate(rows.values(), now=now) for key, rows in evidence.items()}
+
+
+def _key(item: Row) -> tuple[UUID, str, UUID]:
+    return item.class_id, item.subject, item.version_id
+
+
+def _select_targets(ranked, objectives, blocked, variants, repeats, alternatives) -> dict:
+    """Reserve direct follow-ups before any fallback, serving each version only once."""
+    targets = {}
+    used = set()
+    for kind, candidates in (
+        ("variant", variants),
+        ("repeat", repeats),
+        ("objective", alternatives),
+    ):
+        for group in candidates.values():
+            group.sort(key=lambda row: (row.due_at, row.item_id), reverse=True)
+        for _, item in ranked:
+            if item.item_id in targets:
+                continue
+            if kind == "objective" and item.version_id in blocked:
+                continue
+            key = objectives.get(item.item_id) if kind == "objective" else _key(item)
+            group = candidates.get(key)
+            while group:
+                candidate = group.pop()
+                if candidate.version_id not in used:
+                    used.add(candidate.version_id)
+                    targets[item.item_id] = _location(candidate) | {"kind": kind}
+                    break
+    return targets
+
+
+def _recommendations(
+    session: Session,
+    items: list[Row],
+    scores: dict[UUID, float],
+    objectives: dict[UUID, _Objective],
+    sources: dict[UUID, Row],
+    mastery: dict[_Objective, Mastery],
+) -> list[dict]:
+    blocked = set()
+    mistakes = {}
+    variants = defaultdict(list)
+    repeats = defaultdict(list)
+    alternatives = defaultdict(list)
+    for item in items:
+        key = _key(item)
+        source = sources.get(item.item_id)
+        objective = objectives.get(item.item_id)
         origin = None
-        if (
-            source
-            and source.class_id == item.class_id
-            and source.subject == item.subject
-            and source.question_type == item.question_type
-            and source.item_id in missed
-        ):
-            origin = (source.class_id, source.version_id)
-        if item.item_id not in missed:
+        if source and source.item_id in scores:
+            origin = _key(source)
+        if item.item_id not in scores:
+            # Self-check protection spans all enrolled classes, even if the active
+            # assignment cannot be submitted now or its result is still pending.
             blocked.add(item.version_id)
             if _can_submit(item):
-                for match, kind in ((key, "repeat"), (origin, "variant")):
-                    if match is None:
-                        continue
-                    rank = (kind != "variant", item.due_at, item.item_id)
-                    if match not in targets or rank < targets[match][0]:
-                        targets[match] = (rank, _location(item) | {"kind": kind})
-            continue
-        if not missed[item.item_id]:
+                repeats[key].append(item)
+                if origin:
+                    variants[origin].append(item)
+                if objective:
+                    alternatives[objective].append(item)
+        elif scores[item.item_id] == 1:
             mistakes.pop(key, None)
             if origin:
                 mistakes.pop(origin, None)
@@ -217,23 +359,40 @@ def get_practice_items(session: Session, *, tenant_id: UUID, student_id: UUID) -
             count = mistakes[key][0] + 1 if key in mistakes else 1
             mistakes[key] = (count, item)
 
-    ranked = sorted(
-        mistakes.values(),
-        key=lambda row: (row[0], row[1].submitted_at, -row[1].position),
+    def priority(entry):
+        count, item = entry
+        state = mastery.get(objectives.get(item.item_id))
+        return (
+            state.priority if state else (False, 0),
+            count,
+            item.submitted_at,
+            -item.position,
+        )
+
+    ranked = sorted(mistakes.values(), key=priority, reverse=True)
+    targets = _select_targets(ranked, objectives, blocked, variants, repeats, alternatives)
+    # Read-only legacy questions remain accessible, but do not displace an
+    # assignment or a supported self-check from the bounded practice list.
+    ranked.sort(
+        key=lambda row: (
+            row[1].item_id in targets
+            or _supports_self_check(row[1].question_type, row[1].policy_version)
+        ),
         reverse=True,
     )
     result = []
     for count, item in ranked:
-        key = (item.class_id, item.version_id)
         if item.question_type not in SUBJECT_QUESTION_TYPES.get(item.subject, ()):
             continue
-        if item.version_id in blocked and key not in targets:
+        target = targets.get(item.item_id)
+        if target is None and item.version_id in blocked:
             continue
-        result.append((item, count, targets[key][1] if key in targets else None))
+        result.append((item, count, target))
         if len(result) == 20:
             break
     if not result:
         return []
+
     content = {
         version.id: version
         for version in session.execute(
@@ -241,25 +400,54 @@ def get_practice_items(session: Session, *, tenant_id: UUID, student_id: UUID) -
                 QuestionVersion.id,
                 QuestionVersion.prompt,
                 QuestionVersion.reading_material,
-                GradingPolicy.policy_version,
-            )
-            .outerjoin(GradingPolicy, GradingPolicy.id == QuestionVersion.grading_policy_id)
-            .where(QuestionVersion.id.in_([item.version_id for item, _, _ in result]))
+            ).where(QuestionVersion.id.in_([item.version_id for item, _, _ in result]))
         )
     }
-    return [
-        _location(item)
-        | {
-            "subject": item.subject,
-            "question_type": item.question_type,
-            "prompt": content[item.version_id].prompt,
-            "reading_material": content[item.version_id].reading_material,
-            "can_check": target is None
-            and _supports_self_check(item.question_type, content[item.version_id].policy_version),
-            "can_check_math": item.question_type == "M2"
-            and content[item.version_id].policy_version == "2",
-            "miss_count": count,
-            "target": target,
-        }
-        for item, count, target in result
-    ]
+    rows = []
+    for item, count, target in result:
+        objective = objectives.get(item.item_id)
+        rows.append(
+            _location(item)
+            | {
+                "subject": item.subject,
+                "question_type": item.question_type,
+                "prompt": content[item.version_id].prompt,
+                "reading_material": content[item.version_id].reading_material,
+                "can_check": target is None
+                and _supports_self_check(item.question_type, item.policy_version),
+                "can_check_math": item.question_type == "M2" and item.policy_version == "2",
+                "miss_count": count,
+                "knowledge_point": objective.knowledge_point if objective else None,
+                "review_due": mastery[objective].review_due if objective else False,
+                "target": target,
+            }
+        )
+    return rows
+
+
+def get_practice(session: Session, *, tenant_id: UUID, student_id: UUID) -> dict[str, list[dict]]:
+    items = _visible_items(session, tenant_id, student_id)
+    scores = _published_outcomes(session, items)
+    if not scores:
+        return {"items": [], "mastery": []}
+    objectives, sources = _accepted_links(session, tenant_id, items)
+    mastery = _mastery(items, scores, objectives)
+    return {
+        "items": _recommendations(session, items, scores, objectives, sources, mastery),
+        "mastery": [
+            {
+                "class_name": key.class_name,
+                "subject": key.subject,
+                "knowledge_point": key.knowledge_point,
+                **asdict(state),
+            }
+            for key, state in sorted(
+                mastery.items(), key=lambda pair: pair[1].priority, reverse=True
+            )
+        ],
+    }
+
+
+def get_practice_items(session: Session, *, tenant_id: UUID, student_id: UUID) -> list[dict]:
+    """Use precisely the same projection for self-check authorization as the student GET."""
+    return get_practice(session, tenant_id=tenant_id, student_id=student_id)["items"]

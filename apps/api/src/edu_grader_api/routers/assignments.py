@@ -51,7 +51,7 @@ from ..services.assignments import (
     submit_attempt,
     void_assignment,
 )
-from ..services.personal_practice import get_practice_items
+from ..services.personal_practice import get_practice
 from ..services.reviews import published_student_grading
 
 router = APIRouter(prefix="/v1/assignments", tags=["assignments"])
@@ -461,11 +461,9 @@ def student_practice_route(
     session: Annotated[Session, Depends(get_session)],
 ) -> dict[str, list[dict]]:
     response.headers["Cache-Control"] = "no-store"
-    return {
-        "items": get_practice_items(
-            session, tenant_id=UUID(principal.tenant_id), student_id=UUID(principal.user_id)
-        )
-    }
+    return get_practice(
+        session, tenant_id=UUID(principal.tenant_id), student_id=UUID(principal.user_id)
+    )
 
 
 @student_router.get("/assignments")

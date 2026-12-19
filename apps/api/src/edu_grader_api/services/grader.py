@@ -5,8 +5,13 @@ import math
 from typing import Any
 
 import httpx
-from edu_grader_processor_policy import assert_allowed_processor_url, assert_deidentified_payload
+from edu_grader_processor_policy import (
+    assert_allowed_processor_url,
+    assert_deidentified_payload,
+    assert_deidentified_text,
+)
 
+from ..policies import validate_policy
 from ..settings import settings
 
 from .questions import GradeResult
@@ -101,6 +106,24 @@ class HttpGraderClient:
             },
             grader_version=data["grader_version"],
         )
+
+    def reading_assistance(self, rule: dict, answer: dict) -> object:
+        """Transmit only bounded E4@3 snapshots, never task or student metadata."""
+        text = _text_answer(answer)
+        if not text.strip() or len(text) > 4000 or validate_policy("E4", "3", rule):
+            raise ValueError("Invalid reading snapshot")
+        assert_deidentified_text(text)
+        for point in rule["scoring_points"]:
+            for value in (
+                point["id"],
+                point["subject"],
+                *point["evidence_phrases"],
+                *point["alternatives"],
+            ):
+                assert_deidentified_text(value)
+        return self._post(
+            "/v1/assist/reading", {"rule": rule, "text": text}, operation="reading_assistance"
+        ).json()
 
     def normalize_math_answer(self, answer_json: dict[str, object]) -> dict[str, object]:
         mathjson = answer_json.get("mathjson")
