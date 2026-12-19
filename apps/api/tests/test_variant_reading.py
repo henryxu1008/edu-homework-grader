@@ -487,3 +487,26 @@ def test_repeated_subjects_do_not_mask_conflicts_or_missing_support(passage):
         verify_reading(_linked() | {"reading_material": passage}, LocalGrader())
         == "variant_reading_inconsistent"
     )
+
+
+@pytest.mark.parametrize(
+    "aside",
+    [", who travelled with Noah,", ", whose friend was Noah,", " (with Noah)", " — unlike Noah —"],
+)
+def test_context_in_asides_does_not_replace_the_main_subject(aside):
+    for first, second, expected in [
+        ("red", "blue", None),
+        ("blue", "red", "variant_reading_inconsistent"),
+    ]:
+        passage = f"Mia{aside} packed a {first} umbrella. Noah packed a {second} umbrella."
+        assert verify_reading(_linked() | {"reading_material": passage}, LocalGrader()) == expected
+
+
+def test_never_silently_drop_contradictory_evidence_in_asides():
+    passage = (
+        "Mia, who saw Noah with a red umbrella, packed a red umbrella. Noah packed a blue umbrella."
+    )
+    assert (
+        verify_reading(_linked() | {"reading_material": passage}, LocalGrader())
+        == "variant_reading_inconsistent"
+    )

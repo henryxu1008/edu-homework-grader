@@ -26,6 +26,7 @@ _COMPARISON = re.compile(
 _SEQUENCE_NAME = re.compile(r"\b(?:before|after)\s+([A-Z][a-z]+)\b")
 _PRONOUN = re.compile(r"^(?:he|she|they|it|we|i|you) ")
 _SENTENCE = re.compile(r"[;!?。]|\.(?!\d|\w\.)(?<![ap]\.m\.)")
+_ASIDE = re.compile(r",\s*(?:who|whom|whose|which|where|when)\b[^,]+,|\([^()]*\)|—[^—]+—")
 _JOIN = re.compile(
     r"[,—–]|\b(?:and|or|nor|while|whilst|whereas|but|yet|although|though|even if|"
     r"before|after|when|whenever|once|until|then|meanwhile|as soon as|"
@@ -176,6 +177,13 @@ def _grounded_pairs(passage: str, subjects: list[str], phrases: list[str]) -> bo
     anchors = re.compile(r"(?<!\w)(?:" + terms + r")(?!\w)")
     found = set()
     for sentence in _SENTENCE.split(passage):
+        # A nonrestrictive aside may name another person without changing
+        # the owner of the outer predicate. Keep every clause carrying an
+        # evidence anchor, including any that might contradict the rubric.
+        def keep_evidence(match: re.Match[str]) -> str:
+            return match[0] if any(_contains(match[0], phrase) for phrase in phrases) else " "
+
+        sentence = _ASIDE.sub(keep_evidence, sentence)
         hits = list(anchors.finditer(sentence))
         words = [hit.group() for hit in hits]
         if not set(subjects).intersection(words) or not set(phrases).intersection(words):
