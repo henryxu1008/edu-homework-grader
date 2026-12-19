@@ -68,8 +68,18 @@ let selectionRefreshGeneration = 0
 const selectedJobId = computed(() => queryValue(route.query.job))
 const selectedJob = computed(() => jobs.value.find(job => job.id === selectedJobId.value))
 const selectedVariantSource = computed(() => selectedJob.value?.variant_source)
-const variantIssues = computed(() => [...new Set(selectedJob.value?.failure_summary)]
-  .flatMap(code => variantQualityIssues.get(code) ?? []))
+const variantIssues = computed(() => {
+  const codes = new Set<string>()
+  for (const draft of drafts.value) {
+    const run = validationByDraftId.value[draft.id]
+    if (!isPendingReview(draft) || run?.status !== 'blocked'
+      || run.revision_number !== draft.revision_number) continue
+    for (const finding of run.findings) {
+      if (finding.severity === 'blocked') codes.add(finding.code)
+    }
+  }
+  return [...codes].flatMap(code => variantQualityIssues.get(code) ?? [])
+})
 const selectedDraftId = computed(() => queryValue(route.query.draft))
 const selectedDraft = computed(() => drafts.value.find((draft) => draft.id === selectedDraftId.value) ?? null)
 const nextPendingDraft = computed(() => {
@@ -901,8 +911,7 @@ watch(selectedJobId, (jobId, previousJobId) => {
       <section class="card wide ai-review-workspace__review" aria-live="polite">
         <section v-if="!loading && variantIssues.length" class="variant-issues" aria-label="变式题校验反馈">
           <h2>未通过校验的变式题不能采纳</h2>
-          <p v-if="drafts.length">以下问题仅涉及未通过的题目，其余候选题可以继续审核。</p>
-          <p v-else>请参考以下建议调整出题要求，再生成新的候选题。</p>
+          <p>以下问题仅涉及未通过的题目，其余候选题可以继续审核。</p>
           <ul>
             <li v-for="issue in variantIssues" :key="issue.reason">
               <strong>{{ issue.reason }}</strong>

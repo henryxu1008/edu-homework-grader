@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { TeacherAiGenerationJob } from '../../lib/teacher-ai-review'
-import { variantQualityIssues } from '../../lib/teacher-ai-review-presentation'
 import { variantResultsLink } from '../../lib/teacher-ai-variant'
 import { ArrowUpRight } from '@lucide/vue'
 
@@ -45,7 +44,7 @@ const emit = defineEmits<{
           <span>成功 {{ job.succeeded_count ?? 0 }}</span>
           <span>失败 {{ job.failed_count ?? 0 }}</span>
           <span v-for="code in job.failure_summary ?? []" :key="code">
-            原因：{{ variantQualityIssues.get(code)?.reason ?? failureSummaryLabels[code] ?? '未通过生成校验' }}
+            原因：{{ failureSummaryLabels[code] ?? '未通过生成校验' }}
           </span>
           <span v-for="detail in job.failure_details ?? []" :key="`${detail.path}:${detail.keyword}`">
             规则：{{ detail.path }} · {{ schemaKeywordLabels[detail.keyword] ?? '规则结构不符合要求' }}

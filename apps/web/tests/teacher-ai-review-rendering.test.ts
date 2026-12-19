@@ -221,33 +221,37 @@ describe('teacher AI review rendering', () => {
     ['variant_reading_unverified', '提问与评分结构', '每问需要几条证据'],
     ['variant_reading_inconsistent', '示范答案与评分规则不一致', '证据短语、各项分值和总分'],
     ['variant_target_mismatch', '知识点或作答方向', '要求学生回答的内容'],
-  ])('explains %s when generation rejected every variant before saving a draft', async (code, reason, advice) => {
-    mocks.fetchAiGenerationJobs.mockResolvedValueOnce([{
-      id: 'job-1', status: 'failed', failed_count: 1, failure_summary: [code],
+  ])('explains %s from current validation findings on a completed job', async (code, reason, advice) => {
+    mocks.fetchAiValidationRuns.mockResolvedValueOnce([{
+      ...blockedValidation, revision_number: 1,
+      findings: [{ code, severity: 'blocked', evidence: {}, remediation: 'Technical detail' }],
     }])
-    mocks.fetchAiGenerationDrafts.mockResolvedValueOnce([])
-    const wrapper = await mountWorkspace({ job: 'job-1' })
-    expect(wrapper.get('[data-testid="generation-job-job-1"]').text()).toContain(reason)
+    const wrapper = await mountWorkspace()
     const feedback = wrapper.get('[aria-label="变式题校验反馈"]').text()
     expect(feedback).toContain('不能采纳')
     expect(feedback).toContain(reason)
     expect(feedback).toContain(advice)
-    expect(wrapper.text()).not.toContain(code)
-    expect(wrapper.text()).not.toContain('请选择要审核的候选题')
+    expect(feedback).not.toContain(code)
     expect(wrapper.find('[data-testid="accept-candidate"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="bulk-accept-candidates"]').exists()).toBe(false)
   })
 
-  it('keeps valid candidates reviewable in a batch with rejected variants', async () => {
-    mocks.fetchAiGenerationJobs.mockResolvedValueOnce([{
-      id: 'job-1', status: 'partial', succeeded_count: 1, failed_count: 2,
-      failure_summary: ['variant_reading_incomplete', 'variant_target_mismatch', 'unknown-private-code'],
+  it('summarizes only current blocked drafts without disabling valid siblings', async () => {
+    mocks.fetchAiGenerationDrafts.mockResolvedValueOnce([
+      warningE4Draft, { ...warningE4Draft, id: 'draft-2', ordinal: 2, revision_number: 2 },
+    ])
+    const finding = (code: string) => ({ code, severity: 'blocked', evidence: {}, remediation: '' })
+    mocks.fetchAiValidationRuns.mockResolvedValueOnce([passedValidation]).mockResolvedValueOnce([{
+      ...blockedValidation, draft_id: 'draft-2',
+      findings: ['variant_reading_incomplete', 'variant_reading_incomplete', 'unknown-private-code'].map(finding),
+    }, {
+      ...blockedValidation, draft_id: 'draft-2', revision_number: 1,
+      findings: [finding('variant_target_mismatch')],
     }])
-    mocks.fetchAiValidationRuns.mockResolvedValueOnce([passedValidation])
     const wrapper = await mountWorkspace()
     const feedback = wrapper.get('[aria-label="变式题校验反馈"]')
     expect(feedback.text()).toContain('其余候选题可以继续审核')
-    expect(feedback.findAll('li')).toHaveLength(2)
+    expect(feedback.findAll('li')).toHaveLength(1)
+    expect(feedback.text()).toContain('部分作答也能得满分')
     expect(wrapper.text()).not.toContain('unknown-private-code')
     expect(wrapper.get('[data-testid="accept-candidate"]').attributes('disabled')).toBeUndefined()
   })
