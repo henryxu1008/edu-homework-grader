@@ -123,6 +123,7 @@ def test_m2_variant_uses_structured_mathjson_without_changing_normal_requests(
     result = provider.generate(_request())
     normal = provider.generate(_request(variant=False, teacher_constraint=None))
     assert result.candidates[0].rule_json == normal.candidates[0].rule_json
+    assert all(out["store"] is False for out in sent)
     assert "variant" not in json.loads(sent[0]["input"])
     schema, legacy = [out["text"]["format"]["schema"]["$defs"] for out in sent]
     rule = schema["GeneratedCandidate"]["properties"]["rule_json"]

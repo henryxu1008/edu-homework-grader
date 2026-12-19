@@ -102,6 +102,7 @@ class OpenAIResponsesProvider:
             _configure_rule_schema(schema, request)
             response = client.responses.create(
                 model=self.model_version,
+                store=False,
                 instructions=template.system_instructions,
                 input=request_input,
                 text={

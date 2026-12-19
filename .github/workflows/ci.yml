@@ -60,6 +60,9 @@ jobs:
       - name: Test Python packages
         if: needs.changes.outputs.non_docs == 'true'
         run: make test
+      - name: Test rollback schema compatibility
+        if: needs.changes.outputs.non_docs == 'true'
+        run: python -m pytest -q scripts/k8s/test_check_rollback_schema.py
       - name: Run deterministic verification corpus
         if: needs.changes.outputs.non_docs == 'true'
         run: make verification-regression
