@@ -3,13 +3,13 @@ from __future__ import annotations
 import unicodedata
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal, InvalidOperation
 from typing import ClassVar
 from uuid import UUID
 
 from edu_generator.contracts import GenerationPlanItem
 from edu_generator.prompt_templates import resolve_prompt_template
 from edu_generator.providers import FakeGenerationProvider
+from edu_grader.math_ast import NumericGradeRequest, grade_numeric
 from edu_grader.mathjson import normalize_mathjson
 from jwt.exceptions import InvalidTokenError
 from sqlalchemy import select
@@ -192,23 +192,19 @@ class DeterministicE2EGraderClient:
             raise ValueError("M1 answers require a text-v1 envelope")
         if isinstance(expected, bool) or not isinstance(expected, int | float):
             raise ValueError("M1 rules require a numeric expected value")
-        try:
-            matched = Decimal(text.strip()) == Decimal(str(expected))
-        except InvalidOperation:
-            matched = False
-        score = 1.0 if matched else 0.0
+        result = grade_numeric(
+            NumericGradeRequest(
+                student_answer=text,
+                expected_answer=str(expected),
+                tolerance=str(rule_json.get("tolerance", 0)),
+            )
+        )
         return GradeResult(
-            decision="auto_accepted" if matched else "auto_rejected",
-            score=score,
+            decision=result.decision,
+            score=result.score,
             grader_version="e2e-m1@1",
             evidence={
-                "max_score": 1.0,
-                "confidence": 1.0,
-                "requires_review": False,
-                "criteria": [
-                    {"code": "numeric_value", "passed": matched, "score": score, "max_score": 1.0}
-                ],
-                "feedback": [],
+                **result.model_dump(mode="json", exclude={"decision", "score", "grader_version"}),
                 "dependency_versions": {"grader": "e2e-m1@1"},
             },
         )
@@ -467,27 +463,22 @@ def _seed_generation_default(session: Session, actor: User, now: datetime) -> No
 def seed_demo_assignment(session: Session) -> None:
     tenant = session.scalar(select(Tenant).where(Tenant.slug == "pilot"))
     if tenant is not None:
-        existing_assignment = session.scalar(
-            select(Assignment.id).where(
-                Assignment.tenant_id == tenant.id,
-                Assignment.title == "Expression equivalence",
+        # Classroom codes and assignment titles may be edited between demo sessions.
+        teacher = session.scalar(
+            select(User).where(
+                User.tenant_id == tenant.id,
+                User.oidc_issuer == E2E_ISSUER,
+                User.oidc_subject == "e2e-teacher",
             )
         )
-        if existing_assignment is not None:
-            teacher = session.scalar(
-                select(User).where(
-                    User.tenant_id == tenant.id,
-                    User.oidc_issuer == E2E_ISSUER,
-                    User.oidc_subject == "e2e-teacher",
-                )
-            )
-            if teacher is None:
-                raise RuntimeError("E2E teacher is missing")
+        if teacher is not None:
             _seed_ai_review_batch(session, tenant=tenant, teacher=teacher)
             _seed_ai_generation_request_curriculum(session)
             _seed_ai_regeneration_curriculum(session)
             session.commit()
             return
+        if session.scalar(select(Assignment.id).where(Assignment.tenant_id == tenant.id)):
+            raise RuntimeError("E2E teacher is missing")
 
     now = datetime.now(UTC)
     tenant = tenant or Tenant(slug="pilot", name="E2E Pilot School")

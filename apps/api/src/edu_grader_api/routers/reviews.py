@@ -4,13 +4,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..auth import CurrentPrincipal
 from ..db import get_session
 from ..dependencies import require_role
-from ..models import AuditLog, ReviewAction, ReviewReason, Role
+from ..models import ReviewAction, ReviewReason, Role
 from ..services.reviews import (
     ReviewAccessError,
     ReviewConflictError,
@@ -85,36 +84,7 @@ def list_review_tasks_route(
         question_type=question_type,
         reason=reason,
     )
-    return {
-        "review_tasks": [
-            {
-                "id": str(task.id),
-                "assignment_id": str(task.attempt_answer.attempt.assignment_id),
-                "attempt_id": str(task.attempt_answer.attempt_id),
-                "assignment_item_id": str(task.attempt_answer.assignment_item_id),
-                "reason": task.reason.value,
-                "question_type": task.attempt_answer.assignment_item.question_version.question_type,
-                "version": task.version,
-                "submitted_late": _attempt_was_submitted_late(
-                    session, task.attempt_answer.attempt_id
-                ),
-            }
-            for task in tasks
-        ]
-    }
-
-
-def _attempt_was_submitted_late(session: Session, attempt_id: UUID) -> bool:
-    audit = session.scalar(
-        select(AuditLog)
-        .where(
-            AuditLog.event_type == "student_attempt.submitted",
-            AuditLog.target_id == attempt_id,
-        )
-        .order_by(AuditLog.occurred_at.desc())
-        .limit(1)
-    )
-    return bool(audit and audit.metadata_json.get("submitted_late") is True)
+    return {"review_tasks": tasks}
 
 
 @router.get("/{task_id}")
@@ -135,7 +105,10 @@ def get_review_task_route(
             status_code=status.HTTP_404_NOT_FOUND, detail="resource not found"
         ) from None
     run = task.grading_run
+    version = task.attempt_answer.assignment_item.question_version
     return {
+        "prompt": version.prompt,
+        "reading_material": version.reading_material,
         "id": str(task.id),
         "reason": task.reason.value,
         "status": task.status.value,

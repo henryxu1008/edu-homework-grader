@@ -75,11 +75,13 @@ def create_student_appeal(
     session: Session, *, tenant_id: UUID, student_id: UUID, attempt_id: UUID, reason: str
 ) -> ReviewAppeal:
     attempt = session.scalar(
-        select(StudentAttempt).where(
+        select(StudentAttempt)
+        .where(
             StudentAttempt.id == attempt_id,
             StudentAttempt.tenant_id == tenant_id,
             StudentAttempt.student_id == student_id,
         )
+        .with_for_update()
     )
     if (
         attempt is None
@@ -93,7 +95,7 @@ def create_student_appeal(
         session.scalar(
             select(ReviewAppeal.id).where(
                 ReviewAppeal.original_attempt_id == attempt_id,
-                ReviewAppeal.status == AppealStatus.OPEN,
+                ReviewAppeal.status.in_([AppealStatus.OPEN, AppealStatus.APPROVED]),
             )
         )
         is not None

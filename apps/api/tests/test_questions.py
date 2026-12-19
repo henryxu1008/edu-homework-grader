@@ -9,8 +9,10 @@ from sqlalchemy.pool import StaticPool
 
 from edu_grader_api.auth import VerifiedIdentity, get_token_verifier
 from edu_grader_api.db import Base, get_session
+from edu_grader_api.e2e_support import DeterministicE2EGraderClient
 from edu_grader_api.main import app
 from edu_grader_api.models import (
+    AuditLog,
     ExternalContentReference,
     Question,
     QuestionMediaAsset,
@@ -117,6 +119,77 @@ def test_teacher_can_create_a_tenant_scoped_question(client: TestClient, session
         headers=authorize(client, teacher),
     )
     assert publish_response.status_code == 409
+
+
+def test_teacher_must_retest_changed_rule_before_publishing(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(questions_router, "HttpGraderClient", DeterministicE2EGraderClient)
+    teacher = User(
+        tenant=Tenant(slug="pilot", name="Pilot"),
+        role=Role.TEACHER,
+        oidc_issuer=ISSUER,
+        oidc_subject="teacher",
+        display_name="Teacher",
+    )
+    session.add(teacher)
+    session.commit()
+    headers = authorize(client, teacher)
+    prompt = "What is 2 + 3?"
+    created = client.post(
+        "/v1/questions",
+        headers=headers,
+        json={
+            "title": "Addition",
+            "prompt": prompt,
+            "question_type": "M1",
+            "policy_version": "1",
+            "rule": {"expected": 5},
+        },
+    )
+    assert created.status_code == 201
+    path = f"/v1/question-versions/{created.json()['id']}"
+    for category, text in (
+        ("correct", "5"),
+        ("incorrect", "4"),
+        ("empty", ""),
+        ("boundary", "5.0"),
+    ):
+        answer = {"format": "text-v1", "text": text}
+        preview = client.post(f"{path}/test-case-preview", headers=headers, json={"answer": answer})
+        assert preview.status_code == 200
+        expected = preview.json()
+        case = client.post(
+            f"{path}/test-cases",
+            headers=headers,
+            json={
+                "category": category,
+                "answer": answer,
+                "expected_decision": expected["decision"],
+                "expected_score": expected["score"],
+                "expected_evidence": expected["evidence"],
+            },
+        )
+        assert case.status_code == 201
+
+    def run_tests() -> str:
+        response = client.post(f"{path}/test-runs", headers=headers)
+        assert response.status_code == 201
+        return response.json()["status"]
+
+    def change_rule(expected_answer: int) -> None:
+        body = {"prompt": prompt, "rule": {"expected": expected_answer}}
+        assert client.put(path, headers=headers, json=body).status_code == 200
+
+    assert run_tests() == "passed"
+    assert "question.rule_changed" not in session.scalars(select(AuditLog.event_type))
+    change_rule(6)
+    assert client.post(f"{path}/publish", headers=headers).status_code == 409
+    assert run_tests() == "failed"
+    change_rule(5)
+    assert client.post(f"{path}/publish", headers=headers).status_code == 409
+    assert run_tests() == "passed"
+    assert client.post(f"{path}/publish", headers=headers).status_code == 200
 
 
 def test_teacher_can_read_safe_question_content_metadata(

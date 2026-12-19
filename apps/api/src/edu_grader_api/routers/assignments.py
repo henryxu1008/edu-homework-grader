@@ -5,48 +5,53 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from ..auth import CurrentPrincipal
 from ..db import get_session
 from ..dependencies import require_role, require_student_processing_allowed
 from ..models import (
+    AppealStatus,
     Assignment,
     AssignmentItem,
+    AssignmentStatus,
     AttemptAnswer,
+    AttemptStatus,
+    Classroom,
     Enrollment,
     GradePublication,
     GradingRun,
+    ReviewAppeal,
     Role,
-    AttemptStatus,
     StudentAttempt,
+    User,
 )
-from ..services.reviews import published_student_grading
+from ..services.assignment_results import AssignmentResults, teacher_assignment_results
 from ..services.assignments import (
+    AnswerConflictError,
     AssignmentAccessError,
     AssignmentDeadlineError,
-    AnswerConflictError,
     AssignmentStateError,
     AssignmentValidationError,
     MathAnswerValidationError,
+    SubmissionConflictError,
     add_assignment_item,
+    correction_attempt_chain,
     create_assignment,
     delete_assignment,
-    correction_attempt_chain,
-    find_active_correction_attempt,
-    get_teacher_assignment,
     get_student_assignment,
+    get_teacher_assignment,
+    is_mathjson_item,
     list_student_assignments,
     publish_assignment,
-    save_answer,
-    SubmissionConflictError,
-    submit_attempt,
-    is_mathjson_item,
     replace_assignment_items,
+    save_answer,
+    student_assignment_status,
+    submit_attempt,
     void_assignment,
 )
-
+from ..services.reviews import published_student_grading
 
 router = APIRouter(prefix="/v1/assignments", tags=["assignments"])
 student_router = APIRouter(prefix="/v1/student", tags=["student assignments"])
@@ -83,15 +88,38 @@ def list_teacher_assignments_route(
     principal: Annotated[CurrentPrincipal, Depends(require_role(Role.TEACHER))],
     session: Annotated[Session, Depends(get_session)],
 ) -> dict[str, list[dict[str, object]]]:
-    assignments = list(
-        session.scalars(
-            select(Assignment)
-            .where(
-                Assignment.tenant_id == UUID(principal.tenant_id),
-                Assignment.created_by_user_id == UUID(principal.user_id),
-            )
-            .order_by(Assignment.due_at, Assignment.id)
+    assignments = session.execute(
+        select(
+            Assignment,
+            Classroom.name,
+            func.count(User.id.distinct()),
+            func.count(StudentAttempt.student_id.distinct()),
         )
+        .join(Classroom, Classroom.id == Assignment.class_id)
+        .outerjoin(Enrollment, Enrollment.class_id == Assignment.class_id)
+        .outerjoin(
+            User,
+            and_(
+                User.id == Enrollment.student_id,
+                User.tenant_id == Assignment.tenant_id,
+                User.role == Role.STUDENT,
+            ),
+        )
+        .outerjoin(
+            StudentAttempt,
+            and_(
+                StudentAttempt.assignment_id == Assignment.id,
+                StudentAttempt.student_id == User.id,
+                StudentAttempt.tenant_id == Assignment.tenant_id,
+                StudentAttempt.status == AttemptStatus.SUBMITTED,
+            ),
+        )
+        .where(
+            Assignment.tenant_id == UUID(principal.tenant_id),
+            Assignment.created_by_user_id == UUID(principal.user_id),
+        )
+        .group_by(Assignment.id, Classroom.name)
+        .order_by(Assignment.due_at, Assignment.id)
     )
     return {
         "assignments": [
@@ -100,24 +128,13 @@ def list_teacher_assignments_route(
                 "title": assignment.title,
                 "subject": assignment.subject,
                 "class_id": str(assignment.class_id),
-                "class_name": assignment.classroom.name,
+                "class_name": class_name,
                 "due_at": _iso8601_utc(assignment.due_at),
                 "status": assignment.status.value,
-                "student_count": session.scalar(
-                    select(func.count(Enrollment.student_id)).where(
-                        Enrollment.class_id == assignment.class_id
-                    )
-                )
-                or 0,
-                "submitted_count": session.scalar(
-                    select(func.count(StudentAttempt.id)).where(
-                        StudentAttempt.assignment_id == assignment.id,
-                        StudentAttempt.status == "submitted",
-                    )
-                )
-                or 0,
+                "student_count": student_count,
+                "submitted_count": submitted_count,
             }
-            for assignment in assignments
+            for assignment, class_name, student_count, submitted_count in assignments
         ]
     }
 
@@ -350,6 +367,28 @@ def void_assignment_route(
     return {"id": str(voided.id), "status": voided.status.value}
 
 
+@router.get("/{assignment_id}/results")
+def get_teacher_assignment_results_route(
+    assignment_id: UUID,
+    principal: Annotated[CurrentPrincipal, Depends(require_role(Role.TEACHER))],
+    session: Annotated[Session, Depends(get_session)],
+) -> AssignmentResults:
+    try:
+        assignment = get_teacher_assignment(
+            session,
+            tenant_id=UUID(principal.tenant_id),
+            teacher_id=UUID(principal.user_id),
+            assignment_id=assignment_id,
+        )
+        if assignment.status is not AssignmentStatus.PUBLISHED:
+            raise AssignmentAccessError()
+    except AssignmentAccessError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="resource not found"
+        ) from None
+    return teacher_assignment_results(session, assignment)
+
+
 @router.get("/{assignment_id}/attempts/{attempt_id}/grading-runs")
 def list_teacher_grading_runs_route(
     assignment_id: UUID,
@@ -453,10 +492,13 @@ def get_student_assignment_route(
                 )
             )
             correction_chain = correction_attempt_chain(session, original_attempt_id=attempt.id)
-            active_attempt = (
-                find_active_correction_attempt(session, original_attempt_id=attempt.id) or attempt
-            )
-            if active_attempt is None:
+            active_attempt = correction_chain[-1][1] if correction_chain else attempt
+            if any(
+                child.student_id != attempt.student_id
+                or child.assignment_id != assignment.id
+                or child.tenant_id != assignment.tenant_id
+                for _, child, _ in correction_chain
+            ):
                 raise AssignmentAccessError()
             answers = {
                 answer.assignment_item_id: answer
@@ -468,19 +510,34 @@ def get_student_assignment_route(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="resource not found"
         ) from None
-    grouped_statuses = list_student_assignments(
-        session,
-        tenant_id=UUID(principal.tenant_id),
-        student_id=UUID(principal.user_id),
+    # A new correction may still be a draft. Only show feedback from a published attempt.
+    grading_attempt_id = next(
+        (child.id for _, child, publication in reversed(correction_chain) if publication),
+        None,
     )
-    student_status = next(
-        status
-        for entries in grouped_statuses.values()
-        for candidate, status in entries
-        if candidate.id == assignment.id
+    if grading_attempt_id is None:
+        grading_attempt_id = session.scalar(
+            select(GradePublication.attempt_id).where(GradePublication.attempt_id == attempt.id)
+        )
+    _, student_status = student_assignment_status(
+        assignment,
+        attempt,
+        active_attempt if correction_chain and grading_attempt_id != active_attempt.id else None,
+        published=grading_attempt_id is not None,
     )
     response: dict[str, object] = {
         **_assignment_summary(assignment, student_status),
+        "has_open_appeal": session.scalar(
+            select(
+                select(ReviewAppeal.id)
+                .where(
+                    ReviewAppeal.original_attempt_id == active_attempt.id,
+                    ReviewAppeal.student_id == active_attempt.student_id,
+                    ReviewAppeal.status == AppealStatus.OPEN,
+                )
+                .exists()
+            )
+        ),
         "attempt": {
             "id": str(active_attempt.id),
             "attempt_number": active_attempt.attempt_number,
@@ -500,17 +557,7 @@ def get_student_assignment_route(
             for item in items
         ],
     }
-    grading_attempt_id = (
-        active_attempt.id
-        if session.scalar(
-            select(GradePublication.id).where(GradePublication.attempt_id == active_attempt.id)
-        )
-        is not None
-        else attempt.id
-    )
-    if session.scalar(
-        select(GradePublication.id).where(GradePublication.attempt_id == grading_attempt_id)
-    ):
+    if grading_attempt_id is not None:
         response["grading"] = published_student_grading(session, attempt_id=grading_attempt_id)
     response["corrections"] = [
         {

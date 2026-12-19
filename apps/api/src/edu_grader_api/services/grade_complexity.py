@@ -14,6 +14,10 @@ LEGACY_GRADE_COMPLEXITY_RULESET_VERSION = "grade-complexity-legacy-v0"
 LEXICAL_SIGNAL_VERSION = "lexical-length-v1"
 
 Enforcement = Literal["warning", "blocked"]
+GRADE_COMPLEXITY_FINDING_CODES: Mapping[Enforcement, str] = {
+    "warning": "grade_complexity_warning",
+    "blocked": "grade_complexity_blocked",
+}
 NumericObservation = int | Decimal
 
 _LEGACY_LIMIT_KEYS = frozenset(

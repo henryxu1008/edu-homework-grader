@@ -38,10 +38,12 @@ from .candidate_content_policy import (
     find_candidate_content_matches,
 )
 from .grade_complexity import (
+    GRADE_COMPLEXITY_FINDING_CODES,
     evaluate_grade_complexity,
     unavailable_grade_complexity_signal,
 )
 from .grader import EmbeddingDependencyVersion, SemanticSimilarityResult
+from .m1_probes import m1_probes as _m1_probes
 from .math_semantics import evaluate_math_semantics, unavailable_math_semantics_signal
 from .objective_prerequisites import (
     evaluate_objective_prerequisite_alignment,
@@ -66,7 +68,6 @@ _DUPLICATE_COMPARISON_CATEGORIES = (
 _DUPLICATE_REMEDIATION = "Revise the prompt to make the candidate meaningfully distinct."
 _WHITESPACE = re.compile(r"\s+")
 _E2_TERMINAL_PUNCTUATION = re.compile(r"[.!?。！？]+$")
-_M1_PROBE_TEXT_LIMIT = 100
 # Mirrors the Grader's public safe-AST contract without importing its service package.
 _M2_SAFE_AST_MAX_DEPTH = 20
 _M2_SAFE_AST_MAX_NODES = 100
@@ -150,13 +151,6 @@ class _CandidateEvaluation:
     grade_complexity_signal: dict[str, object]
     objective_prerequisite_signal: dict[str, object]
     math_semantics_signal: dict[str, object]
-
-
-@dataclass(frozen=True)
-class _M1Probe:
-    name: str
-    text: str
-    expects_acceptance: bool
 
 
 @dataclass(frozen=True)
@@ -591,58 +585,6 @@ def _m1_consistency_findings(
     return []
 
 
-def _m1_probes(expected: float, tolerance: float) -> tuple[_M1Probe, ...]:
-    try:
-        expected_decimal = Decimal(str(expected))
-        tolerance_decimal = Decimal(str(tolerance))
-    except (InvalidOperation, ValueError) as error:
-        raise ValueError("M1 probe construction failed") from error
-    if not expected_decimal.is_finite() or not tolerance_decimal.is_finite():
-        raise ValueError("M1 probe values must be finite")
-    unit = Decimal(1)
-    with localcontext() as context:
-        context.prec = _m1_probe_precision(expected_decimal, tolerance_decimal, unit)
-        lower_boundary = expected_decimal - tolerance_decimal
-        upper_boundary = expected_decimal + tolerance_decimal
-        values = (
-            ("expected_answer", expected_decimal, True),
-            ("empty_answer", None, False),
-            ("lower_tolerance_boundary", lower_boundary, True),
-            ("upper_tolerance_boundary", upper_boundary, True),
-            ("below_tolerance_boundary", lower_boundary - unit, False),
-            ("above_tolerance_boundary", upper_boundary + unit, False),
-        )
-    probes = tuple(
-        _M1Probe(name, "" if value is None else _m1_probe_text(value), accepts)
-        for name, value, accepts in values
-    )
-    if any(len(probe.text) > _M1_PROBE_TEXT_LIMIT for probe in probes):
-        raise ValueError("M1 probe exceeds the numeric answer envelope")
-    return probes
-
-
-def _m1_probe_precision(*values: Decimal) -> int:
-    nonzero_values = tuple(value for value in values if value)
-    significant_precision = (
-        max(value.adjusted() for value in nonzero_values)
-        - min(value.as_tuple().exponent for value in nonzero_values)
-        + 1
-    )
-    precision = significant_precision + 1
-    if precision > _M1_PROBE_TEXT_LIMIT + 1:
-        raise ValueError("M1 probe precision exceeds the numeric answer envelope")
-    return max(precision, 1)
-
-
-def _m1_probe_text(value: Decimal) -> str:
-    if not value.is_finite():
-        raise ValueError("M1 probe value must be finite")
-    with localcontext() as context:
-        context.prec = max(len(value.as_tuple().digits), 1)
-        normalized = value.normalize()
-    return "0" if normalized == 0 else str(normalized)
-
-
 def _grade_complexity_findings(
     *,
     rules: dict[str, object],
@@ -705,25 +647,17 @@ def _grade_complexity_evaluation(
             "observed": _complexity_observed_value(observed),
             "limit": limit,
         }
-        if evaluation.rule_set.legacy:
-            code = "grade_complexity_warning"
-            severity = ValidationFindingSeverity.WARNING
-        else:
+        if not evaluation.rule_set.legacy:
             evidence.update(
                 {
                     "ruleset_version": evaluation.rule_set.version,
                     "enforcement": evaluation.rule_set.enforcement,
                 }
             )
-            blocked = evaluation.rule_set.enforcement == "blocked"
-            code = "grade_complexity_blocked" if blocked else "grade_complexity_warning"
-            severity = (
-                ValidationFindingSeverity.BLOCKED if blocked else ValidationFindingSeverity.WARNING
-            )
         findings.append(
             VerificationFinding(
-                code=code,
-                severity=severity,
+                code=GRADE_COMPLEXITY_FINDING_CODES[evaluation.rule_set.enforcement],
+                severity=ValidationFindingSeverity(evaluation.rule_set.enforcement),
                 evidence=evidence,
                 remediation="Revise the candidate to fit the selected grade complexity limit.",
             )

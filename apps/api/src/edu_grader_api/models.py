@@ -1558,6 +1558,8 @@ class QuestionTestRun(Base):
         ForeignKey("question_versions.id"), nullable=False
     )
     grader_version: Mapped[str] = mapped_column(String(100))
+    # Runs predating the snapshot gate remain auditable, but cannot authorize publication.
+    input_digest: Mapped[str | None] = mapped_column(String(64))
     trigger: Mapped[str] = mapped_column(String(30))
     status: Mapped[TestRunStatus] = mapped_column(
         Enum(

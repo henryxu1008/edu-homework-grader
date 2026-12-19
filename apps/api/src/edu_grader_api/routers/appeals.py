@@ -51,7 +51,7 @@ def create_appeal_route(
     except AppealAccessError:
         raise HTTPException(status_code=404, detail="resource not found") from None
     except AppealConflictError:
-        raise HTTPException(status_code=409, detail="open appeal already exists") from None
+        raise HTTPException(status_code=409, detail="appeal already open or approved") from None
     return {"id": str(appeal.id), "status": appeal.status.value}
 
 
