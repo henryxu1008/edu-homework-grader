@@ -12,7 +12,7 @@ from ..dependencies import require_role, student_processing_restriction
 from ..models import ReviewAction, ReviewReason, ReviewTask, Role
 from ..services.grader import HttpGraderClient
 from ..services.reading_assistance import (
-    ReadingAssistance,
+    ReadingResponse,
     has_reading_material,
     is_open_reading_task,
     reading_assistance,
@@ -188,7 +188,7 @@ def reading_assistance_route(
     response: Response,
     principal: Annotated[CurrentPrincipal, Depends(require_role(Role.TEACHER))],
     session: Annotated[Session, Depends(get_session)],
-) -> ReadingAssistance:
+) -> ReadingResponse:
     response.headers["Cache-Control"] = "private, no-store"
 
     def authorized_task() -> ReviewTask:
