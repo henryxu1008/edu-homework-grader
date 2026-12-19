@@ -31,7 +31,7 @@ from ..models import (
 from ..settings import settings
 from .budget_aware_verification import run_budget_aware_candidate_verification
 from .grader import HttpGraderClient
-from .question_verification import VARIANT_CHECK_VERSION, VerificationGraderClient
+from .question_verification import VerificationGraderClient, variant_check_version
 from .questions import create_question
 
 
@@ -240,7 +240,8 @@ def accept_review_draft(
         raise ReviewStateError("validation_missing")
     if latest_run.draft_revision_id != current_revision.id or (
         "variant_source" in locked_draft.job.distribution_json
-        and (latest_run.feature_summary_json or {}).get("variant_check") != VARIANT_CHECK_VERSION
+        and (latest_run.feature_summary_json or {}).get("variant_check")
+        != variant_check_version(current_revision.candidate_json)
     ):
         raise ReviewStateError("validation_stale")
     if latest_run.status is ValidationRunStatus.BLOCKED:
@@ -515,7 +516,8 @@ def _preflight_accept(
         raise ReviewStateError("validation_missing")
     if latest_run.draft_revision_id != current_revision.id or (
         "variant_source" in locked_draft.job.distribution_json
-        and (latest_run.feature_summary_json or {}).get("variant_check") != VARIANT_CHECK_VERSION
+        and (latest_run.feature_summary_json or {}).get("variant_check")
+        != variant_check_version(current_revision.candidate_json)
     ):
         raise ReviewStateError("validation_stale")
     if latest_run.status is ValidationRunStatus.BLOCKED:

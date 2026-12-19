@@ -488,7 +488,9 @@ def _evaluate_candidate(
         )
         if code:
             findings.append(
-                _blocked(code, {"version": VARIANT_CHECK_VERSION}, _VARIANT_REMEDIATION[code])
+                _blocked(
+                    code, {"version": variant_check_version(candidate)}, _VARIANT_REMEDIATION[code]
+                )
             )
     if question_type == "E4" and isinstance(rule_json, dict) and not policy_errors:
         if not is_variant or (not math_semantics_blocked and not code):
@@ -522,6 +524,16 @@ _VARIANT_REMEDIATION = {
     "variant_reading_inconsistent": "Check the passage, complete example answer, and rubric against each other.",
     "variant_reading_unverified": "Retry the reading check with a bounded rubric and a complete example answer.",
 }
+
+
+def variant_check_version(candidate: dict) -> str:
+    # Only two-point E4@3 variants need a fresh passage ownership check.
+    if candidate.get("question_type") == "E4" and candidate.get("policy_version") == "3":
+        rule = candidate.get("rule_json")
+        points = rule.get("scoring_points") if isinstance(rule, dict) else None
+        if isinstance(points, list) and len(points) == 2:
+            return "variant-reading-pairs-v1"
+    return VARIANT_CHECK_VERSION
 
 
 def _variant_check(
@@ -1691,7 +1703,7 @@ def _persist_run(
         feature_summary_json={
             "finding_count": len(findings),
             **(
-                {"variant_check": VARIANT_CHECK_VERSION}
+                {"variant_check": variant_check_version(draft.candidate_json)}
                 if "variant_source" in draft.job.distribution_json
                 else {}
             ),

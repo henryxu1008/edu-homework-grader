@@ -348,6 +348,70 @@ def test_linked_example_cannot_assign_a_real_phrase_to_the_wrong_person():
     assert verify_reading(candidate, LocalGrader()) == "variant_reading_inconsistent"
 
 
+def test_rubric_and_demonstration_cannot_agree_on_the_same_reversed_pairing():
+    candidate = _linked()
+    a, b = candidate["rule_json"]["scoring_points"]
+    a["subject"], b["subject"] = b["subject"], a["subject"]
+    candidate["explanation"] = (
+        "Final answer: Mia packed a blue umbrella. Noah packed a red umbrella."
+    )
+    grader = LocalGrader()
+    assert verify_reading(candidate, grader) == "variant_reading_inconsistent"
+    assert not grader.calls
+
+
+@pytest.mark.parametrize(
+    "passage",
+    [
+        "Noah packed a blue umbrella, while Mia packed a red umbrella.",
+        "Mia packed a red umbrella and Noah packed a blue umbrella.",
+        "A blue umbrella belonged to Noah; a red umbrella belonged to Mia.",
+        "Mia: red umbrella. Noah: blue umbrella.",
+        "Mia and Noah packed a red umbrella and a blue umbrella, respectively.",
+        "Mia and Noah went hiking. Noah's blue umbrella was new, but Mia's red umbrella was old.",
+    ],
+)
+def test_grounded_pairs_follow_passage_clauses_in_either_order(passage):
+    assert verify_reading(_linked() | {"reading_material": passage}, LocalGrader()) is None
+
+
+@pytest.mark.parametrize(
+    "passage",
+    [
+        "Noah packed a red umbrella, while Mia packed a blue umbrella.",
+        "Mia and Noah packed a blue umbrella and a red umbrella, respectively.",
+        "Mia and Noah packed a red umbrella and a blue umbrella.",
+        "Mia and Noah arrived. A red umbrella and a blue umbrella were by the door.",
+        "Mia packed a red umbrella. Noah packed a blue umbrella. Noah also had a red umbrella.",
+        "Mia and Noah arrived. Mia packed a red umbrella. The blue umbrella was ready.",
+    ],
+)
+def test_conflicting_or_unattributed_evidence_cannot_validate_a_pair(passage):
+    grader = LocalGrader()
+    assert verify_reading(_linked() | {"reading_material": passage}, grader) == (
+        "variant_reading_inconsistent"
+    )
+    assert not grader.calls
+
+
+def test_temporal_labels_can_follow_the_fact_or_precede_an_introductory_comma():
+    candidate = _linked()
+    candidate["knowledge_point"] = "Change over time"
+    candidate["reading_material"] = (
+        "At 2:30, they chose a blue umbrella, whereas they used a red umbrella at 1:15."
+    )
+    candidate["explanation"] = (
+        "Final answer: At 1:15 they used a red umbrella. At 2:30 they chose a blue umbrella."
+    )
+    a, b = candidate["rule_json"]["scoring_points"]
+    a["subject"], b["subject"] = "at 1:15", "at 2:30"
+    assert verify_reading(candidate, LocalGrader()) is None
+    candidate["reading_material"] = (
+        "At 1:15, they chose a blue umbrella, whereas they used a red umbrella at 2:30."
+    )
+    assert verify_reading(candidate, LocalGrader()) == "variant_reading_inconsistent"
+
+
 def test_linked_legacy_substring_grader_cannot_approve_new_comparisons():
     candidate = _linked()
 
@@ -365,3 +429,84 @@ def test_linked_legacy_substring_grader_cannot_approve_new_comparisons():
             )
 
     assert verify_reading(candidate, SwappedGrader()) == "variant_reading_inconsistent"
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "before",
+        "after",
+        "when",
+        "once",
+        "until",
+        "and then",
+        "because",
+        "since",
+        "as",
+        "so",
+        "although",
+        "however",
+        "therefore",
+        "whenever",
+    ],
+)
+def test_ground_independent_clauses_without_permitting_swapped_evidence(link):
+    value = _linked()
+    value["reading_material"] = f"Mia packed a red umbrella {link} Noah packed a blue umbrella."
+    assert verify_reading(value, LocalGrader()) is None
+    value["reading_material"] = f"Mia packed a blue umbrella {link} Noah packed a red umbrella."
+    grader = LocalGrader()
+    assert verify_reading(value, grader) == "variant_reading_inconsistent"
+    assert not grader.calls
+
+
+@pytest.mark.parametrize(
+    "passage",
+    [
+        "Mia packed a red umbrella and Noah packed a blue umbrella before Noah left.",
+        "After Mia arrived, Mia packed a red umbrella while Noah packed a blue umbrella.",
+        "Mia packed a red umbrella, Noah packed a blue umbrella, and Mia took her red umbrella home.",
+        "Mia packed a red umbrella and Noah left before Noah packed a blue umbrella.",
+        "A red umbrella belonged to Mia, while a blue umbrella belonged to Noah, who waved at Mia.",
+    ],
+)
+def test_repeated_subjects_do_not_conflate_independent_clauses(passage):
+    assert verify_reading(_linked() | {"reading_material": passage}, LocalGrader()) is None
+
+
+@pytest.mark.parametrize(
+    "passage",
+    [
+        "Mia packed a red umbrella and Noah packed a blue umbrella before Noah took a red umbrella.",
+        "After Mia arrived, Mia packed a blue umbrella and Noah packed a red umbrella.",
+        "Mia left and Noah packed a blue umbrella before Noah left.",
+    ],
+)
+def test_repeated_subjects_do_not_mask_conflicts_or_missing_support(passage):
+    assert (
+        verify_reading(_linked() | {"reading_material": passage}, LocalGrader())
+        == "variant_reading_inconsistent"
+    )
+
+
+@pytest.mark.parametrize(
+    "aside",
+    [", who travelled with Noah,", ", whose friend was Noah,", " (with Noah)", " — unlike Noah —"],
+)
+def test_context_in_asides_does_not_replace_the_main_subject(aside):
+    for first, second, expected in [
+        ("red", "blue", None),
+        ("blue", "red", "variant_reading_inconsistent"),
+    ]:
+        passage = f"Mia{aside} packed a {first} umbrella. Noah packed a {second} umbrella."
+        assert verify_reading(_linked() | {"reading_material": passage}, LocalGrader()) == expected
+
+
+def test_never_silently_drop_contradictory_evidence_in_asides():
+    passage = (
+        "Mia, who saw Noah with a red umbrella, packed a red umbrella. Noah packed a blue umbrella."
+    )
+    assert (
+        verify_reading(_linked() | {"reading_material": passage}, LocalGrader())
+        == "variant_reading_inconsistent"
+    )

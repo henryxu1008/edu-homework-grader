@@ -25,6 +25,13 @@ _COMPARISON = re.compile(
 )
 _SEQUENCE_NAME = re.compile(r"\b(?:before|after)\s+([A-Z][a-z]+)\b")
 _PRONOUN = re.compile(r"^(?:he|she|they|it|we|i|you) ")
+_SENTENCE = re.compile(r"[;!?。]|\.(?!\d|\w\.)(?<![ap]\.m\.)")
+_ASIDE = re.compile(r",\s*(?:who|whom|whose|which|where|when)\b[^,]+,|\([^()]*\)|—[^—]+—")
+_JOIN = re.compile(
+    r"[,—–]|\b(?:and|or|nor|while|whilst|whereas|but|yet|although|though|even if|"
+    r"before|after|when|whenever|once|until|then|meanwhile|as soon as|"
+    r"because|since|as|so|therefore|thus|hence|consequently|however|instead)\b"
+)
 
 
 def _normalized(text: str) -> str:
@@ -163,6 +170,62 @@ def _contains(text: str, phrase: str) -> bool:
     return bool(re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", text))
 
 
+def _grounded_pairs(passage: str, subjects: list[str], phrases: list[str]) -> bool:
+    """Require independent support in the passage even if rubric and example agree."""
+    expected = {frozenset(pair) for pair in zip(subjects, phrases, strict=True)}
+    terms = "|".join(re.escape(value) for value in subjects + phrases)
+    anchors = re.compile(r"(?<!\w)(?:" + terms + r")(?!\w)")
+    found = set()
+    for sentence in _SENTENCE.split(passage):
+        # A nonrestrictive aside may name another person without changing
+        # the owner of the outer predicate. Keep every clause carrying an
+        # evidence anchor, including any that might contradict the rubric.
+        def keep_evidence(match: re.Match[str]) -> str:
+            return match[0] if any(_contains(match[0], phrase) for phrase in phrases) else " "
+
+        sentence = _ASIDE.sub(keep_evidence, sentence)
+        hits = list(anchors.finditer(sentence))
+        words = [hit.group() for hit in hits]
+        if not set(subjects).intersection(words) or not set(phrases).intersection(words):
+            # Context alone cannot prove either pairing. Never link across sentences.
+            continue
+        if (
+            len(words) == 4
+            and re.search(r"\brespectively\b", sentence)
+            and set(words[:2]) in (set(subjects), set(phrases))
+        ):
+            # Two lists joined by "respectively" pair by position.
+            pairs = [frozenset((words[0], words[2])), frozenset((words[1], words[3]))]
+        else:
+            # Split only *between* complete anchors. A conjunction in an evidence
+            # phrase, or a time label like "before lunch", is part of the anchor.
+            groups = [[words[0]]]
+            for left, right in zip(hits, hits[1:]):
+                if _JOIN.search(sentence, left.end(), right.start()):
+                    groups.append([])
+                groups[-1].append(right.group())
+            pairs = []
+            pending = None
+            for group in groups:
+                values = frozenset(group)
+                if len(values) == 1:
+                    # Allow introductory commas ("On Friday, ...") and a
+                    # trailing time label. A repeated subject alone is context.
+                    if pending is not None and (pending in subjects) != (group[0] in subjects):
+                        pairs.append(frozenset((pending, group[0])))
+                        pending = None
+                    else:
+                        pending = group[0]
+                else:
+                    # Never pair across an intervening independent clause.
+                    pending = None
+                    pairs.append(values)
+        if not expected.issuperset(pairs):
+            return False
+        found.update(pairs)
+    return found == expected
+
+
 def _verify_linked_facts(
     grader: GraderClient, rule: dict, answer: str, question: str, passage: str, topic: str
 ) -> str | None:
@@ -207,6 +270,8 @@ def _verify_linked_facts(
         phrases.append(phrase)
         paraphrases.append(choices)
     if any(_contains(fact, label) for fact in known for label in subjects if label):
+        return _INCONSISTENT
+    if count == 2 and not _grounded_pairs(passage, subjects, phrases):
         return _INCONSISTENT
 
     def sentence(index: int, fact: str) -> str:
