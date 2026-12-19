@@ -55,6 +55,23 @@ describe('teacher AI review API', () => {
     expect(request).toHaveBeenNthCalledWith(2, '/api/core/v1/ai-question-generation/jobs/job-1/questions')
   })
 
+  it('preserves a linked variant even when the job is older than the first page', async () => {
+    const id = '391530fe-f7a5-438e-af74-e168a4ee0c98'
+    const linked = { id, variant_source: { assignment_id: 'original', assignment_item_id: 'item' } }
+    const recent = { id: 'newest' }
+    const request = vi.fn().mockResolvedValueOnce({ items: [recent] }).mockResolvedValueOnce(linked)
+    await expect(fetchAiGenerationJobs(request, id)).resolves.toEqual([linked, recent])
+    expect(request).toHaveBeenLastCalledWith(`/api/core/v1/ai-question-generation/jobs/${id}`)
+  })
+
+  it('never substitutes the latest job for an invalid or forbidden class link', async () => {
+    const request = vi.fn().mockResolvedValueOnce({ items: [{ id: 'newest' }] })
+    await expect(fetchAiGenerationJobs(request, '../classes')).rejects.toThrow()
+    expect(request).toHaveBeenCalledTimes(1)
+    request.mockResolvedValueOnce({ items: [{ id: 'newest' }] }).mockRejectedValueOnce(new Error('forbidden'))
+    await expect(fetchAiGenerationJobs(request, '391530fe-f7a5-438e-af74-e168a4ee0c98')).rejects.toThrow('forbidden')
+  })
+
   it('loads public validation history for a selected draft', async () => {
     const request = vi.fn().mockResolvedValue({ items: [warningRun, passedRun] })
 

@@ -148,8 +148,8 @@ async function loadWorkspace() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const nextJobs = await fetchAiGenerationJobs($fetch)
-    const jobId = nextJobs.some((job) => job.id === requestedJobId) ? requestedJobId : nextJobs[0]?.id ?? null
+    const nextJobs = await fetchAiGenerationJobs($fetch, requestedJobId)
+    const jobId = requestedJobId ?? nextJobs[0]?.id ?? null
     const fetchedDrafts = jobId ? await fetchAiGenerationDrafts($fetch, jobId) : []
     const nextDrafts = jobId ? preserveConfirmedBatchStates(jobId, fetchedDrafts) : []
     if (!requestIsCurrent(generation, requestedJobId, requestedDraftId)) return

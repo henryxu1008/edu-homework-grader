@@ -115,8 +115,21 @@ export type TeacherAiCandidateEdits = Partial<{
   reading_material: string | null
 }>
 
-export async function fetchAiGenerationJobs(request: Request): Promise<TeacherAiGenerationJob[]> {
-  return (await request<{ items: TeacherAiGenerationJob[] }>('/api/core/v1/ai-question-generation/jobs')).items
+export async function fetchAiGenerationJobs(
+  request: Request,
+  selectedId: string | null = null,
+): Promise<TeacherAiGenerationJob[]> {
+  const url = '/api/core/v1/ai-question-generation/jobs'
+  const { items } = await request<{ items: TeacherAiGenerationJob[] }>(url)
+  if (!selectedId || items.some(job => job.id === selectedId)) return items
+
+  // Older links can be outside the first page. Never substitute a different classroom's job.
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(selectedId)) {
+    throw new Error('Invalid generation job ID')
+  }
+  const selected = await request<TeacherAiGenerationJob>(`${url}/${selectedId}`)
+  if (selected.id !== selectedId) throw new Error('Generation job mismatch')
+  return [selected, ...items]
 }
 
 export async function fetchAiGenerationDrafts(request: Request, jobId: string): Promise<TeacherAiDraft[]> {
