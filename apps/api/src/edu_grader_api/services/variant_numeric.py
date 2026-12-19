@@ -3,11 +3,13 @@
 import ast
 import operator
 import re
-import unicodedata
 from fractions import Fraction
 
 # Only closed, bounded problem forms are eligible. No dynamic execution, no
 # extraction of the last equation in the explanation as an answer oracle.
+# Fold only full-width ASCII. Compatibility normalization changes exponents,
+# subscripts and circled numbers into adjacent decimal digits (2² -> 22).
+_FULLWIDTH_ASCII = str.maketrans({code: code - 0xFEE0 for code in range(0xFF01, 0xFF5F)})
 _VALUE = r"[0-9]{1,7}(?:\.[0-9]{1,5})?"
 _NUMBER = rf"(-?{_VALUE})"
 _POSITIVE = rf"({_VALUE})"
@@ -125,7 +127,7 @@ def verify_numeric(candidate: dict) -> str | None:
     prompt = candidate.get("prompt")
     if not isinstance(prompt, str) or not 0 < len(prompt) <= 512:
         return _UNKNOWN
-    text = unicodedata.normalize("NFKC", prompt).strip()
+    text = prompt.translate(_FULLWIDTH_ASCII).strip()
     places = None
     rounding = re.search(r"[,(。]?(?:结果)?四舍五入保留([0-5])位小数\)?[。?]?$", text)
     if rounding:
