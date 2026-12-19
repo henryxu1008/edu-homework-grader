@@ -151,6 +151,16 @@ DATABASE_URL=postgresql+psycopg://edu_grader:change-me@localhost:5432/edu_grader
   python -m alembic -c apps/api/alembic.ini downgrade base
 ```
 
+### 用一个班级验收作业流程
+
+1. 教师在工作台创建题目。数值题可以加载建议测试，逐项核对后运行测试、发布题目，接着在作业里选班级、题目和截止时间。
+2. 学生在“我的作业”中选一份练习，切换题号、保存答案并提交。教师在“作业进度”中打开相应的成绩页。
+3. 分别处理人工复核和自动评分确认。确认后刷新页面，整份答卷处理完毕才可发布。发布前学生看不到分数。批量发布只处理当前筛选结果中可发布的答卷，部分失败时请刷新并核对名单。
+4. 教师发布后，学生查看总分与每题分数。满分且无评语的答卷也可申诉。学生订正后，班级统计使用最近提交，每人只计一次。
+5. 从成绩页复用整份作业，或选择“创建巩固练习”带入已完成复核的答卷中至少一人未得满分的原题。检查班级并重新填写截止时间后再保存、发布。
+
+上线验证仍按[试点上线检查表](docs/pilot-checklist.md)执行。演示和回归测试请使用虚构学生资料。
+
 ## 核心 API
 
 运行 API 后，完整且可交互的契约位于 [Core API OpenAPI](http://localhost:8000/docs)；Grader OpenAPI 位于 `http://localhost:8010/docs`。主要路由分组：
@@ -158,7 +168,7 @@ DATABASE_URL=postgresql+psycopg://edu_grader:change-me@localhost:5432/edu_grader
 - 身份、班级、名册与监护人同意：`/v1/me`、`/v1/classes`、`/v1/admin/*`。
 - 题库、版本与作业：`/v1/questions`、`/v1/question-versions/*`、`/v1/assignments`。
 - 学生作答、申诉与隐私：`/v1/student/*`、`/v1/privacy-requests`。
-- 教师复核、申诉和成绩发布：`/v1/review-tasks`、`/v1/review-appeals`、`/v1/review-metrics`、`/v1/assignments/*/publish-results`。
+- 教师复核、申诉和成绩发布：`/v1/review-tasks`、`/v1/review-appeals`、`/v1/review-metrics`、`/v1/assignments/{assignment_id}/results`、`/v1/assignments/*/publish-results`。
 - 课程目录：教师和平台管理员可读取 `/v1/curriculum-profiles`；平台管理员通过 `/v1/admin/curriculum/*` 维护目录。
 - AI 候选题：`/v1/ai-question-generation/*`、`/v1/ai-generated-questions/*`、`/v1/ai-question-validation-runs/*`。
 - AI 治理：平台或租户管理员按权限管理 Generator、Provider、模型、Prompt 和课程 Profile 控制项。
@@ -188,6 +198,8 @@ class_code,class_name,student_school_id,student_display_name,student_under_14,gu
 教师使用 `POST /v1/questions` 创建租户内题目和第一个草稿版本。新建题目的默认策略为 `M1@1`、`M2@2`、`E1@2`、`E2@1`、`E3@1` 和 `E4@2`；`E4@1` 只保留历史兼容，不能用于新题。API 会在保存前返回带 JSON Pointer 的 422 校验错误。
 
 发布前，为草稿添加 `correct`、`incorrect`、`empty` 和 `boundary` 测试用例，并调用 `POST /v1/question-versions/{version_id}/test-runs`。只有同一草稿最近一次完整测试通过，`POST /v1/question-versions/{version_id}/publish` 才会成功；已发布版本须通过 `POST /v1/questions/{question_id}/versions` 创建后继草稿，不能原地修改。
+
+迁移 `0033_question_test_inputs` 将每次测试绑定到当时的题干、规则和测试用例。修改这些内容后需重新测试。升级前没有输入摘要的草稿也需重测，已发布的版本保持原样。
 
 首次部署或升级后执行：
 

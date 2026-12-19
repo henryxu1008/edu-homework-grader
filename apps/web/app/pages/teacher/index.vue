@@ -1,7 +1,7 @@
 <template>
   <main class="teacher-workbench">
     <aside class="teacher-workbench__sidebar">
-      <NuxtLink class="teacher-brand" to="/teacher">作业批改</NuxtLink>
+      <NuxtLink class="teacher-brand" to="/teacher"><AppBrand /></NuxtLink>
       <p class="teacher-brand__role">教师工作区</p>
       <TeacherWorkbenchNav :active-module="activeModule" />
     </aside>
@@ -9,7 +9,7 @@
     <section class="teacher-workbench__content">
       <div class="shell teacher-page">
         <header class="teacher-topbar">
-          <NuxtLink class="teacher-topbar__back" to="/">← 返回首页</NuxtLink>
+          <NuxtLink class="teacher-topbar__back" to="/">课序首页　/　教师工作区</NuxtLink>
           <LogoutButton />
         </header>
     <p v-if="message" class="notice" role="status">{{ message }}</p>
@@ -18,6 +18,10 @@
       :review-count="reviewCount"
       :completion-rate="completionRate"
       :published-assignments="publishedAssignments"
+      :assignments="workspace.assignments"
+      :class-count="workspace.classes.length"
+      :auto-count="autoCount"
+      :loading="loadingWorkspace"
       @open-module="selectModule"
     />
 
@@ -74,22 +78,24 @@
       </form>
     </section>
 
+    <template #list>
     <section class="stack" aria-labelledby="question-list-heading">
       <h2 id="question-list-heading">题库</h2>
       <div class="actions"><label>搜索题目<input v-model.trim="questionFilter.query" aria-label="搜索题目"></label><label>题型<select v-model="questionFilter.type" aria-label="筛选题型"><option value="">全部题型</option><option v-for="type in questionTypes" :key="type.value" :value="type.value">{{ type.label }}</option></select></label></div>
       <article v-for="version in filteredQuestionVersions" :key="version.id" class="assignment">
-        <div><span class="subject">{{ version.question_type }} · {{ version.policy_version }}</span><h3>{{ version.title }}</h3><p>{{ version.status }} · {{ version.prompt }}</p></div>
-        <button class="button secondary" :disabled="saving" type="button" @click="selectedVersionId = version.id">配置测试</button>
+        <div><span class="subject">{{ version.question_type }} · 规则 v{{ version.policy_version }}</span><h3>{{ version.title }}</h3><p>{{ version.prompt }}</p><span class="tag" :class="{ good: version.status === 'published' }">{{ version.status === 'published' ? '已发布' : '草稿' }}</span></div>
+        <button class="button secondary" :disabled="saving" v-if="version.status === 'draft'" type="button" @click="configureTests(version.id)">配置测试</button>
       </article>
       <p v-if="filteredQuestionVersions.length === 0" class="notice">当前筛选条件下暂无题目。</p>
     </section>
 
-    <section v-if="selectedVersion" class="card wide" aria-labelledby="question-tests-heading">
-      <span class="tag">发布门禁</span>
+    </template>
+    <section v-if="selectedVersion && selectedVersion.status === 'draft'" id="question-tests" class="card wide" aria-labelledby="question-tests-heading">
+      <span class="tag">发布前核对</span>
        <h2 id="question-tests-heading">{{ selectedVersion.title }}：测试与发布</h2>
-       <div v-if="['E1', 'E2', 'E3', 'E4'].includes(selectedVersion.question_type)" class="actions">
+       <div v-if="['M1', 'E1', 'E2', 'E3', 'E4'].includes(selectedVersion.question_type)" class="actions">
          <button class="button secondary" :disabled="saving" type="button" @click="loadSuggestedTestCases">加载建议测试</button>
-         <button v-for="template in suggestedTestCases" :key="template.category" class="button secondary" :disabled="saving" type="button" @click="applySuggestedTestCase(template)">使用 {{ template.category }} 模板</button>
+         <button v-for="template in suggestedTestCases" :key="template.category" class="button secondary" :disabled="saving" type="button" @click="applySuggestedTestCase(template)">使用{{ categoryLabels[template.category] || template.category }}模板</button>
        </div>
        <div class="actions">
          <button class="button secondary" :disabled="saving" type="button" @click="refreshTestCasePreview()">刷新测试预览</button>
@@ -119,7 +125,7 @@
           <div>
             <span class="subject">系统生成</span>
             <h3>预览结果：{{ testCase.expectedDecision }} · {{ testCase.expectedScore }} 分</h3>
-            <p>判定、分数与证据将原样保存为发布门禁期望值。</p>
+            <p>请核对判定和分数，符合预期再添加用例。</p>
             <details><summary>查看系统生成的判定证据</summary><pre>{{ JSON.stringify(testCase.expectedEvidence, null, 2) }}</pre></details>
           </div>
         </section>
@@ -127,13 +133,13 @@
       </form>
       <div class="actions"><button class="button primary" :disabled="saving" type="button" @click="runTests">运行测试</button><button class="button secondary" :disabled="saving || latestTestRun?.status !== 'passed'" type="button" @click="publishSelectedVersion">发布题目版本</button></div>
       <p v-if="latestTestRun" class="notice">最近测试：{{ latestTestRun.status }}{{ latestTestRun.failure_summary ? ` · ${latestTestRun.failure_summary}` : '' }}</p>
-      <article v-for="caseRun in latestTestRun?.case_runs ?? []" :key="caseRun.category" class="assignment"><div><span class="subject">{{ caseRun.category }}</span><h3>{{ caseRun.passed ? '通过' : '未通过' }} · {{ caseRun.decision }} · {{ caseRun.score }}</h3><p v-if="caseRun.error_detail">{{ caseRun.error_detail }}</p><pre v-else>{{ JSON.stringify(caseRun.evidence, null, 2) }}</pre></div></article>
+      <article v-for="caseRun in latestTestRun?.case_runs ?? []" :key="caseRun.category" class="assignment"><div><span class="subject">{{ categoryLabels[caseRun.category] || caseRun.category }}</span><h3>{{ caseRun.passed ? '通过' : '未通过' }} · {{ caseRun.decision }} · {{ caseRun.score }}</h3><p v-if="caseRun.error_detail">{{ caseRun.error_detail }}</p><details v-else><summary>评分依据</summary><pre>{{ JSON.stringify(caseRun.evidence, null, 2) }}</pre></details></div></article>
     </section>
     </TeacherQuestionWorkspace>
 
     <TeacherAssignmentWorkspace v-if="activeModule === 'assignments'">
-    <section class="card wide" aria-labelledby="create-assignment-heading">
-      <span class="tag">作业</span>
+    <section id="assignment-editor" class="card wide" aria-labelledby="create-assignment-heading">
+      <span class="tag">编排作业</span>
       <h2 id="create-assignment-heading">{{ pendingAssignmentId ? '编辑作业草稿' : '创建作业草稿' }}</h2>
       <form class="stack" @submit.prevent="submitAssignment">
         <label>作业标题<input v-model.trim="assignmentForm.title" aria-label="作业标题" required maxlength="200"></label>
@@ -144,7 +150,7 @@
       <section class="stack" aria-labelledby="available-questions-heading">
           <h3 id="available-questions-heading">可添加的已发布题目</h3>
           <article v-for="version in availableAssignmentQuestions" :key="version.id" class="assignment">
-            <div><span class="subject">{{ version.question_type }} · {{ version.policy_version }} · {{ version.max_score }} 分</span><h4>{{ version.title }}</h4><p>{{ version.prompt }}</p></div>
+            <div><span class="subject">{{ version.question_type }} · {{ version.max_score }} 分</span><h4>{{ version.title }}</h4><p>{{ version.prompt }}</p></div>
             <button class="button secondary" :aria-label="`添加题目 ${version.question_type}`" :disabled="saving || selectedAssignmentQuestions.some((item) => item.id === version.id)" type="button" @click="addAssignmentQuestion(version)">添加</button>
           </article>
           <p v-if="availableAssignmentQuestions.length === 0" class="notice">当前学科没有可添加的已发布题目。</p>
@@ -167,16 +173,22 @@
       <div v-if="pendingAssignmentId" class="actions"><button class="button secondary" :disabled="saving" type="button" @click="publishPendingAssignment">发布作业</button><button class="button secondary" :disabled="saving" type="button" @click="resetAssignmentDraft">取消编辑</button></div>
     </section>
 
+    <template #list>
     <section class="stack" aria-labelledby="assignment-list-heading">
-      <h2 id="assignment-list-heading">作业</h2>
+      <h2 id="assignment-list-heading">我的作业 · {{ workspace.assignments.length }}</h2>
       <article v-for="assignment in workspace.assignments" :key="assignment.id" class="assignment">
-        <div><span class="subject">{{ assignment.subject }}</span><h3>{{ assignment.title }}</h3><p>{{ assignment.class_name }} · 已交 {{ assignment.submitted_count }}/{{ assignment.student_count }} · {{ assignment.status }}</p></div>
-        <div class="actions"><button v-if="assignment.status === 'draft'" class="button secondary" :disabled="saving" type="button" @click="editAssignmentDraft(assignment.id)">继续编辑</button><button v-if="assignment.status === 'draft'" class="button secondary" :disabled="saving" type="button" @click="removeAssignment(assignment.id)">删除草稿</button><button v-if="assignment.status === 'published'" class="button secondary" :disabled="saving" type="button" @click="stopAssignment(assignment.id)">作废作业</button></div>
+        <div><span class="subject">{{ assignment.subject === 'mathematics' ? '数学' : '英语' }}</span><h3>{{ assignment.title }}</h3><p>{{ assignment.class_name }} · 已交 {{ assignment.submitted_count }}/{{ assignment.student_count }}</p><span :class="['tag', assignment.status === 'published' ? 'good' : 'neutral']">{{ assignment.status === 'published' ? '已发布' : assignment.status === 'draft' ? '草稿' : '已作废' }}</span></div>
+        <div class="actions">
+          <NuxtLink v-if="assignment.status === 'published'" class="button primary compact" :to="`/teacher/results/${assignment.id}`">管理成绩</NuxtLink>
+          <button v-if="assignment.status === 'published'" class="button secondary" type="button" :disabled="saving" @click="copyAssignment(assignment.id, false)">复用作业</button>
+          <button v-if="assignment.status === 'draft'" class="button secondary" :disabled="saving" type="button" @click="editAssignmentDraft(assignment.id)">继续编辑</button><button v-if="assignment.status === 'draft'" class="button secondary" :disabled="saving" type="button" @click="removeAssignment(assignment.id)">删除草稿</button><button v-if="assignment.status === 'published'" class="button secondary danger" :disabled="saving" type="button" @click="stopAssignment(assignment.id)">作废作业</button></div>
       </article>
       <p v-if="workspace.assignments.length === 0" class="notice">暂无作业。</p>
     </section>
+    </template>
     </TeacherAssignmentWorkspace>
 
+    <header v-if="activeModule === 'roster'" class="teacher-page-heading"><div><p class="eyebrow">班级管理</p><h1>班级名册</h1></div></header>
     <section v-if="activeModule === 'roster'" class="card wide" aria-labelledby="roster-heading">
       <span class="tag">班级名册</span>
       <h2 id="roster-heading">创建班级与录入学生</h2>
@@ -230,8 +242,9 @@
 </template>
 
 <script setup lang="ts">
+import { fetchClassResults, questionsForCopy } from '../../lib/class-results'
 import { fetchCurrentPrincipal } from '../../lib/student-api'
-import { createAssignment, createQuestion, createTeacherRosterClass, createTeacherRosterStudent, createTestCase, deleteAssignment, downloadTeacherActivationCodes, fetchQuestionPolicyCatalog, fetchQuestionTestCaseTemplates, fetchTeacherAssignment, fetchTeacherRosterClasses, fetchTeacherRosterStudents, fetchTeacherWorkspace, importTeacherRoster, previewQuestionTestCase, publishAssignment, publishQuestionVersion, removeTeacherRosterStudent, runQuestionTests, updateAssignment, updateTeacherRosterStudent, voidAssignment, type CreateQuestionInput, type QuestionPolicyCatalogEntry, type QuestionTestCaseTemplate, type QuestionTestRun, type TeacherAssignment, type TeacherQuestionVersion, type TeacherRosterClass, type TeacherRosterStudent } from '../../lib/teacher-api'
+import { fetchTeacherReviewTasks, createAssignment, createQuestion, createTeacherRosterClass, createTeacherRosterStudent, createTestCase, deleteAssignment, downloadTeacherActivationCodes, fetchQuestionPolicyCatalog, fetchQuestionTestCaseTemplates, fetchTeacherAssignment, fetchTeacherRosterClasses, fetchTeacherRosterStudents, fetchTeacherWorkspace, importTeacherRoster, previewQuestionTestCase, publishAssignment, publishQuestionVersion, removeTeacherRosterStudent, runQuestionTests, updateAssignment, updateTeacherRosterStudent, voidAssignment, type CreateQuestionInput, type QuestionPolicyCatalogEntry, type QuestionTestCaseTemplate, type QuestionTestRun, type TeacherAssignment, type TeacherQuestionVersion, type TeacherRosterClass, type TeacherRosterStudent } from '../../lib/teacher-api'
 import { addQuestionToComposition, availableQuestionsForSubject, compositionSummary, moveQuestion, removeQuestion, type AssignmentSubject } from '../../lib/assignment-composition'
 import { buildEnglishQuestionRule, defaultEnglishDraft, fieldForPolicyError, type EnglishQuestionType } from '../../lib/english-question-authoring'
 import { isCurrentTestCasePreview, isTestCasePreviewSnapshotCurrent, normalizeTestCaseCategory, testAnswerDraftFromAnswer, testAnswerFingerprint, testAnswerFromDraft } from '../../lib/test-case-authoring'
@@ -272,6 +285,11 @@ function moduleFromHash(hash: string): TeacherModule {
 
 function syncModuleFromHash(hash = route.hash) {
   activeModule.value = moduleFromHash(hash)
+}
+const categoryLabels: Record<string, string> = {
+  correct: '正确答案', incorrect: '错误答案', empty: '空答案', boundary: '边界答案',
+  grammar_feedback: '语法反馈', needs_review: '人工复核', invalid_ast: '无效表达式',
+  invalid_mathjson: '无效公式', resource_limit: '资源限制',
 }
 const questionTypes = [
   { value: 'M1', label: 'M1 数值题', policy: '1', rule: '{"expected": 0}' },
@@ -315,19 +333,23 @@ const hasCurrentTestCasePreview = computed(() => {
     return false
   }
 })
+const loadingWorkspace = ref(true)
+const autoCount = ref<number | null>(null)
 const reviewCount = computed(() => workspace.value.reviewTasks.length)
 const publishedAssignments = computed(() => workspace.value.assignments.filter((assignment) => assignment.status === 'published').length)
 const completionRate = computed(() => {
-  const assigned = workspace.value.assignments.reduce((total, assignment) => total + assignment.student_count, 0)
-  const submitted = workspace.value.assignments.reduce((total, assignment) => total + assignment.submitted_count, 0)
+  const published = workspace.value.assignments.filter(a => a.status === 'published')
+  const assigned = published.reduce((total, assignment) => total + assignment.student_count, 0)
+  const submitted = published.reduce((total, assignment) => total + assignment.submitted_count, 0)
   return assigned === 0 ? 0 : Math.round((submitted / assigned) * 100)
 })
 
 function selectModule(module: TeacherModule) {
   if (module === 'reviews') return navigateTo('/teacher/reviews')
+  if (module === 'ai_questions') return navigateTo('/teacher/ai-questions')
   if (module === 'requests') return navigateTo('/teacher/appeals')
   activeModule.value = module
-  return navigateTo({ hash: `#${module}` })
+  return navigateTo({ path: '/teacher', hash: `#${module}` })
 }
 
 async function loadWorkspace() {
@@ -337,6 +359,8 @@ async function loadWorkspace() {
     fetchQuestionPolicyCatalog($fetch),
   ])
   workspace.value = nextWorkspace
+  autoCount.value = await fetchTeacherReviewTasks($fetch, { reason: 'auto_confirmation' })
+    .then(result => result.review_tasks.length).catch(() => null)
   rosterClasses.value = nextRosterClasses
   questionPolicies.value = nextQuestionPolicies
   if (selectedRosterClassId.value && !nextRosterClasses.some((item) => item.id === selectedRosterClassId.value)) {
@@ -401,6 +425,12 @@ function applyQuestionPolicyErrors(error: unknown): boolean {
   return Object.keys(questionErrors.value).length > 0
 }
 
+async function configureTests(id: string) {
+  selectedVersionId.value = id
+  await nextTick()
+  document.getElementById('question-tests')?.scrollIntoView({ block: 'start' })
+}
+
 async function submitQuestion() {
   saving.value = true
   message.value = ''
@@ -414,6 +444,7 @@ async function submitQuestion() {
     question.prompt = ''
     question.expected = ''
     await loadWorkspace()
+    await configureTests(created.id)
   } catch (error: unknown) {
     message.value = applyQuestionPolicyErrors(error)
       ? '请修正题目规则中的错误。'
@@ -456,7 +487,7 @@ watch(() => selectedVersionId.value, () => {
 
 watch(() => assignmentForm.subject, () => {
   selectedAssignmentQuestions.value = []
-})
+}, { flush: 'sync' })
 
 async function submitRosterClass() {
   saving.value = true
@@ -592,6 +623,8 @@ async function submitTestCase() {
       generation: testCasePreviewGeneration.value,
     })) throw new Error('题目版本或预览已变化，请重新刷新测试预览。')
     await createTestCase($fetch, csrf, versionId, testCaseInput)
+    latestTestRun.value = null
+    clearTestCasePreview()
     message.value = '测试用例已添加'
   } catch (error: unknown) { message.value = error instanceof Error ? error.message : '添加测试用例失败。' }
   finally { saving.value = false }
@@ -613,9 +646,15 @@ async function publishSelectedVersion() {
   saving.value = true
   try {
     await publishQuestionVersion($fetch, await csrfToken(), selectedVersionId.value)
+    selectedVersionId.value = null
     message.value = '题目版本已发布'
     await loadWorkspace()
-  } catch (error: unknown) { message.value = error instanceof Error ? error.message : '发布题目失败。' }
+  } catch (error: unknown) {
+    if ((error as { statusCode?: number })?.statusCode === 409) {
+      latestTestRun.value = null
+      message.value = '题目或测试用例已变化，请重新核对并运行测试。'
+    } else message.value = '发布题目失败，请刷新题库后重试。'
+  }
   finally { saving.value = false }
 }
 
@@ -666,6 +705,42 @@ function toDatetimeLocal(value: string) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+async function restoreRequestedCopy() {
+  const id = route.query.reuse
+  if (typeof id !== 'string') return
+  if (!/^[0-9a-f-]{36}$/i.test(id)) {
+    message.value = '作业链接无效，请从作业列表中重新选择。'
+    return
+  }
+  await copyAssignment(id, route.query.practice === '1')
+  await navigateTo({ path: '/teacher', hash: '#assignments' }, { replace: true })
+}
+
+async function copyAssignment(id: string, practice: boolean) {
+  if (saving.value) return
+  if ((assignmentForm.title || selectedAssignmentQuestions.value.length) &&
+      !window.confirm('要用这份作业替换编辑区的内容吗？已保存的草稿会保留。')) return
+  saving.value = true
+  try {
+    const assignment = await fetchTeacherAssignment($fetch, id)
+    if (assignment.status !== 'published') throw new Error('请选择已发布的作业。')
+    const items = practice ? (await fetchClassResults($fetch, id)).items : undefined
+    const versions = questionsForCopy(assignment.question_version_ids, workspace.value.questionVersions,
+      assignment.subject as AssignmentSubject, items)
+    if (!versions.length) throw new Error('暂无可复用的已发布题目，请刷新成绩后重试。')
+    resetAssignmentDraft()
+    assignmentForm.subject = assignment.subject as AssignmentSubject
+    assignmentForm.classId = assignment.class_id
+    assignmentForm.title = assignment.title.slice(0, 190) + (practice ? ' · 错题巩固' : ' · 副本')
+    assignmentForm.allowLate = assignment.submission_rule.allow_late === true
+    selectedAssignmentQuestions.value = versions
+    message.value = `已带入 ${versions.length} 道题，请重新选择截止时间并核对班级。`
+    document.getElementById('assignment-editor')?.scrollIntoView({ block: 'start' })
+  } catch (error) {
+    message.value = error instanceof Error ? error.message : '暂时无法复用这份作业。'
+  } finally { saving.value = false }
+}
+
 async function editAssignmentDraft(assignmentId: string) {
   saving.value = true
   try {
@@ -685,6 +760,7 @@ async function editAssignmentDraft(assignmentId: string) {
     pendingAssignmentId.value = assignment.id
     activeModule.value = 'assignments'
     message.value = '已恢复作业草稿，可继续编辑。'
+    document.getElementById('assignment-editor')?.scrollIntoView({ block: 'start' })
   } catch (error: unknown) { message.value = error instanceof Error ? error.message : '恢复作业草稿失败。' }
   finally { saving.value = false }
 }
@@ -820,18 +896,35 @@ async function publishPendingAssignment() {
   if (!pendingAssignmentId.value) return
   saving.value = true
   try {
+    const assignment = await fetchTeacherAssignment($fetch, pendingAssignmentId.value)
+    if (assignment.title !== assignmentForm.title ||
+      toDatetimeLocal(assignment.due_at) !== assignmentForm.dueAt ||
+      (assignment.submission_rule.allow_late === true) !== assignmentForm.allowLate ||
+      assignment.question_version_ids.join(',') !== selectedAssignmentQuestions.value.map(v => v.id).join(',')) {
+      message.value = '当前编排与已保存的草稿不同，请先保存编排后再发布。'
+      return
+    }
     await publishAssignment($fetch, await csrfToken(), pendingAssignmentId.value)
-    pendingAssignmentId.value = null
+    resetAssignmentDraft()
     message.value = '作业已发布'
     await loadWorkspace()
   } catch (error: unknown) { message.value = error instanceof Error ? error.message : '发布作业失败。' }
   finally { saving.value = false }
 }
 
-watch(() => route.hash, syncModuleFromHash, { immediate: true })
-
 onMounted(async () => {
-  try { await loadWorkspace() }
+  // URL fragments are client-only. Render the same initial module on both sides.
+  watch(() => route.hash, syncModuleFromHash, { immediate: true })
+  try {
+    await loadWorkspace()
+    await restoreRequestedCopy()
+    const draftId = route.query.draft
+    if (activeModule.value === 'questions' && typeof draftId === 'string' &&
+        workspace.value.questionVersions.some(v => v.id === draftId && v.status === 'draft')) {
+      await configureTests(draftId)
+    }
+  }
   catch { message.value = '暂时无法读取教师工作台。' }
+  finally { loadingWorkspace.value = false }
 })
 </script>

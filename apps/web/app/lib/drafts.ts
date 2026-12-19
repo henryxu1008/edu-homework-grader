@@ -72,6 +72,12 @@ export async function queueAnswer(input: Omit<DraftRecord, 'status' | 'updatedAt
   }
   const id = outboxId(record)
   await draftDatabase.transaction('rw', draftDatabase.drafts, draftDatabase.outbox, async () => {
+    const previous = await draftDatabase.drafts.get([record.tenantId, record.userId, record.attemptId, record.itemId])
+    if (previous) {
+      // Several input events can share a millisecond. Only the exact edit sent may be acknowledged.
+      record.updatedAt = Math.max(record.updatedAt, previous.updatedAt + 1)
+      record.version = Math.max(record.version, previous.version)
+    }
     await draftDatabase.drafts.put(record)
     await draftDatabase.outbox.put({ ...record, id })
   })
@@ -85,9 +91,9 @@ export async function resetDraftDatabase(): Promise<void> {
 
 export async function canSubmitAttempt(attemptId: string): Promise<boolean> {
   const queued = await draftDatabase.outbox.where('attemptId').equals(attemptId).count()
-  const conflicts = await draftDatabase.drafts.where('attemptId').equals(attemptId)
-    .filter((draft) => draft.status === 'conflict').count()
-  return queued === 0 && conflicts === 0
+  const unsaved = await draftDatabase.drafts.where('attemptId').equals(attemptId)
+    .filter((draft) => draft.status !== 'synced').count()
+  return queued === 0 && unsaved === 0
 }
 
 export async function getSubmissionKey(
@@ -129,9 +135,19 @@ export async function flushAttempt(
         )
         await draftDatabase.outbox.delete(record.id)
       })
-      continue
+      return
     }
     await draftDatabase.transaction('rw', draftDatabase.drafts, draftDatabase.outbox, async () => {
+      const latest = await draftDatabase.outbox.get(record.id)
+      if (!latest) return
+      if (latest.updatedAt !== record.updatedAt) {
+        // Keep the newer answer queued, now based on the just-acknowledged server revision.
+        await draftDatabase.outbox.update(record.id, { version: result.version })
+        await draftDatabase.drafts.update(
+          [record.tenantId, record.userId, record.attemptId, record.itemId], { version: result.version }
+        )
+        return
+      }
       await draftDatabase.drafts.update(
         [record.tenantId, record.userId, record.attemptId, record.itemId],
         { status: 'synced', version: result.version }
@@ -204,6 +220,7 @@ async function keepRetryableRecord(
     updatedAt: Date.now()
   }
   await draftDatabase.transaction('rw', draftDatabase.drafts, draftDatabase.outbox, async () => {
+    if ((await draftDatabase.outbox.get(record.id))?.updatedAt !== record.updatedAt) return
     await draftDatabase.drafts.put(next)
     await draftDatabase.outbox.put(next)
   })
@@ -214,6 +231,7 @@ async function stopReplayingRecord(
   result: { kind: 'session_expired' | 'processing_blocked' | 'validation_error'; code?: string }
 ): Promise<void> {
   await draftDatabase.transaction('rw', draftDatabase.drafts, draftDatabase.outbox, async () => {
+    if ((await draftDatabase.outbox.get(record.id))?.updatedAt !== record.updatedAt) return
     await draftDatabase.drafts.update(
       [record.tenantId, record.userId, record.attemptId, record.itemId],
       { status: result.kind, errorCode: result.kind === 'validation_error' ? result.code : undefined }

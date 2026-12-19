@@ -4,6 +4,7 @@ export default defineNuxtConfig({
   css: ['~/assets/css/main.css'],
   app: {
     head: {
+      htmlAttrs: { lang: 'zh-CN' },
       title: 'Edu Homework Grader｜作业、反馈与教学协作平台',
       meta: [
         {
@@ -25,7 +26,7 @@ export default defineNuxtConfig({
   },
   vite: {
     optimizeDeps: {
-      include: ['mathlive', '@cortex-js/compute-engine', 'dexie']
+      include: ['@lucide/vue', 'mathlive', '@cortex-js/compute-engine', 'dexie']
     }
   }
 })

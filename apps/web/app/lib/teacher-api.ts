@@ -33,6 +33,9 @@ export interface TeacherAssignment {
 }
 
 export interface TeacherReviewTask {
+  student_name: string
+  assignment_title: string
+  position: number
   id: string
   assignment_id: string
   attempt_id: string
@@ -44,6 +47,8 @@ export interface TeacherReviewTask {
 }
 
 export interface TeacherReviewTaskDetail {
+  prompt: string
+  reading_material: string | null
   id: string
   reason: string
   status: string
