@@ -15,7 +15,7 @@ TRUST = GitHubOidcTrust(
     repository_id="123",
     repository_owner_id="456",
     workflow_ref=(
-        "qq550723504/edu-homework-grader/"
+        "henryxu1008/edu-homework-grader/"
         ".github/workflows/ai-evaluation-operational.yml@refs/heads/main"
     ),
 )
@@ -30,8 +30,8 @@ def protected_claims() -> dict[str, object]:
     return {
         "iss": "https://token.actions.githubusercontent.com",
         "aud": TRUST.audience,
-        "sub": "repo:qq550723504/edu-homework-grader:environment:ai-evaluation-operational",
-        "repository": "qq550723504/edu-homework-grader",
+        "sub": "repo:henryxu1008/edu-homework-grader:environment:ai-evaluation-operational",
+        "repository": "henryxu1008/edu-homework-grader",
         "repository_id": TRUST.repository_id,
         "repository_owner_id": TRUST.repository_owner_id,
         "repository_visibility": "public",
@@ -79,7 +79,7 @@ def test_verifier_accepts_only_the_protected_main_workflow(
         ("environment", "production"),
         (
             "workflow_ref",
-            "qq550723504/edu-homework-grader/.github/workflows/ci.yml@refs/heads/main",
+            "henryxu1008/edu-homework-grader/.github/workflows/ci.yml@refs/heads/main",
         ),
         ("runner_environment", "self-hosted"),
     ],

@@ -10,8 +10,8 @@ Describe 'build API migration image workflow' {
         $workflow | Should -Match 'types: \[labeled\]'
         $workflow | Should -Match "github\.event\.label\.name == 'build-migration-image'"
         $workflow | Should -Match 'github\.event\.pull_request\.head\.repo\.full_name == github\.repository'
-        $workflow | Should -Match '(?m)^  contents: read$'
-        $workflow | Should -Match '(?m)^  packages: write$'
+        $workflow | Should -Match '(?m)^  contents: read\r?$'
+        $workflow | Should -Match '(?m)^  packages: write\r?$'
         $workflow | Should -Match '\[\[ "\$SOURCE_SHA" =~ \^\[0-9a-f\]\{40\}\$ \]\]'
         $workflow | Should -Match 'file: apps/api/Dockerfile'
         $workflow | Should -Match 'ghcr\.io/\$\{\{ github\.repository_owner \}\}/edu-homework-grader-api:\$\{\{ env\.SOURCE_SHA \}\}'

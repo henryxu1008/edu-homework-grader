@@ -23,9 +23,28 @@ Describe 'bootstrap-operational-evaluation' {
         $source | Should -Match 'GitHubOperationalEvaluationRepositoryId'
         $source | Should -Match 'GitHubOperationalEvaluationOwnerId'
         $source | Should -Match 'GitHubOperationalEvaluationWorkflowRef'
-        $source | Should -Match '@sha256:'
+        $source | Should -Match '\$OperationalEvaluationExecutorImage -cnotmatch \$target\.PinnedApiImagePattern'
+        $source | Should -Match 'set image --local .*"expire=\$OperationalEvaluationExecutorImage"'
+        $source | Should -Match '\$retentionYaml \| & kubectl apply'
         $source | Should -Match 'operational-evaluation-runtime'
         $source | Should -Not -Match 'Write-(Host|Output).*?(PASSWORD|HMAC|DATABASE_URL|TOKEN)'
+    }
+
+    It 'checks the exact production OIDC identity and API image before cluster access' {
+        $parameters = @{
+            GitHubOperationalEvaluationAudience = 'https://example.test/operational-evaluation'
+            GitHubOperationalEvaluationRepositoryId = '803556624'
+            GitHubOperationalEvaluationOwnerId = '6007227'
+            GitHubOperationalEvaluationWorkflowRef = 'henryxu1008/edu-homework-grader/.github/workflows/ai-evaluation-operational.yml@refs/heads/main'
+            OperationalEvaluationExecutorImage = 'ghcr.io/henryxu1008/edu-homework-grader-api@sha256:' + ('a' * 64)
+        }
+        { & $scriptPath @parameters -WhatIf } | Should -Not -Throw
+        foreach ($name in @('GitHubOperationalEvaluationRepositoryId', 'GitHubOperationalEvaluationOwnerId',
+            'GitHubOperationalEvaluationWorkflowRef', 'OperationalEvaluationExecutorImage')) {
+            $invalid = $parameters.Clone()
+            $invalid[$name] = if ($name -like '*Id') { '1234' } else { $parameters[$name].Replace('henryxu1008', 'other') }
+            { & $scriptPath @invalid -WhatIf } | Should -Throw
+        }
     }
 
     It 'merges GitHub trust keys into the existing runtime secret' {

@@ -41,20 +41,21 @@ function Get-SecretText {
     return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))
 }
 
-if ($GitHubOperationalEvaluationRepositoryId -notmatch '^\d+$') {
-    throw 'GitHub operational evaluation repository ID must be numeric.'
+$target = & (Join-Path $PSScriptRoot 'production-target.ps1')
+if ($GitHubOperationalEvaluationRepositoryId -cne $target.RepositoryId) {
+    throw 'GitHub operational evaluation repository ID does not match the production repository.'
 }
-if ($GitHubOperationalEvaluationOwnerId -notmatch '^\d+$') {
-    throw 'GitHub operational evaluation owner ID must be numeric.'
+if ($GitHubOperationalEvaluationOwnerId -cne $target.OwnerId) {
+    throw 'GitHub operational evaluation owner ID does not match the production owner.'
 }
-if ($GitHubOperationalEvaluationWorkflowRef -notmatch '^[^/\s]+/[^/\s]+/\.github/workflows/ai-evaluation-operational\.yml@refs/heads/main$') {
+if ($GitHubOperationalEvaluationWorkflowRef -cne "$($target.Repository)/.github/workflows/ai-evaluation-operational.yml@refs/heads/main") {
     throw 'GitHub operational evaluation workflow reference must target ai-evaluation-operational on main.'
 }
 if ([string]::IsNullOrWhiteSpace($GitHubOperationalEvaluationAudience)) {
     throw 'GitHub operational evaluation audience is required.'
 }
-if ($OperationalEvaluationExecutorImage -notmatch '@sha256:[0-9a-f]{64}$') {
-    throw 'Operational evaluation executor image must be digest pinned.'
+if ($OperationalEvaluationExecutorImage -cnotmatch $target.PinnedApiImagePattern) {
+    throw 'Operational evaluation executor image must be the digest-pinned production API image.'
 }
 $callbackUri = [Uri]$OperationalEvaluationCallbackBaseUrl
 if ($callbackUri.Scheme -notin @('http', 'https') -or [string]::IsNullOrWhiteSpace($callbackUri.Host)) {
@@ -63,6 +64,13 @@ if ($callbackUri.Scheme -notin @('http', 'https') -or [string]::IsNullOrWhiteSpa
 
 if (-not $PSCmdlet.ShouldProcess("namespace/$Namespace", 'bootstrap operational evaluation runtime')) {
     return
+}
+
+$infrastructureManifest = Join-Path $PSScriptRoot '..\..\infra\k8s\production\operational-evaluation.yaml'
+$retentionWorkloadManifest = Join-Path $PSScriptRoot '..\..\infra\k8s\production\operational-evaluation-retention.yaml'
+$retentionYaml = & kubectl set image --local --filename $retentionWorkloadManifest "expire=$OperationalEvaluationExecutorImage" --output yaml
+if ($LASTEXITCODE -ne 0 -or -not $retentionYaml -or $retentionYaml -match ':sha-not-published') {
+    throw 'Kubernetes could not render the digest-pinned retention workload.'
 }
 
 $existingEvaluatorSecret = & kubectl get secret $EvaluatorSecretName --namespace $Namespace --ignore-not-found --output name
@@ -156,9 +164,7 @@ if ($LASTEXITCODE -ne 0) {
     throw 'Kubernetes could not apply GitHub operational evaluation trust configuration.'
 }
 
-$infrastructureManifest = Join-Path $PSScriptRoot '..\..\infra\k8s\production\operational-evaluation.yaml'
-$retentionWorkloadManifest = Join-Path $PSScriptRoot '..\..\infra\k8s\production\operational-evaluation-retention.yaml'
-& kubectl apply --server-side --force-conflicts --namespace $Namespace --filename $infrastructureManifest --filename $retentionWorkloadManifest
+$retentionYaml | & kubectl apply --server-side --force-conflicts --namespace $Namespace --filename $infrastructureManifest --filename -
 if ($LASTEXITCODE -ne 0) {
     throw 'Kubernetes could not apply the operational evaluation infrastructure.'
 }

@@ -7,7 +7,15 @@ Describe 'run-postgres-migration' {
     It 'requires explicit confirmation and an immutable API image digest' {
         $source | Should -Match 'ConfirmMigration'
         $source | Should -Match 'image reference must include an immutable sha256 digest'
-        $source | Should -Match '@sha256:\[0-9a-f\]\{64\}'
+        $source | Should -Match '\$Image -cnotmatch \$target\.PinnedApiImagePattern'
+    }
+
+    It 'rejects external API images even with a valid digest' {
+        Mock kubectl { throw 'kubectl must not run' }
+        $otherImage = 'ghcr.io/other/edu-homework-grader-api@sha256:' + ('a' * 64)
+        { & $scriptPath -ConfirmMigration -Image $otherImage } |
+            Should -Throw '*production API repository*'
+        Should -Invoke kubectl -Times 0 -Exactly
     }
 
     It 'runs one bounded Alembic Job with only the database URL secret' {

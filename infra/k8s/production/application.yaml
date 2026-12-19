@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: languagetool
-          image: ghcr.io/qq550723504/edu-homework-grader-languagetool:sha-not-published
+          image: ghcr.io/henryxu1008/edu-homework-grader-languagetool:sha-not-published
           ports:
             - name: http
               containerPort: 8010
@@ -39,7 +39,7 @@ spec:
     spec:
       containers:
         - name: grader
-          image: ghcr.io/qq550723504/edu-homework-grader-grader:sha-not-published
+          image: ghcr.io/henryxu1008/edu-homework-grader-grader:sha-not-published
           ports:
             - name: http
               containerPort: 8010
@@ -88,7 +88,7 @@ spec:
       serviceAccountName: operational-evaluation-api
       initContainers:
         - name: migrate
-          image: ghcr.io/qq550723504/edu-homework-grader-api:sha-not-published
+          image: ghcr.io/henryxu1008/edu-homework-grader-api:sha-not-published
           command: ["python", "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"]
           env:
             - name: DATABASE_URL
@@ -96,7 +96,7 @@ spec:
                 secretKeyRef: {name: edu-grader-runtime, key: DATABASE_URL}
       containers:
         - name: api
-          image: ghcr.io/qq550723504/edu-homework-grader-api:sha-not-published
+          image: ghcr.io/henryxu1008/edu-homework-grader-api:sha-not-published
           ports:
             - name: http
               containerPort: 8000
@@ -170,7 +170,7 @@ spec:
               valueFrom:
                 secretKeyRef: {name: edu-grader-runtime, key: GITHUB_OPERATIONAL_EVALUATION_WORKFLOW_REF}
             - name: OPERATIONAL_EVALUATION_EXECUTOR_IMAGE
-              value: ghcr.io/qq550723504/edu-homework-grader-api:sha-not-published
+              value: ghcr.io/henryxu1008/edu-homework-grader-api:sha-not-published
             - name: OPERATIONAL_EVALUATION_CALLBACK_BASE_URL
               value: http://api:8000
           readinessProbe:
@@ -258,7 +258,7 @@ spec:
     spec:
       containers:
         - name: web
-          image: ghcr.io/qq550723504/edu-homework-grader-web:sha-not-published
+          image: ghcr.io/henryxu1008/edu-homework-grader-web:sha-not-published
           ports:
             - name: http
               containerPort: 3000

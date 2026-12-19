@@ -28,7 +28,7 @@ Describe 'production alert manifest' {
     }
 
     It 'runs the tested CLI from the API image placeholder' {
-        $manifest | Should -Match 'ghcr\.io/qq550723504/edu-homework-grader-api:sha-not-published'
+        $manifest | Should -Match 'ghcr\.io/henryxu1008/edu-homework-grader-api:sha-not-published'
         $manifest | Should -Match 'edu_grader_api\.cli\.production_alert'
     }
 }

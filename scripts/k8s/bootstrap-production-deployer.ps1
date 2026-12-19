@@ -18,6 +18,7 @@ if ($Namespace -ne 'edu-homework-grader') {
     throw 'The production deploy identity is restricted to the edu-homework-grader namespace.'
 }
 
+$target = & (Join-Path $PSScriptRoot 'production-target.ps1')
 $operation = if ($UpgradeKeycloakStudentProvisioner) {
     'upgrade Keycloak student provisioner'
 }
@@ -27,8 +28,22 @@ elseif ($UpgradeDeployerRbac) {
 else {
     'replace KUBECONFIG_B64'
 }
-if (-not $PSCmdlet.ShouldProcess('qq550723504/edu-homework-grader production environment', $operation)) {
+if (-not $PSCmdlet.ShouldProcess("$($target.Repository) production environment", $operation)) {
     return
+}
+
+if (-not $UpgradeDeployerRbac -and -not $UpgradeKeycloakStudentProvisioner) {
+    # A renamed repository may redirect, and a former owner name may be reused.
+    $metadata = & gh api --hostname github.com "repos/$($target.Repository)"
+    if ($LASTEXITCODE -ne 0 -or -not $metadata) {
+        throw 'GitHub could not verify the production repository identity.'
+    }
+    $identity = ($metadata -join [Environment]::NewLine) | ConvertFrom-Json
+    if ($identity.full_name -cne $target.Repository -or
+        [string]$identity.id -cne $target.RepositoryId -or
+        [string]$identity.owner.id -cne $target.OwnerId) {
+        throw 'GitHub production repository identity does not match the trusted target.'
+    }
 }
 
 $rbacManifest = Join-Path $PSScriptRoot '..\..\infra\k8s\production\github-production-deployer-rbac.yaml'
@@ -150,7 +165,7 @@ $deployKubeconfig = @{
 Assert-TokenLifetime -Token $token -MinimumLifetimeHours $MinimumTokenLifetimeHours
 
 [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($deployKubeconfig)) |
-    & gh secret set KUBECONFIG_B64 --env production --repo qq550723504/edu-homework-grader
+    & gh secret set KUBECONFIG_B64 --env production --repo $target.Repository
 if ($LASTEXITCODE -ne 0) {
     throw 'GitHub could not update the production deploy credential.'
 }

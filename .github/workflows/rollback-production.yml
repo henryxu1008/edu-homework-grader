@@ -18,7 +18,11 @@ concurrency:
 
 jobs:
   rollback:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'henryxu1008/edu-homework-grader' &&
+      github.repository_id == '803556624' &&
+      github.repository_owner_id == '6007227'
     runs-on: ubuntu-latest
     environment:
       name: production

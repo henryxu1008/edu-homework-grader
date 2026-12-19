@@ -278,18 +278,30 @@ BeforeEach {
         $global:DeployProductionTestState.KubectlCalls | Should -HaveCount 0
     }
 
+    It 'does not derive the production image owner from an untrusted checkout' {
+        $previous = $env:GITHUB_REPOSITORY
+        try {
+            $env:GITHUB_REPOSITORY = 'other/edu-homework-grader'
+            { & $scriptPath -ImageSha $validSha -SkipPublicHealthCheck } |
+                Should -Throw '*Untrusted production repository*'
+            $global:DeployProductionTestState.KubectlCalls | Should -HaveCount 0
+        } finally {
+            $env:GITHUB_REPOSITORY = $previous
+        }
+    }
+
     It 'pins all managed images and verifies all four deployments and API endpoints' {
         & $scriptPath -ImageSha $validSha -SkipPublicHealthCheck
 
         $global:DeployProductionTestState.ApplyCount | Should -Be 1
         $global:DeployProductionTestState.KustomizeCalls |
-            Should -Contain "edit set image ghcr.io/qq550723504/edu-homework-grader-api=ghcr.io/qq550723504/edu-homework-grader-api:$validSha"
+            Should -Contain "edit set image ghcr.io/henryxu1008/edu-homework-grader-api=ghcr.io/henryxu1008/edu-homework-grader-api:$validSha"
         $global:DeployProductionTestState.KustomizeCalls |
-            Should -Contain "edit set image ghcr.io/qq550723504/edu-homework-grader-grader=ghcr.io/qq550723504/edu-homework-grader-grader:$validSha"
+            Should -Contain "edit set image ghcr.io/henryxu1008/edu-homework-grader-grader=ghcr.io/henryxu1008/edu-homework-grader-grader:$validSha"
         $global:DeployProductionTestState.KustomizeCalls |
-            Should -Contain "edit set image ghcr.io/qq550723504/edu-homework-grader-web=ghcr.io/qq550723504/edu-homework-grader-web:$validSha"
+            Should -Contain "edit set image ghcr.io/henryxu1008/edu-homework-grader-web=ghcr.io/henryxu1008/edu-homework-grader-web:$validSha"
         $global:DeployProductionTestState.KustomizeCalls |
-            Should -Contain "edit set image ghcr.io/qq550723504/edu-homework-grader-languagetool=ghcr.io/qq550723504/edu-homework-grader-languagetool:$validSha"
+            Should -Contain "edit set image ghcr.io/henryxu1008/edu-homework-grader-languagetool=ghcr.io/henryxu1008/edu-homework-grader-languagetool:$validSha"
         $global:DeployProductionTestState.KubectlCalls |
             Should -Contain 'get endpoints api --output json --namespace edu-homework-grader'
         @($global:DeployProductionTestState.KubectlCalls -match '^get deployment (api|grader|web|languagetool) --output json --namespace edu-homework-grader$').Count |
@@ -331,14 +343,16 @@ BeforeEach {
                     -Content $global:DeployProductionTestState.AppliedManifests[0]
             )
         )
-        $apiImage = 'ghcr.io/qq550723504/edu-homework-grader-api@sha256:' + ('a' * 64)
-        $graderImage = 'ghcr.io/qq550723504/edu-homework-grader-grader@sha256:' + ('b' * 64)
-        $webImage = 'ghcr.io/qq550723504/edu-homework-grader-web@sha256:' + ('c' * 64)
-        $languageToolImage = 'ghcr.io/qq550723504/edu-homework-grader-languagetool@sha256:' + ('d' * 64)
+        $apiImage = 'ghcr.io/henryxu1008/edu-homework-grader-api@sha256:' + ('a' * 64)
+        $graderImage = 'ghcr.io/henryxu1008/edu-homework-grader-grader@sha256:' + ('b' * 64)
+        $webImage = 'ghcr.io/henryxu1008/edu-homework-grader-web@sha256:' + ('c' * 64)
+        $languageToolImage = 'ghcr.io/henryxu1008/edu-homework-grader-languagetool@sha256:' + ('d' * 64)
         $images | Should -Contain $apiImage
         $images | Should -Contain $graderImage
         $images | Should -Contain $webImage
         $images | Should -Contain $languageToolImage
+        $global:DeployProductionTestState.AppliedManifests[0] |
+            Should -Match ('OPERATIONAL_EVALUATION_EXECUTOR_IMAGE\s+value: ' + [regex]::Escape($apiImage))
     }
 
     It 'keeps shared ownership labels out of immutable deployment selectors' {

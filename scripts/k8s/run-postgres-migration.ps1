@@ -17,8 +17,9 @@ if ($Namespace -ne 'edu-homework-grader') {
     throw 'Namespace must be edu-homework-grader.'
 }
 
-if ($Image -notmatch '@sha256:[0-9a-f]{64}$') {
-    throw 'The image reference must include an immutable sha256 digest.'
+$target = & (Join-Path $PSScriptRoot 'production-target.ps1')
+if ($Image -cnotmatch $target.PinnedApiImagePattern) {
+    throw 'The image reference must include an immutable sha256 digest for the production API repository.'
 }
 
 function Invoke-Kubectl {
