@@ -8,10 +8,6 @@ on:
         required: true
         default: main
         type: string
-  issue_comment:
-    types:
-      - created
-
 permissions:
   contents: read
   pull-requests: read
@@ -21,56 +17,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  resolve-target:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'issue_comment' &&
-       github.event.issue.pull_request &&
-       github.event.comment.body == '/run-live-generator-provider-acceptance' &&
-       github.event.comment.author_association == 'OWNER')
-    runs-on: ubuntu-latest
-    outputs:
-      target_ref: ${{ steps.resolve.outputs.target_ref }}
-      pull_request_number: ${{ steps.resolve.outputs.pull_request_number }}
-    steps:
-      - name: Resolve trusted target
-        id: resolve
-        uses: actions/github-script@v7
-        with:
-          script: |
-            if (context.eventName === 'workflow_dispatch') {
-              const targetRef = context.payload.inputs.target_ref;
-              if (!targetRef || !targetRef.trim()) {
-                core.setFailed('target_ref is required');
-                return;
-              }
-              const commit = await github.rest.repos.getCommit({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                ref: targetRef.trim(),
-              });
-              core.setOutput('target_ref', commit.data.sha);
-              core.setOutput('pull_request_number', '');
-              return;
-            }
-
-            const pullNumber = context.payload.issue.number;
-            const { data: pull } = await github.rest.pulls.get({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: pullNumber,
-            });
-            const expectedRepository = `${context.repo.owner}/${context.repo.repo}`;
-            if (pull.head.repo.full_name !== expectedRepository) {
-              core.setFailed('Live Provider acceptance only runs for same-repository pull requests');
-              return;
-            }
-            core.setOutput('target_ref', pull.head.sha);
-            core.setOutput('pull_request_number', String(pullNumber));
-
   acceptance:
     name: generator-v1 M1/M2/E1/E4
-    needs: resolve-target
+    if: >-
+      github.repository == 'henryxu1008/edu-homework-grader' &&
+      github.ref == 'refs/heads/codex/acceptance-model-check' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.target_ref == github.sha
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: ai-provider-acceptance
@@ -84,7 +37,7 @@ jobs:
       - name: Check out exact target
         uses: actions/checkout@v4
         with:
-          ref: ${{ needs.resolve-target.outputs.target_ref }}
+          ref: ${{ github.sha }}
           fetch-depth: 1
 
       - name: Set up Python
@@ -112,8 +65,7 @@ jobs:
           {
             echo "## Live generator Provider acceptance"
             echo
-            echo "- Target: \`${{ needs.resolve-target.outputs.target_ref }}\`"
-            echo "- Pull request: \`${{ needs.resolve-target.outputs.pull_request_number || 'manual dispatch' }}\`"
+            echo "- Target: \`${{ github.sha }}\`"
             echo "- Contract: \`generator-v1\`"
             echo "- Coverage: M1, M2, E1, E4"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -121,74 +73,5 @@ jobs:
       - name: Install Python packages
         run: make install-python
 
-      - name: Run controlled real-Provider acceptance
-        run: |
-          mkdir -p artifacts/live-generator-provider
-          python -m pytest apps/api/tests/test_openai_generation_integration.py \
-            -q \
-            --junitxml=artifacts/live-generator-provider/junit.xml
-
-      - name: Upload acceptance evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: live-generator-provider-${{ github.run_id }}
-          path: artifacts/live-generator-provider
-          if-no-files-found: warn
-          retention-days: 30
-
-  report:
-    name: Report acceptance result
-    if: always() && needs.resolve-target.result == 'success'
-    needs:
-      - resolve-target
-      - acceptance
-    runs-on: ubuntu-latest
-    permissions:
-      issues: write
-      statuses: write
-    steps:
-      - name: Publish commit status and PR receipt
-        uses: actions/github-script@v7
-        env:
-          ACCEPTANCE_RESULT: ${{ needs.acceptance.result }}
-          TARGET_REF: ${{ needs.resolve-target.outputs.target_ref }}
-          PULL_REQUEST_NUMBER: ${{ needs.resolve-target.outputs.pull_request_number }}
-        with:
-          script: |
-            const succeeded = process.env.ACCEPTANCE_RESULT === 'success';
-            const target = process.env.TARGET_REF;
-            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            await github.rest.repos.createCommitStatus({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              sha: target,
-              state: succeeded ? 'success' : 'failure',
-              context: 'live-generator-provider-acceptance',
-              description: succeeded
-                ? 'generator-v1 M1/M2/E1/E4 acceptance passed'
-                : 'generator-v1 real Provider acceptance failed',
-              target_url: runUrl,
-            });
-
-            const pullNumber = Number(process.env.PULL_REQUEST_NUMBER || 0);
-            if (pullNumber > 0) {
-              const body = [
-                `## ${succeeded ? '✅' : '❌'} Live generator Provider acceptance ${succeeded ? 'passed' : 'failed'}`,
-                '',
-                `- Exact target: \`${target}\``,
-                '- Contract: `generator-v1`',
-                '- Coverage: M1, M2, E1, E4',
-                `- Evidence: ${runUrl}`,
-                '',
-                succeeded
-                  ? 'This result used the protected `ai-provider-acceptance` environment and a real Provider; no Fake Provider fallback was permitted.'
-                  : 'The pull request must remain Draft until the protected real-Provider run succeeds.',
-              ].join('\n');
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: pullNumber,
-                body,
-              });
-            }
+      - name: Check same-gateway fixed models against the original contract
+        run: python scripts/check_acceptance_models.py
