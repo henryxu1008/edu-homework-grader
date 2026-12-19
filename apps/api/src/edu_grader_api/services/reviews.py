@@ -17,6 +17,7 @@ from ..models import (
     ClassTeacher,
     GradePublication,
     GradingRun,
+    Question,
     QuestionVersion,
     ReviewAction,
     ReviewDecision,
@@ -217,10 +218,21 @@ def get_teacher_review_task(
         .join(AttemptAnswer, ReviewTask.attempt_answer_id == AttemptAnswer.id)
         .join(StudentAttempt, AttemptAnswer.attempt_id == StudentAttempt.id)
         .join(Assignment, StudentAttempt.assignment_id == Assignment.id)
+        .join(User, User.id == StudentAttempt.student_id)
+        .join(AssignmentItem, AssignmentItem.id == AttemptAnswer.assignment_item_id)
+        .join(GradingRun, GradingRun.id == ReviewTask.grading_run_id)
+        .join(QuestionVersion, QuestionVersion.id == GradingRun.question_version_id)
+        .join(Question, Question.id == QuestionVersion.question_id)
         .join(ClassTeacher, ClassTeacher.class_id == Assignment.class_id)
         .where(
             ReviewTask.id == task_id,
             Assignment.tenant_id == tenant_id,
+            StudentAttempt.tenant_id == tenant_id,
+            User.tenant_id == tenant_id,
+            Question.tenant_id == tenant_id,
+            AssignmentItem.assignment_id == Assignment.id,
+            GradingRun.attempt_answer_id == AttemptAnswer.id,
+            GradingRun.question_version_id == AssignmentItem.question_version_id,
             ClassTeacher.teacher_id == teacher_id,
         )
     )

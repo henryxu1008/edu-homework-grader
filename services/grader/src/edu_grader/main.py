@@ -2,10 +2,16 @@ import os
 from contextlib import asynccontextmanager
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from threading import Lock
 from typing import Annotated, Any
 
-from edu_grader_processor_policy import assert_allowed_processor_url, assert_deidentified_payload
-from fastapi import FastAPI, HTTPException
+from edu_grader_processor_policy import (
+    ProcessorPolicyError,
+    assert_allowed_processor_url,
+    assert_deidentified_payload,
+    assert_deidentified_text,
+)
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -28,6 +34,8 @@ from .math_ast import (
 )
 from .mathjson import MathJsonValidationError, normalize_mathjson
 from .models import GradingResult
+from .nli_model import LocalClassifier
+from .reading_assistance import AssistanceRequest, ReadingSuggestion, assist_reading
 
 
 def _embedding_dependency_version() -> dict[str, str]:
@@ -69,7 +77,16 @@ async def lifespan(application: FastAPI):
     application.state.semantic_similarity = _load_semantic_similarity(
         application.state.embedding_dependency_version
     )
+    application.state.reading_nli = None
+    application.state.reading_lock = Lock()
+    if directory := os.environ.get("READING_NLI_MODEL_DIRECTORY"):
+        try:
+            application.state.reading_nli = LocalClassifier(Path(directory), "deberta")
+        except Exception:
+            # A broken optional snapshot must not block normal grading.
+            application.state.reading_nli = None
     yield
+    application.state.reading_nli = None
 
 
 app = FastAPI(
@@ -171,6 +188,27 @@ def english_grade(request: EnglishGradeRequest) -> GradingResult:
             }
         }
     )
+
+
+@app.post("/v1/assist/reading", tags=["internal"])
+def reading_assistance(request: AssistanceRequest, response: Response) -> ReadingSuggestion:
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        assert_deidentified_payload(request.model_dump())
+        assert_deidentified_text(request.text)
+        assert_deidentified_text(request.rule.model_dump_json())
+    except ProcessorPolicyError:
+        raise HTTPException(422, "invalid reading input") from None
+    model = app.state.reading_nli
+    # Bound inference separately so optional reviews cannot queue up all workers.
+    if model is None or not app.state.reading_lock.acquire(blocking=False):
+        raise HTTPException(503, "reading assistance is unavailable")
+    try:
+        return assist_reading(request.rule, request.text, app.state.semantic_similarity, model)
+    except Exception:
+        raise HTTPException(503, "reading assistance is unavailable") from None
+    finally:
+        app.state.reading_lock.release()
 
 
 @app.post(

@@ -2,14 +2,20 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from ..auth import CurrentPrincipal
 from ..db import get_session
-from ..dependencies import require_role
-from ..models import ReviewAction, ReviewReason, Role
+from ..dependencies import require_role, student_processing_restriction
+from ..models import ReviewAction, ReviewReason, ReviewTask, Role
+from ..services.grader import HttpGraderClient
+from ..services.reading_assistance import (
+    ReadingAssistance,
+    is_open_reading_task,
+    reading_assistance,
+)
 from ..services.reviews import (
     ReviewAccessError,
     ReviewConflictError,
@@ -21,11 +27,18 @@ from ..services.reviews import (
     publish_attempt_results,
     teacher_review_metrics,
 )
+from ..settings import settings
 
 
 router = APIRouter(prefix="/v1/review-tasks", tags=["teacher reviews"])
 publication_router = APIRouter(prefix="/v1/assignments", tags=["grade publication"])
 metrics_router = APIRouter(prefix="/v1/review-metrics", tags=["teacher review metrics"])
+
+
+class ReadingAssistanceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    version: int = Field(ge=0)
 
 
 class ReviewDecisionRequest(BaseModel):
@@ -87,14 +100,9 @@ def list_review_tasks_route(
     return {"review_tasks": tasks}
 
 
-@router.get("/{task_id}")
-def get_review_task_route(
-    task_id: UUID,
-    principal: Annotated[CurrentPrincipal, Depends(require_role(Role.TEACHER))],
-    session: Annotated[Session, Depends(get_session)],
-) -> dict[str, object]:
+def _teacher_task(session: Session, principal: CurrentPrincipal, task_id: UUID) -> ReviewTask:
     try:
-        task = get_teacher_review_task(
+        return get_teacher_review_task(
             session,
             tenant_id=UUID(principal.tenant_id),
             teacher_id=UUID(principal.user_id),
@@ -104,6 +112,17 @@ def get_review_task_route(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="resource not found"
         ) from None
+
+
+@router.get("/{task_id}")
+def get_review_task_route(
+    task_id: UUID,
+    response: Response,
+    principal: Annotated[CurrentPrincipal, Depends(require_role(Role.TEACHER))],
+    session: Annotated[Session, Depends(get_session)],
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "private, no-store"
+    task = _teacher_task(session, principal, task_id)
     run = task.grading_run
     version = task.attempt_answer.assignment_item.question_version
     return {
@@ -113,7 +132,12 @@ def get_review_task_route(
         "reason": task.reason.value,
         "status": task.status.value,
         "version": task.version,
-        "answer": task.attempt_answer.answer_json,
+        "answer": run.answer_snapshot_json,
+        "reading_assist_available": (
+            settings.reading_assist_enabled
+            and is_open_reading_task(task)
+            and not student_processing_restriction(session, task.attempt_answer.attempt.student_id)
+        ),
         "rule_snapshot": run.rule_snapshot_json,
         "grading": {
             "decision": run.decision,
@@ -146,6 +170,47 @@ def get_review_task_route(
             for decision in task.decisions
         ],
     }
+
+
+@router.post("/{task_id}/reading-assistance")
+def reading_assistance_route(
+    task_id: UUID,
+    body: ReadingAssistanceRequest,
+    response: Response,
+    principal: Annotated[CurrentPrincipal, Depends(require_role(Role.TEACHER))],
+    session: Annotated[Session, Depends(get_session)],
+) -> ReadingAssistance:
+    response.headers["Cache-Control"] = "private, no-store"
+
+    def authorized_task() -> ReviewTask:
+        task = _teacher_task(session, principal, task_id)
+        if not settings.reading_assist_enabled:
+            raise HTTPException(status_code=503, detail="reading assistance unavailable")
+        if task.version != body.version or not is_open_reading_task(task):
+            raise HTTPException(status_code=409, detail="review task changed")
+        if student_processing_restriction(session, task.attempt_answer.attempt.student_id):
+            raise HTTPException(status_code=403, detail="data processing restricted")
+        return task
+
+    run = authorized_task().grading_run
+    run_id, rule, answer = run.id, run.rule_snapshot_json, run.answer_snapshot_json
+    # Do not hold a connection while the model runs. Recheck permissions and task
+    # state in a fresh transaction before serving potentially stale advice.
+    session.rollback()
+    try:
+        result = reading_assistance(
+            HttpGraderClient(settings.grader_base_url),
+            task_id=str(task_id),
+            version=body.version,
+            rule=rule,
+            answer=answer,
+        )
+    except Exception:
+        # Validation and transport errors can include model output or student text.
+        raise HTTPException(status_code=503, detail="reading assistance unavailable") from None
+    if authorized_task().grading_run_id != run_id:
+        raise HTTPException(status_code=409, detail="review task changed")
+    return result
 
 
 @router.post("/{task_id}/decisions", status_code=status.HTTP_201_CREATED)

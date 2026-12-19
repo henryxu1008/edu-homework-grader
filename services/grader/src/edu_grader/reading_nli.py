@@ -1,4 +1,4 @@
-"""Offline E4 experiment. The published grader does not load an NLI model."""
+"""E4 evidence candidates for offline comparison and optional teacher review only."""
 
 from __future__ import annotations
 

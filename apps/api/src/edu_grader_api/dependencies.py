@@ -61,24 +61,40 @@ def require_curriculum_admin() -> Callable[[CurrentPrincipal], CurrentPrincipal]
     return dependency
 
 
-def require_student_consent(
-    principal: Annotated[CurrentPrincipal, Depends(require_role(Role.STUDENT))],
-    session: Annotated[Session, Depends(get_session)],
-) -> CurrentPrincipal:
-    consent = session.get(StudentGuardianConsent, UUID(principal.user_id))
+def _has_guardian_consent(session: Session, student_id: UUID) -> bool:
+    consent = session.get(StudentGuardianConsent, student_id)
     if consent is None:
         logger.warning(
             "guardian_consent.missing_record",
             extra={"fields": {"reason": "missing_record"}},
         )
-    consent_is_allowed = consent is not None and (
+    return consent is not None and (
         (
             not consent.requires_guardian_consent
             and consent.status is GuardianConsentStatus.NOT_REQUIRED
         )
         or (consent.requires_guardian_consent and consent.status is GuardianConsentStatus.GRANTED)
     )
-    if not consent_is_allowed:
+
+
+def student_processing_restriction(session: Session, student_id: UUID) -> str | None:
+    """Check the student whose data will be processed, even on a teacher request."""
+    if not _has_guardian_consent(session, student_id):
+        return "guardian consent required"
+    active_request = session.scalar(
+        select(PrivacyRequest.id).where(
+            PrivacyRequest.student_id == student_id,
+            PrivacyRequest.status.in_(ACTIVE_PRIVACY_REQUEST_STATUSES),
+        )
+    )
+    return "data processing restricted" if active_request is not None else None
+
+
+def require_student_consent(
+    principal: Annotated[CurrentPrincipal, Depends(require_role(Role.STUDENT))],
+    session: Annotated[Session, Depends(get_session)],
+) -> CurrentPrincipal:
+    if not _has_guardian_consent(session, UUID(principal.user_id)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="guardian consent required",
@@ -87,18 +103,10 @@ def require_student_consent(
 
 
 def require_student_processing_allowed(
-    principal: Annotated[CurrentPrincipal, Depends(require_student_consent)],
+    principal: Annotated[CurrentPrincipal, Depends(require_role(Role.STUDENT))],
     session: Annotated[Session, Depends(get_session)],
 ) -> CurrentPrincipal:
-    active_request = session.scalar(
-        select(PrivacyRequest.id).where(
-            PrivacyRequest.student_id == UUID(principal.user_id),
-            PrivacyRequest.status.in_(ACTIVE_PRIVACY_REQUEST_STATUSES),
-        )
-    )
-    if active_request is not None:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="data processing restricted",
-        )
+    restriction = student_processing_restriction(session, UUID(principal.user_id))
+    if restriction:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=restriction)
     return principal
