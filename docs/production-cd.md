@@ -16,6 +16,12 @@ Environment Secret、审批规则、分支规则，也没有连接或变更生�
 
 ## 启用前检查
 
+**新建 Keycloak 环境时需单独验证首次导入。** 本地 Keycloak 26.4.7 联调使用
+`org.keycloak.userprofile.UserProfileProvider` 组件导入用户属性。生产模板保留原来的顶层
+`userProfile` 写法。两份属性定义和权限相同，但本地联调没有验证生产模板在空库导入时
+能否生效。首次部署前请在隔离环境下导入该模板，检查启动日志及 `school_id` 仅管理员可编辑的权限。
+已有 realm 的用户属性同步任务不能代替首次导入验证。
+
 在允许首次生产发布前，由仓库和集群管理员完成以下非源码配置：
 
 1. 使用 Repository Ruleset 或 Branch Protection 保护 `main`，至少要求 PR 和 CI
