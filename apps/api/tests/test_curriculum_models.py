@@ -160,7 +160,7 @@ def test_latest_alembic_revision_is_the_head() -> None:
     config = Config("apps/api/alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_current_head() == "0032_curriculum_import_review_hardening"
+    assert script.get_current_head() == "0033_question_test_inputs"
 
 
 def test_import_batch_keeps_row_location_and_lifecycle(session: Session) -> None:

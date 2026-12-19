@@ -1,7 +1,7 @@
 <template>
   <main class="teacher-workbench">
     <aside class="teacher-workbench__sidebar">
-      <NuxtLink class="teacher-brand" to="/teacher">作业批改</NuxtLink>
+      <NuxtLink class="teacher-brand" to="/teacher"><AppBrand /></NuxtLink>
       <p class="teacher-brand__role">教师工作区</p>
       <TeacherWorkbenchNav active-module="requests" />
     </aside>
@@ -17,7 +17,7 @@
         <p v-if="message" class="notice" role="status">{{ message }}</p>
         <section class="stack">
           <article v-for="appeal in appeals" :key="appeal.id" class="assignment">
-            <div><span class="subject">{{ appeal.status }}</span><h2>{{ appeal.assignment_title }}</h2><p>{{ appeal.student_name || appeal.student_id }}：{{ appeal.reason }}</p><p v-if="appeal.decision_reason">处理理由：{{ appeal.decision_reason }}</p></div>
+            <div><span class="subject">{{ appeal.status === 'open' ? '待处理' : appeal.status === 'approved' ? '已批准' : '已拒绝' }}</span><h2>{{ appeal.assignment_title }}</h2><p>{{ appeal.student_name || appeal.student_id }}：{{ appeal.reason }}</p><p v-if="appeal.decision_reason">处理理由：{{ appeal.decision_reason }}</p></div>
             <button v-if="appeal.status === 'open'" class="button secondary" type="button" @click="selectedAppeal = appeal">处理申诉</button>
           </article>
           <p v-if="appeals.length === 0" class="notice">当前没有可查看的学生申诉。</p>

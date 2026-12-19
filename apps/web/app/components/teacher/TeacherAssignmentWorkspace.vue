@@ -1,9 +1,16 @@
 <template>
-  <section class="teacher-module-page" aria-labelledby="assignment-workspace-title">
-    <header class="teacher-page-heading"><div><p class="eyebrow">作业</p><h1 id="assignment-workspace-title">创建作业</h1><p class="teacher-page-heading__copy">班级、题目版本与截止时间被组织为一条清晰的发布路径。</p></div></header>
-    <div class="teacher-workspace">
-      <aside class="teacher-workspace__aside"><span class="tag">作业</span><h2>还没有作业草稿</h2><p>先填写基本信息。题目版本将在题库发布后出现在这里，避免把未发布题目带入课堂。</p></aside>
-      <div class="teacher-workspace__content"><slot /></div>
+  <section aria-labelledby="assignment-workspace-title">
+    <header class="teacher-page-heading">
+      <div><p class="eyebrow">作业管理</p><h1 id="assignment-workspace-title">创建作业</h1></div>
+      <a href="#assignment-editor" class="button secondary" @click.prevent="focusEditor"><PencilLine :size="17" /> 编排作业</a>
+    </header>
+    <div class="workspace-split">
+      <div class="workspace-main"><slot /></div>
+      <aside class="workspace-list"><slot name="list" /></aside>
     </div>
   </section>
 </template>
+<script setup lang="ts">
+import { PencilLine } from '@lucide/vue'
+function focusEditor() { document.querySelector<HTMLInputElement>('#assignment-editor input')?.focus() }
+</script>

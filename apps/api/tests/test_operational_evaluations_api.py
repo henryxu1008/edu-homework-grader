@@ -211,7 +211,7 @@ def test_status_reconciles_a_terminal_job_that_never_calls_back(
 def test_launcher_uses_pinned_image_and_never_mounts_application_runtime_secret() -> None:
     launcher = KubernetesOperationalEvaluationJobLauncher(
         namespace="edu-homework-grader",
-        image="ghcr.io/qq550723504/edu-homework-grader-api@sha256:" + "a" * 64,
+        image="ghcr.io/henryxu1008/edu-homework-grader-api@sha256:" + "a" * 64,
         runtime_secret_name="operational-evaluation-runtime",
         callback_base_url="http://api:8000",
         batch_api=object(),
@@ -244,7 +244,7 @@ def test_launcher_classifies_a_deadline_exceeded_job_as_terminal_failure() -> No
     )
     launcher = KubernetesOperationalEvaluationJobLauncher(
         namespace="edu-homework-grader",
-        image="ghcr.io/qq550723504/edu-homework-grader-api@sha256:" + "a" * 64,
+        image="ghcr.io/henryxu1008/edu-homework-grader-api@sha256:" + "a" * 64,
         runtime_secret_name="operational-evaluation-runtime",
         callback_base_url="http://api:8000",
         batch_api=batch_api,

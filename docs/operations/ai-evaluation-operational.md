@@ -20,6 +20,13 @@ Configure these GitHub Environment **variables** (not secrets):
 
 The workflow has no database URL, HMAC key, kubeconfig, PAT, or cluster credential. It requests a short-lived GitHub OIDC token for each API request. The in-cluster executor receives an independent `operational-evaluation-runtime` Secret containing a `SELECT`-only PostgreSQL URL and the HMAC key; it never receives `edu-grader-runtime`.
 
+The bootstrap script checks repository ID `803556624`, owner ID `6007227`, and
+`henryxu1008/edu-homework-grader/.github/workflows/ai-evaluation-operational.yml@refs/heads/main`
+against the production target. Use an approved digest from
+`ghcr.io/henryxu1008/edu-homework-grader-api`. The initial retention CronJob
+uses this digest until the next approved production deployment. After a repository
+rename, verify the stored workflow reference before requesting an evaluation.
+
 Before the first deployment, run `scripts/k8s/bootstrap-operational-evaluation.ps1` from an operator workstation with cluster access. It creates or rotates the database reader, writes the dedicated executor Secret, and adds only the GitHub trust values to `edu-grader-runtime`. It grants `SELECT` only to the exporter’s reviewed table list and fails if PostgreSQL reports any `INSERT`, `UPDATE`, or `DELETE` privilege on that list. It requires the repository ID, owner ID, exact workflow reference, audience, and a digest-pinned API image. It does not print passwords, HMAC keys, database URLs, or OIDC tokens.
 
 ## Specification

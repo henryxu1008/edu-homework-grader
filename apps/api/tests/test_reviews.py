@@ -81,8 +81,11 @@ def test_assigned_teacher_lists_manual_review_tasks(api_client, database_session
         {
             "id": str(task.id),
             "assignment_id": str(assignment.id),
+            "assignment_title": assignment.title,
+            "student_name": student.display_name,
             "attempt_id": str(attempt.id),
             "assignment_item_id": str(item.id),
+            "position": item.position,
             "reason": "needs_review",
             "question_type": "E4",
             "version": 0,
@@ -131,6 +134,8 @@ def test_assigned_teacher_reads_full_review_evidence(api_client, database_sessio
         "format": "text-v1",
         "text": "The road closure delayed them.",
     }
+    assert response.json()["prompt"] == version.prompt
+    assert response.json()["reading_material"] == version.reading_material
     assert response.json()["rule_snapshot"] == version.rule_json
     assert response.json()["grading"]["requires_review"] is True
     assert response.json()["signals"][0]["kind"] == "criterion"

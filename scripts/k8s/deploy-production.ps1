@@ -22,18 +22,19 @@ $ProductionManifestPath = [System.IO.Path]::GetFullPath(
     (Join-Path $PSScriptRoot '..\..\infra\k8s\production')
 )
 $PublicHealthUri = 'https://edu.getkr.com/'
+$target = & (Join-Path $PSScriptRoot 'production-target.ps1')
 $ManagedRepositories = [ordered]@{
-    Api          = 'ghcr.io/qq550723504/edu-homework-grader-api'
-    Grader       = 'ghcr.io/qq550723504/edu-homework-grader-grader'
-    Web          = 'ghcr.io/qq550723504/edu-homework-grader-web'
-    LanguageTool = 'ghcr.io/qq550723504/edu-homework-grader-languagetool'
+    Api          = "$($target.ImagePrefix)-api"
+    Grader       = "$($target.ImagePrefix)-grader"
+    Web          = "$($target.ImagePrefix)-web"
+    LanguageTool = "$($target.ImagePrefix)-languagetool"
 }
 $ManagedDeployments = @('api', 'grader', 'web', 'languagetool')
 
 function Assert-ImageSha {
     param([string]$Value)
 
-    if ($Value -notmatch '^[0-9a-f]{40}$') {
+    if ($Value -cnotmatch '^[0-9a-f]{40}\z') {
         throw 'ImageSha must be a 40-character lower-case Git SHA.'
     }
 }
@@ -59,7 +60,7 @@ function ConvertTo-ReleaseImagesFromDigests {
         if (-not $digests.ContainsKey($key)) {
             throw 'ImageDigestsJson must contain exactly api, grader, web and languagetool.'
         }
-        if ([string]$digests[$key] -notmatch '^sha256:[0-9a-f]{64}$') {
+        if ($digests[$key] -isnot [string] -or $digests[$key] -cnotmatch '^sha256:[0-9a-f]{64}\z') {
             throw "Image digest for $key is not a SHA-256 digest."
         }
     }
@@ -559,6 +560,9 @@ function New-RenderedRelease {
 
     if ($renderedOutput.Count -eq 0) {
         throw 'Kustomize rendered an empty production release.'
+    }
+    if ($renderedOutput -match ':sha-not-published') {
+        throw 'Kustomize left an unresolved production image placeholder.'
     }
     $renderedPath = Join-Path $Destination 'release.yaml'
     Set-Content `

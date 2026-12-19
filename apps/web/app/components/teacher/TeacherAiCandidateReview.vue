@@ -131,8 +131,9 @@ function regenerateCandidate() {
     <div v-if="accepted" data-testid="accepted-notice" role="status">
       <p>该候选题已接受，已创建题库草稿。</p>
       <p v-if="acceptedQuestionVersionId">
-        QuestionVersion：<code data-testid="accepted-question-version-id">{{ acceptedQuestionVersionId }}</code>
+        草稿编号 <code data-testid="accepted-question-version-id">{{ acceptedQuestionVersionId }}</code>
       </p>
+      <NuxtLink v-if="acceptedQuestionVersionId" class="button primary" :to="{ path: '/teacher', query: { draft: acceptedQuestionVersionId }, hash: '#questions' }">核对这道草稿题</NuxtLink>
       <a data-testid="question-bank-link" href="/teacher#questions">前往题库工作台</a>
     </div>
     <p v-else-if="draft.teacher_state === 'rejected'" data-testid="rejected-notice" role="status">该候选题已拒绝。</p>

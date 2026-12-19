@@ -9,7 +9,7 @@ useHead({ title: 'AI 出题审核' })
 <template>
   <main class="teacher-workbench">
     <aside class="teacher-workbench__sidebar">
-      <NuxtLink class="teacher-brand" to="/teacher">作业批改</NuxtLink>
+      <NuxtLink class="teacher-brand" to="/teacher"><AppBrand /></NuxtLink>
       <p class="teacher-brand__role">教师工作区</p>
       <TeacherWorkbenchNav active-module="ai_questions" />
     </aside>

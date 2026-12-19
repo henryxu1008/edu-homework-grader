@@ -12,6 +12,58 @@ export interface StudentAssignmentGroups {
   completed: StudentAssignment[]
 }
 
+export interface StudentItem {
+  id: string
+  position: number
+  prompt: string
+  reading_material: string | null
+  input: { kind: string }
+  answer: Record<string, unknown> | null
+  version: number
+}
+
+export interface StudentGrade {
+  assignment_item_id: string
+  score: number
+  max_score: number
+  feedback: Array<{ message?: string }>
+}
+
+export interface StudentAssignmentDetail extends StudentAssignment {
+  attempt: { id: string; attempt_number?: number; status?: string }
+  items: StudentItem[]
+  grading?: StudentGrade[]
+  corrections?: Array<{ attempt_id: string; status: string }>
+  has_open_appeal?: boolean
+}
+
+export function studentSubject(subject: string) {
+  if (subject === 'mathematics') return '数学'
+  if (subject === 'english') return '英语'
+  return subject
+}
+
+const dueTime = new Intl.DateTimeFormat('zh-CN', {
+  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false
+})
+
+export function formatDueTime(value: string) {
+  return value ? dueTime.format(new Date(value)) : ''
+}
+
+export function formatPoints(score: number): string {
+  return String(Number(score.toFixed(6)))
+}
+
+export function studentGradeSummary(grades: StudentGrade[] = []) {
+  if (!grades.length) return null
+  return {
+    total: formatPoints(grades.reduce((sum, grade) => sum + grade.score, 0)),
+    maximum: formatPoints(grades.reduce((sum, grade) => sum + grade.max_score, 0)),
+    byItem: new Map(grades.map(grade => [grade.assignment_item_id, grade]))
+  }
+}
+
 export function studentAssignmentStatusLabel(status: string): string {
   return {
     pending: '待完成',

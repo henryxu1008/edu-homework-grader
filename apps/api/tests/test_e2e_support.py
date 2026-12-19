@@ -9,6 +9,8 @@ from edu_grader_api.e2e_support import (
     seed_demo_assignment,
 )
 from edu_grader_api.models import (
+    Assignment,
+    Classroom,
     GeneratedQuestionDraft,
     GeneratedQuestionDraftRevision,
     GenerationControlState,
@@ -107,7 +109,13 @@ def test_ai_review_seed_is_idempotent() -> None:
     try:
         with Session(engine) as session:
             seed_demo_assignment(session)
+            classroom = session.scalars(select(Classroom)).one()
+            classroom.code = "7-02"
+            for assignment in session.scalars(select(Assignment)):
+                assignment.title = "Renamed classroom exercise"
+            session.commit()
             seed_demo_assignment(session)
+            assert session.scalar(select(func.count()).select_from(Assignment)) == 2
 
             job_ids = session.scalars(
                 select(GenerationJob.id).where(GenerationJob.idempotency_key == AI_REVIEW_JOB_KEY)

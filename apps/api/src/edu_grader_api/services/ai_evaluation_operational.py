@@ -33,6 +33,7 @@ from ..models import (
 from . import ai_evaluation, ai_evaluation_gate
 from .generation import GenerationServiceError, generation_plan_item_for_ordinal
 from .generation_governance import controls_for_target
+from .grade_complexity import GRADE_COMPLEXITY_FINDING_CODES
 
 EXPORTER_VERSION = "operational-ai-evaluation-export-v1"
 _METRICS = (
@@ -72,7 +73,7 @@ _GRADE_CODES = frozenset(
         "difficulty_out_of_range",
         "question_type_not_allowed",
         "grade_complexity_rules_invalid",
-        "grade_complexity_warning",
+        *GRADE_COMPLEXITY_FINDING_CODES.values(),
     }
 )
 _UNAVAILABLE_CODES = frozenset({"validator_unavailable", "duplicate_semantic_check_unavailable"})

@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..audit import append_audit_event
 from ..auth import CurrentPrincipal
 from ..db import get_session
 from ..dependencies import require_role
@@ -20,12 +21,12 @@ from ..models import (
 from ..policies import question_policy_catalog
 from ..services.grader import HttpGraderClient
 from ..services.questions import (
-    PublishConflict,
     QuestionPolicyValidationError,
     QuestionVersionAccessError,
     QuestionVersionStateError,
     create_question,
     create_successor_draft,
+    lock_draft_for_edit,
     preview_question_test_answer,
     suggested_question_test_cases,
     publish_question_version,
@@ -275,9 +276,7 @@ def create_test_case_route(
         session.rollback()
         with session.begin():
             version = _tenant_version(session, version_id, UUID(principal.tenant_id))
-            update_draft(
-                session, version, actor_user_id=UUID(principal.user_id), prompt=version.prompt
-            )
+            lock_draft_for_edit(session, version, actor_user_id=UUID(principal.user_id))
             test_case = QuestionTestCase(
                 question_version_id=version.id,
                 category=body.category,
@@ -288,6 +287,15 @@ def create_test_case_route(
             )
             session.add(test_case)
             session.flush()
+            append_audit_event(
+                session,
+                tenant_id=UUID(principal.tenant_id),
+                actor_user_id=UUID(principal.user_id),
+                event_type="question.test_case_created",
+                target_type="question_version",
+                target_id=version.id,
+                metadata={"test_case_id": str(test_case.id)},
+            )
     except QuestionVersionAccessError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="resource not found"
@@ -365,12 +373,10 @@ def run_test_cases_route(
         session.rollback()
         with session.begin():
             version = _tenant_version(session, version_id, UUID(principal.tenant_id))
-            update_draft(
-                session, version, actor_user_id=UUID(principal.user_id), prompt=version.prompt
-            )
             run = run_question_tests(
                 session,
                 version,
+                actor_user_id=UUID(principal.user_id),
                 trigger="manual",
                 grader_client=HttpGraderClient(settings.grader_base_url),
             )
@@ -421,7 +427,7 @@ def publish_question_version_route(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="resource not found"
         ) from None
-    except PublishConflict as error:
+    except QuestionVersionStateError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
     return {"id": str(published.id), "status": published.status.value}
 

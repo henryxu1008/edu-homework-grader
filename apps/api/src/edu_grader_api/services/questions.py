@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
+from decimal import Decimal, DecimalException
+from hashlib import sha256
 from typing import Protocol
 from uuid import UUID
 
@@ -26,6 +29,7 @@ from ..models import (
     utc_now,
 )
 from ..policies import POLICY_SCHEMAS, validate_new_question_policy, validate_policy
+from .m1_probes import M1_TEXT_LIMIT, m1_probes
 from .question_content import (
     QUESTION_CONTENT_SCHEMA_VERSION,
     QuestionContentValidationError,
@@ -192,6 +196,15 @@ def create_successor_draft(
     return successor
 
 
+def lock_draft_for_edit(session: Session, draft: QuestionVersion, *, actor_user_id: UUID) -> None:
+    """Serialize both question edits and child test-case writes against publication."""
+    _require_author(session, draft, actor_user_id)
+    session.flush()
+    session.refresh(draft, attribute_names=["status"], with_for_update=True)
+    if draft.status is not VersionStatus.DRAFT:
+        raise QuestionVersionStateError("only draft versions can be edited")
+
+
 def update_draft(
     session: Session,
     draft: QuestionVersion,
@@ -204,9 +217,7 @@ def update_draft(
 ) -> None:
     """Update mutable draft content without allowing history rewrites."""
 
-    _require_author(session, draft, actor_user_id)
-    if draft.status is not VersionStatus.DRAFT:
-        raise QuestionVersionStateError("only draft versions can be edited")
+    lock_draft_for_edit(session, draft, actor_user_id=actor_user_id)
     new_reading_material = (
         draft.reading_material if reading_material is _UNSET else reading_material
     )
@@ -246,36 +257,85 @@ def update_draft(
         )
 
 
+def _test_inputs(
+    session: Session, draft: QuestionVersion
+) -> tuple[list[QuestionTestCase], str, str]:
+    """Read the complete test contract while the caller holds the version row lock."""
+    policy_version = session.scalar(
+        select(GradingPolicy.policy_version).where(GradingPolicy.id == draft.grading_policy_id)
+    )
+    if policy_version is None:
+        raise QuestionVersionStateError("grading policy is unavailable")
+    cases = list(
+        session.scalars(
+            select(QuestionTestCase)
+            .where(QuestionTestCase.question_version_id == draft.id)
+            .order_by(QuestionTestCase.category)
+            .execution_options(populate_existing=True)
+        )
+    )
+    inputs = {
+        "prompt": draft.prompt,
+        "reading_material": draft.reading_material,
+        "content_schema_version": draft.content_schema_version,
+        "content": draft.content_json,
+        "media": sorted(
+            (asset.position, asset.content_hash, asset.alt_text) for asset in draft.media_assets
+        ),
+        "sources": sorted(
+            (source.provider, source.external_id, source.source_version, source.content_hash)
+            for source in draft.external_content_references
+        ),
+        "question_type": draft.question_type,
+        "policy_id": str(draft.grading_policy_id),
+        "policy_version": policy_version,
+        "rule": draft.rule_json,
+        "required_categories": sorted(
+            _required_test_categories(draft.question_type, policy_version)
+        ),
+        "cases": [
+            {
+                "id": str(case.id),
+                "category": case.category,
+                "answer": case.answer_json,
+                "decision": case.expected_decision,
+                "score": case.expected_score,
+                "evidence": case.expected_evidence_json,
+            }
+            for case in cases
+        ],
+    }
+    digest = sha256(json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return cases, policy_version, digest
+
+
 def run_question_tests(
     session: Session,
     draft: QuestionVersion,
     *,
     trigger: str,
     grader_client: GraderClient,
+    actor_user_id: UUID | None = None,
 ) -> QuestionTestRun:
     """Run every version-bound test case and persist an auditable result."""
 
+    if actor_user_id is not None:
+        _require_author(session, draft, actor_user_id)
+    session.flush()
+    session.refresh(draft, with_for_update=True)
     if draft.status is not VersionStatus.DRAFT:
         raise QuestionVersionStateError("only draft versions can run tests")
 
-    test_cases = list(
-        session.scalars(
-            select(QuestionTestCase)
-            .where(QuestionTestCase.question_version_id == draft.id)
-            .order_by(QuestionTestCase.category)
-        )
-    )
+    test_cases, policy_version, digest = _test_inputs(session, draft)
     test_run = QuestionTestRun(
         question_version_id=draft.id,
+        input_digest=digest,
         grader_version="not-run",
         trigger=trigger,
         status=TestRunStatus.FAILED,
     )
     session.add(test_run)
     session.flush()
-    policy = session.get(GradingPolicy, draft.grading_policy_id)
-    policy_version = policy.policy_version if policy is not None else None
-
     grader_error = False
     for test_case in test_cases:
         try:
@@ -342,7 +402,7 @@ def run_question_tests(
         append_audit_event(
             session,
             tenant_id=question.tenant_id,
-            actor_user_id=draft.created_by_user_id,
+            actor_user_id=actor_user_id or draft.created_by_user_id,
             event_type="question.test_run",
             target_type="question_version",
             target_id=draft.id,
@@ -381,11 +441,13 @@ def suggested_question_test_cases(
     *,
     actor_user_id: UUID,
 ) -> list[dict[str, object]]:
-    """Return editable English test-answer candidates without saving test cases."""
+    """Return editable test-answer candidates without saving test cases."""
 
     _require_author(session, draft, actor_user_id)
     if draft.status is not VersionStatus.DRAFT:
         raise QuestionVersionStateError("only draft versions can load test templates")
+    if draft.question_type == "M1":
+        return _m1_test_templates(draft.rule_json)
     if draft.question_type == "E1":
         answer = _first_rule_text(draft.rule_json, "accepted_answers", "answer")
         return _text_test_templates(
@@ -404,15 +466,45 @@ def suggested_question_test_cases(
         return _text_test_templates(answer, incorrect=_e4_incorrect_answer(answer)) + [
             _text_test_template("needs_review", answer)
         ]
-    raise QuestionVersionStateError("test templates are available for English questions only")
+    raise QuestionVersionStateError("test templates are unavailable for this question type")
 
 
-def _text_test_templates(answer: str, *, incorrect: str | None = None) -> list[dict[str, object]]:
+def _m1_test_templates(rule: dict[str, object]) -> list[dict[str, object]]:
+    if validate_policy("M1", "1", rule):
+        raise QuestionVersionStateError("invalid numeric grading rule")
+    tolerance = rule.get("tolerance", 0)
+    try:
+        probes = {probe.name: probe.text for probe in m1_probes(rule["expected"], tolerance)}
+        expected = Decimal(probes["expected_answer"])
+        limit = Decimal(str(tolerance))
+        incorrect = Decimal(probes["below_tolerance_boundary"])
+        boundary = Decimal(probes["upper_tolerance_boundary"])
+        # The Grader subtracts under Decimal's default precision. A very large tolerance
+        # can round the outside probe back inside the accepted interval.
+        if abs(incorrect - expected) <= limit or abs(boundary - expected) > limit:
+            raise ValueError("ambiguous numeric boundary")
+        correct_text = format(expected, "f")
+        incorrect_text = format(incorrect, "f")
+        boundary_text = format(boundary, "f")
+        if limit == 0:
+            boundary_text += "0" if "." in boundary_text else ".0"
+        if any(len(text) > M1_TEXT_LIMIT for text in (correct_text, incorrect_text, boundary_text)):
+            raise ValueError("numeric answer exceeds the Grader limit")
+    except (DecimalException, ValueError) as error:
+        raise QuestionVersionStateError(
+            "unable to construct safe numeric test templates"
+        ) from error
+    return _text_test_templates(correct_text, incorrect=incorrect_text, boundary=boundary_text)
+
+
+def _text_test_templates(
+    answer: str, *, incorrect: str | None = None, boundary: str | None = None
+) -> list[dict[str, object]]:
     return [
         _text_test_template("correct", answer),
         _text_test_template("incorrect", incorrect if incorrect is not None else f"not {answer}"),
         _text_test_template("empty", ""),
-        _text_test_template("boundary", f" {answer}. "),
+        _text_test_template("boundary", boundary if boundary is not None else f" {answer}. "),
     ]
 
 
@@ -492,6 +584,8 @@ def publish_question_version(
     """Publish only the current draft after a complete passing test run."""
 
     _require_author(session, draft, actor_user_id)
+    session.flush()
+    session.refresh(draft, with_for_update=True)
     if draft.status is not VersionStatus.DRAFT:
         raise PublishConflict("only draft versions can be published")
     if any(
@@ -503,11 +597,15 @@ def publish_question_version(
     latest_run = session.scalar(
         select(QuestionTestRun)
         .where(QuestionTestRun.question_version_id == draft.id)
-        .order_by(QuestionTestRun.started_at.desc())
+        .order_by(QuestionTestRun.started_at.desc(), QuestionTestRun.id.desc())
+        .execution_options(populate_existing=True)
         .limit(1)
     )
     if latest_run is None or latest_run.status is not TestRunStatus.PASSED:
         raise PublishConflict("a complete passing test run is required before publishing")
+    _, _, digest = _test_inputs(session, draft)
+    if latest_run.input_digest != digest:
+        raise PublishConflict("rerun tests on the current draft and test cases before publishing")
 
     draft.status = VersionStatus.PUBLISHED
     draft.published_by_user_id = actor_user_id
@@ -521,7 +619,7 @@ def publish_question_version(
             event_type="question.published",
             target_type="question_version",
             target_id=draft.id,
-            metadata={"version_number": draft.version_number},
+            metadata={"version_number": draft.version_number, "test_run_id": str(latest_run.id)},
         )
     session.add(draft)
     return draft

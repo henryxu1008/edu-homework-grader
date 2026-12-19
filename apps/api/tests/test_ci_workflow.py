@@ -28,6 +28,10 @@ LIVE_GENERATOR_PROVIDER_ACCEPTANCE_WORKFLOW_PATH = (
 OPERATIONAL_AI_EVALUATION_WORKFLOW_PATH = (
     Path(__file__).resolve().parents[3] / ".github" / "workflows" / "ai-evaluation-operational.yml"
 )
+PRODUCTION_REPOSITORY_GUARD = (
+    "github.repository == 'henryxu1008/edu-homework-grader' && "
+    "github.repository_id == '803556624' && github.repository_owner_id == '6007227'"
+)
 HEAVY_JOB_NAMES = (
     "python",
     "migrations",
@@ -132,6 +136,12 @@ def test_compose_based_ci_jobs_supply_required_evaluation_evidence_key() -> None
 def test_publish_waits_for_successful_main_ci_and_uses_its_head_sha() -> None:
     workflow = PUBLISH_WORKFLOW_PATH.read_text(encoding="utf-8")
 
+    jobs = workflow_data(PUBLISH_WORKFLOW_PATH)["jobs"]
+    assert jobs["eligibility"]["if"].startswith(
+        PRODUCTION_REPOSITORY_GUARD
+        + " && github.event.workflow_run.head_repository.full_name == github.repository && "
+    )
+    assert jobs["publish"]["needs"] == "eligibility"
     assert "workflow_run:" in workflow
     assert 'workflows: ["CI"]' in workflow
     assert "types: [completed]" in workflow
@@ -140,6 +150,33 @@ def test_publish_waits_for_successful_main_ci_and_uses_its_head_sha() -> None:
     assert "github.event.workflow_run.head_branch == 'main'" in workflow
     assert "github.event.workflow_run.head_sha" in workflow
     assert "production-release" in workflow
+
+
+def test_release_inputs_and_manifests_share_the_trusted_image_owner() -> None:
+    migration = workflow_data(PUBLISH_WORKFLOW_PATH.with_name("build-api-migration-image.yml"))
+    assert migration["jobs"]["build"]["if"].startswith(PRODUCTION_REPOSITORY_GUARD + " && (")
+    evidence = workflow_data(RELEASE_EVIDENCE_WORKFLOW_PATH)["jobs"]["release-evidence"]
+    assert " ".join(evidence["if"].split()) == (
+        "inputs.image_digests == '' || (" + PRODUCTION_REPOSITORY_GUARD + ")"
+    )
+
+    root = PUBLISH_WORKFLOW_PATH.parents[2]
+    target = (root / "scripts/k8s/production-target.ps1").read_text(encoding="utf-8")
+    assert "$productionRepository = 'henryxu1008/edu-homework-grader'" in target
+    assert "$productionRepositoryId = '803556624'" in target
+    assert "$productionOwnerId = '6007227'" in target
+    manifest_dir = root / "infra/k8s/production"
+    images = [
+        ref
+        for manifest in manifest_dir.glob("*.yaml")
+        for ref in re.findall(
+            r"ghcr\.io/[^\s]+:sha-not-published", manifest.read_text(encoding="utf-8")
+        )
+    ]
+    assert set(images) == {
+        f"ghcr.io/henryxu1008/edu-homework-grader-{name}:sha-not-published"
+        for name in ("api", "grader", "web", "languagetool")
+    }
 
 
 def test_publish_docs_only_gate_excludes_root_markdown() -> None:
@@ -306,7 +343,7 @@ def test_manual_rollback_is_dispatch_only_approved_and_checks_all_sha_images() -
         r"environment:\n\s+name: production\n\s+url: https://edu\.getkr\.com",
         workflow,
     )
-    assert rollback["if"] == "github.ref == 'refs/heads/main'"
+    assert rollback["if"] == "github.ref == 'refs/heads/main' && " + PRODUCTION_REPOSITORY_GUARD
     assert checkout["with"]["ref"] == "main"
     assert "^[0-9a-f]{40}$" in workflow
     assert "for image in api grader web languagetool" in workflow
@@ -339,7 +376,9 @@ def test_operational_evaluation_executes_only_trusted_main_code() -> None:
     evaluation_job = workflow_data(OPERATIONAL_AI_EVALUATION_WORKFLOW_PATH)["jobs"]["evaluate"]
 
     assert "target_ref" not in workflow
-    assert "if: github.ref == 'refs/heads/main'" in workflow
+    assert (
+        evaluation_job["if"] == "github.ref == 'refs/heads/main' && " + PRODUCTION_REPOSITORY_GUARD
+    )
     assert "actions/checkout" not in workflow
     assert evaluation_job["permissions"]["id-token"] == "write"
     assert "DATABASE_URL" not in workflow

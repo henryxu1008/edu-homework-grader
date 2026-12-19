@@ -48,6 +48,10 @@ exit /b 0
             Set-Content -LiteralPath (Join-Path $fakeBin 'gh.cmd') -NoNewline -Value @'
 @echo off
 echo gh %*>>"%FAKE_COMMAND_LOG%"
+if "%1"=="api" (
+  echo {"full_name":"henryxu1008/edu-homework-grader","id":803556624,"owner":{"id":%FAKE_OWNER_ID%}}
+  exit /b 0
+)
 more > "%FAKE_GH_INPUT%"
 exit /b 0
 '@
@@ -57,6 +61,7 @@ exit /b 0
             $env:FAKE_COMMAND_LOG = $logPath
             $env:FAKE_GH_INPUT = $inputPath
             $env:FAKE_JWT = $Token
+            $env:FAKE_OWNER_ID = '6007227'
             return [pscustomobject]@{
                 PreviousPath = $previousPath
                 LogPath = $logPath
@@ -71,6 +76,7 @@ exit /b 0
             Remove-Item Env:FAKE_COMMAND_LOG -ErrorAction SilentlyContinue
             Remove-Item Env:FAKE_GH_INPUT -ErrorAction SilentlyContinue
             Remove-Item Env:FAKE_JWT -ErrorAction SilentlyContinue
+            Remove-Item Env:FAKE_OWNER_ID -ErrorAction SilentlyContinue
         }
 
         function Get-RbacDocuments {
@@ -126,6 +132,19 @@ exit /b 0
         Assert-MockCalled gh -Times 0 -Exactly
     }
 
+    It 'refuses a foreign GitHub host or mismatched owner before preparing credentials' {
+        foreach ($key in @('GH_HOST', 'GITHUB_REPOSITORY_OWNER', 'GITHUB_REPOSITORY_ID', 'GITHUB_REPOSITORY_OWNER_ID')) {
+            $previous = [Environment]::GetEnvironmentVariable($key)
+            try {
+                [Environment]::SetEnvironmentVariable($key, 'other.example.test')
+                { & $scriptPath -ConfirmProductionCredential -WhatIf } |
+                    Should -Throw '*Untrusted production repository*'
+            } finally {
+                [Environment]::SetEnvironmentVariable($key, $previous)
+            }
+        }
+    }
+
     It 'rejects a short-lived token before uploading the GitHub Environment credential' {
         $environment = New-FakeCommandEnvironment -Token (New-TestJwt -ExpiresAt ([DateTimeOffset]::UtcNow.AddHours(1)))
         try {
@@ -138,6 +157,20 @@ exit /b 0
         }
     }
 
+    It 'rejects an owner change before requesting a token even when the repository name matches' {
+        $environment = New-FakeCommandEnvironment -Token (New-TestJwt -ExpiresAt ([DateTimeOffset]::UtcNow.AddHours(800)))
+        try {
+            $env:FAKE_OWNER_ID = '9999999'
+            { & $scriptPath -ConfirmProductionCredential } |
+                Should -Throw '*repository identity does not match*'
+            $commandLog = Get-Content -Raw $environment.LogPath
+            $commandLog | Should -Match '(?m)^gh api --hostname github.com repos/henryxu1008/edu-homework-grader\r?$'
+            $commandLog | Should -Not -Match '(?m)^(kubectl |gh secret set )'
+        } finally {
+            Restore-FakeCommandEnvironment -Environment $environment
+        }
+    }
+
     It 'uploads only a sufficient-lifetime credential to the fixed production Environment' {
         $token = New-TestJwt -ExpiresAt ([DateTimeOffset]::UtcNow.AddHours(800))
         $environment = New-FakeCommandEnvironment -Token $token
@@ -145,7 +178,7 @@ exit /b 0
             { & $scriptPath -ConfirmProductionCredential -InformationAction SilentlyContinue } | Should -Not -Throw
 
             (Get-Content -Raw $environment.LogPath) |
-                Should -Match '(?m)^gh secret set KUBECONFIG_B64 --env production --repo qq550723504/edu-homework-grader\r?$'
+                Should -Match '(?m)^gh secret set KUBECONFIG_B64 --env production --repo henryxu1008/edu-homework-grader\r?$'
             $kubeconfig = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((Get-Content -Raw $environment.InputPath))) | ConvertFrom-Json
             @($kubeconfig.users).Count | Should -Be 1
             $kubeconfig.users[0].name | Should -Be 'github-production-deployer'
@@ -159,7 +192,7 @@ exit /b 0
         $source = Get-Content -Raw $scriptPath
         $source | Should -Not -Match 'Write-(Host|Output).*?(TOKEN|KUBECONFIG|SECRET)'
         $source | Should -Match 'gh secret set KUBECONFIG_B64 --env production'
-        $source | Should -Match '--repo qq550723504/edu-homework-grader'
+        $source | Should -Match '--repo \$target\.Repository'
         $source | Should -Not -Match '\$Repository'
         $source | Should -Match 'kubectl create token'
     }

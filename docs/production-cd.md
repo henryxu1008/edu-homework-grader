@@ -1,8 +1,18 @@
 # 生产 CD 运维手册
 
-本手册适用于 `qq550723504/edu-homework-grader` 的生产发布与回滚。本文档和当前
+本手册适用于 `henryxu1008/edu-homework-grader` 的生产发布与回滚。本文档和当前
 分支只提供自动化代码与操作说明；**本分支没有创建或修改 GitHub Environment、
 Environment Secret、审批规则、分支规则，也没有连接或变更生产 Kubernetes。**
+
+部署凭据和镜像共用 `scripts/k8s/production-target.ps1` 中的固定目标。仓库 ID 为
+`803556624`，所有者 ID 为 `6007227`。发布、迁移镜像构建、手动回滚和运营评估
+工作流在进入受保护步骤前检查仓库全名及两个 ID。受管镜像的前缀为
+`ghcr.io/henryxu1008/edu-homework-grader-`，不接受操作者另行指定的仓库。
+
+仓库更名或转移后，先核对 GitHub 身份、Environment 审批、GHCR 包权限和集群拉取权限。
+在新地址确认四个镜像及其 digest 都可用，并核对运营评估的 OIDC 工作流引用。
+不要假定历史镜像随仓库一起迁移。历史 SHA 仅在当前 GHCR 路径下有完整四个镜像时
+才能用于手动回滚。自动恢复仍采用发布前已捕获的原始镜像引用。
 
 ## 启用前检查
 
@@ -41,7 +51,9 @@ pwsh -NoProfile -File ./scripts/k8s/bootstrap-production-deployer.ps1 `
 ```
 
 `-ConfirmProductionCredential` 是必填的生产意图开关，`-Confirm` 会在写入前要求
-操作者确认。脚本只面向固定仓库和 namespace，并执行以下写入：
+操作者确认。脚本先通过 GitHub API 核对固定仓库的全名、仓库 ID 和所有者 ID。
+若查询失败或身份不符，脚本会在接触 Kubernetes 之前停止。核对成功后，脚本才会
+创建部署身份并上传凭据。
 
 - server-side apply
   `infra/k8s/production/github-production-deployer-rbac.yaml`，在
@@ -101,8 +113,9 @@ pwsh -NoProfile -File ./scripts/k8s/bootstrap-production-deployer.ps1 `
 
 ## 自动回滚与发布失败
 
-部署前，脚本会捕获 API init/API、Grader、Web、LanguageTool 和激活过期 CronJob
-当前运行的六个准确镜像引用。若 apply 后的 rollout、API ready endpoint 或公网
+部署前，脚本会捕获 API init/API、Grader、Web、LanguageTool、激活过期和运营评估
+清理 CronJob 的镜像引用。生产告警 CronJob 已存在时也会保存其镜像。
+若 apply 后的 rollout、API ready endpoint 或公网
 检查失败，它会用这些已捕获引用重新渲染并应用回滚版本，然后再次等待四个
 Deployment rollout。
 
@@ -143,10 +156,10 @@ Deployment rollout。
 - LanguageTool：`http://languagetool:8010/v2/languages`；
 - Web：`http://web:3000/`。
 
-Kubernetes 为 API 和 Grader 配置的 `readinessProbe` 是各自的 `/ready`，没有把
-`/health` 配为 Kubernetes probe。API Pod 的 `/ready` 成功后才会进入 API Service
-ready endpoints，这也是部署脚本使用的 API 集群内就绪信号；LanguageTool 和 Web
-的 readiness probe 分别使用上表的 `/v2/languages` 和 `/`。
+Kubernetes 分别使用 API 的 `/infrastructure-ready` 和 Grader 的 `/ready` 作为
+`readinessProbe`。部署脚本检查 API Service 的 ready endpoints。验证 AI 出题功能时，
+还要核对 API 的 `/ready` 响应中 `generation_default` 是否为 `ready`。
+LanguageTool 和 Web 的 readiness probe 分别使用上表的 `/v2/languages` 和 `/`。
 
 Ingress 只把公网 `/` 路径交给 Web；不要为了排障临时暴露内部 health endpoint。
 优先查看 GitHub Actions run 日志及 step summary，其中包含目标 SHA、捕获的旧镜像、
@@ -178,7 +191,7 @@ kubectl -n edu-homework-grader logs deployment/grader --all-containers --since=3
 
 ```powershell
 gh secret delete KUBECONFIG_B64 --env production `
-  --repo qq550723504/edu-homework-grader
+  --repo henryxu1008/edu-homework-grader
 kubectl -n edu-homework-grader delete rolebinding github-production-deployer
 kubectl -n edu-homework-grader delete serviceaccount github-production-deployer
 ```

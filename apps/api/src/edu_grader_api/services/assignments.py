@@ -347,35 +347,47 @@ def list_student_assignments(
             if attempt is not None
             else None
         )
-        if active_correction is not None:
-            status = (
-                "correction_required"
-                if active_correction.status is AttemptStatus.DRAFT
-                else "correction_pending_review"
-            )
-            grouped["correction_required"].append((assignment, status))
-            continue
-        if attempt is not None and attempt.status is AttemptStatus.SUBMITTED:
-            published = session.scalar(
+        published = (
+            attempt is not None
+            and session.scalar(
                 select(GradePublication.id)
                 .where(GradePublication.attempt_id == attempt.id)
                 .limit(1)
             )
-            if published is not None:
-                grouped["completed"].append((assignment, "completed"))
-            else:
-                grouped["pending"].append((assignment, "submitted_pending_review"))
-        else:
-            if _is_assignment_late(assignment):
-                status = (
-                    "late_allowed"
-                    if assignment.submission_rule_json.get("allow_late") is True
-                    else "overdue"
-                )
-                grouped["pending"].append((assignment, status))
-            else:
-                grouped["pending"].append((assignment, "pending"))
+            is not None
+        )
+        group, status = student_assignment_status(
+            assignment, attempt, active_correction, published=published
+        )
+        grouped[group].append((assignment, status))
     return grouped
+
+
+def student_assignment_status(
+    assignment: Assignment,
+    attempt: StudentAttempt | None,
+    active_correction: StudentAttempt | None,
+    *,
+    published: bool,
+) -> tuple[str, str]:
+    if active_correction is not None:
+        status = (
+            "correction_required"
+            if active_correction.status is AttemptStatus.DRAFT
+            else "correction_pending_review"
+        )
+        return "correction_required", status
+    if attempt is not None and attempt.status is AttemptStatus.SUBMITTED:
+        if published:
+            return "completed", "completed"
+        return "pending", "submitted_pending_review"
+    if _is_assignment_late(assignment):
+        return "pending", (
+            "late_allowed"
+            if assignment.submission_rule_json.get("allow_late") is True
+            else "overdue"
+        )
+    return "pending", "pending"
 
 
 def correction_attempt_chain(

@@ -33,6 +33,8 @@ from edu_grader_api.models import (
     Role,
     Tenant,
     User,
+    ValidationFinding,
+    ValidationFindingSeverity,
     ValidationRunStatus,
     VersionStatus,
 )
@@ -322,6 +324,48 @@ def test_export_maps_final_review_revision_without_sensitive_content(session: Se
     assert "teacher@example.test" not in serialized
     assert exported.manifest.record_digest
     assert exported.manifest.source_counts == {"accepted_after_edit": 1}
+
+
+@pytest.mark.parametrize("enforcement", ["warning", "blocked"])
+def test_grade_complexity_violations_count_as_mismatches(
+    session: Session, enforcement: str
+) -> None:
+    tenant, draft, start = _accepted_edited_draft(session)
+    # Inspect a validation after the edit, but before the later review decision.
+    when = start + timedelta(milliseconds=2500)
+    run = GenerationValidationRun(
+        generated_question_draft_id=draft.id,
+        draft_revision_id=draft.current_revision_id,
+        generation_job_id=draft.job_id,
+        run_number=2,
+        validator_version="verification-v6",
+        ruleset_version="rules-v6",
+        status=ValidationRunStatus(enforcement),
+        feature_summary_json={
+            "finding_count": 1,
+            "difficulty_signal": {"availability": "available"},
+        },
+        created_at=when,
+    )
+    session.add(
+        ValidationFinding(
+            validation_run=run,
+            code=f"grade_complexity_{enforcement}",
+            severity=ValidationFindingSeverity(enforcement),
+            evidence_json={"enforcement": enforcement},
+            remediation="Revise the candidate to fit the grade complexity limit.",
+            created_at=when,
+        )
+    )
+    session.flush()
+    exported = export_evaluation_records(
+        session,
+        EvaluationExportSpec(tenant_id=tenant.id, run_id="complexity", watermark=when),
+    )
+    assert exported.issues == []
+    (record,) = exported.records
+    assert record.teacher_outcome == "pending_review"
+    assert record.grade_aligned is False
 
 
 def test_export_fails_closed_when_validation_evidence_is_missing(session: Session) -> None:

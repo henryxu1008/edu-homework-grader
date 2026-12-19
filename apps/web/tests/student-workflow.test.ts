@@ -5,10 +5,22 @@ import {
   getUnansweredCount,
   isAssignmentWritable,
   nextQuestionIndex,
-  previousQuestionIndex
+  previousQuestionIndex,
+  studentTaskAction,
+  studentTaskGroup
 } from '../app/lib/student-workflow'
 
 describe('student question workflow', () => {
+  it('separates outstanding work and review from published results', () => {
+    expect(studentTaskGroup('submitted_pending_review')).toBe('review')
+    expect(studentTaskGroup('correction_pending_review')).toBe('review')
+    expect(studentTaskGroup('overdue')).toBe('overdue')
+    expect(studentTaskAction('completed')).toBe('查看成绩')
+    expect(studentTaskAction('correction_required')).toBe('开始订正')
+    expect(studentTaskAction('pending')).toBe('进入作答')
+    expect(studentTaskAction('late_allowed')).toBe('进入作答')
+    expect(isAssignmentWritable(undefined)).toBe(false)
+  })
   it('prevents edits only after a non-late overdue deadline', () => {
     expect(isAssignmentWritable('pending')).toBe(true)
     expect(isAssignmentWritable('late_allowed')).toBe(true)

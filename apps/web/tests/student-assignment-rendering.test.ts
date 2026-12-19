@@ -33,7 +33,8 @@ let requestedUrls: string[] = []
 async function mountAssignmentPage(
   readingMaterial: string | null,
   saveFailure?: unknown | unknown[],
-  sessionFailure?: unknown | unknown[]
+  sessionFailure?: unknown | unknown[],
+  detail: Record<string, unknown> = {}
 ): Promise<VueWrapper> {
   const saveFailures = Array.isArray(saveFailure) ? [...saveFailure] : [saveFailure]
   const sessionFailures = Array.isArray(sessionFailure) ? [...sessionFailure] : [sessionFailure]
@@ -49,12 +50,13 @@ async function mountAssignmentPage(
       if (failure) throw failure
       return { version: 2 }
     }
-    return assignmentDetail(readingMaterial)
+    return { ...assignmentDetail(readingMaterial), ...detail }
   }))
   const wrapper = mount(AssignmentPage, {
     attachTo: document.body,
     global: {
       stubs: {
+        AppBrand: true,
         LogoutButton: true,
         MathAnswerField: true,
         NuxtLink: { template: '<a><slot /></a>' }
@@ -107,6 +109,72 @@ describe('student assignment question rendering', () => {
     expect(wrapper.find('.reading-material').exists()).toBe(false)
     expect(wrapper.get('h2').text()).toBe('Why did the students arrive late?')
 
+    wrapper.unmount()
+  })
+
+  it('shows item scores and accepts an appeal when full marks have no written feedback', async () => {
+    const wrapper = await mountAssignmentPage(null, undefined, undefined, {
+      status: 'completed',
+      attempt: { id: 'attempt-1', attempt_number: 1, status: 'submitted' },
+      grading: [{ assignment_item_id: 'item-1', score: 1, max_score: 1, feedback: [] }]
+    })
+    expect(wrapper.get('[aria-label="已发布反馈"]').text()).toContain('1 / 1 分')
+    expect(wrapper.text()).not.toContain('未保存')
+    expect(wrapper.find('textarea[aria-label="答案"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[aria-label="申诉理由"]').setValue('请核对第 1 题。')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(requestedUrls).toContain('/api/core/v1/student/attempts/attempt-1/appeals')
+    expect(wrapper.text()).toContain('申诉已提交')
+    wrapper.unmount()
+  })
+
+  it('keeps published feedback attached to the correct question, including a zero score', async () => {
+    const item = assignmentDetail(null).items[0]
+    const wrapper = await mountAssignmentPage(null, undefined, undefined, {
+      status: 'completed',
+      attempt: { id: 'attempt-2', attempt_number: 2, status: 'submitted' },
+      items: [item, { ...item, id: 'item-2', position: 2, prompt: 'Second question' }],
+      grading: [
+        { assignment_item_id: 'item-2', score: 0, max_score: 2, feedback: [{ message: '请再看第 2 段。' }] },
+        { assignment_item_id: 'item-1', score: 1, max_score: 1, feedback: [] }
+      ],
+      has_open_appeal: true
+    })
+    expect(wrapper.get('.grade-heading').text()).toContain('订正成绩1 / 3 分')
+    expect(wrapper.text()).not.toContain('请再看第 2 段。')
+    expect(wrapper.find('[aria-label="申诉理由"]').exists()).toBe(false)
+    await wrapper.findAll('.item-links button')[1].trigger('click')
+    expect(wrapper.get('.item-heading').text()).toContain('0 / 2 分')
+    expect(wrapper.text()).toContain('请再看第 2 段。')
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['submitted_pending_review', 1, '同步状态：已提交'],
+    ['correction_pending_review', 2, '同步状态：订正已提交']
+  ])('opens %s read-only, with no stale draft or pending save message', async (status, attemptNumber, label) => {
+    const wrapper = await mountAssignmentPage(null, undefined, undefined, {
+      status, attempt: { id: 'attempt-1', attempt_number: attemptNumber, status: 'submitted' }
+    })
+    expect(wrapper.text()).toContain(label)
+    expect(wrapper.text()).not.toContain('未保存')
+    expect(wrapper.text()).not.toContain('作答中')
+    expect(wrapper.get('textarea[aria-label="答案"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[aria-label="申诉理由"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('labels previous marks during correction without allowing an appeal on an unpublished attempt', async () => {
+    const wrapper = await mountAssignmentPage(null, undefined, undefined, {
+      status: 'correction_required',
+      attempt: { id: 'attempt-2', attempt_number: 2, status: 'draft' },
+      grading: [{ assignment_item_id: 'item-1', score: 0, max_score: 1, feedback: [] }]
+    })
+    expect(wrapper.get('.grade-heading').text()).toContain('上次成绩')
+    expect(wrapper.get('textarea[aria-label="答案"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).toContain('提交订正')
+    expect(wrapper.find('[aria-label="申诉理由"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

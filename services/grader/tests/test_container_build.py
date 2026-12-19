@@ -1,4 +1,5 @@
 from pathlib import Path
+import tomllib
 
 
 DOCKERFILE_PATH = Path(__file__).parents[1] / "Dockerfile"
@@ -23,3 +24,12 @@ def test_grader_dockerfile_installs_cpu_only_pytorch() -> None:
 
     assert "--index-url https://download.pytorch.org/whl/cpu torch==2.13.0+cpu" in dockerfile
     assert "PIP_CONSTRAINT=/tmp/torch-constraints.txt" in dockerfile
+
+
+def test_grader_can_import_its_entrypoint_without_dev_extras() -> None:
+    project = tomllib.loads(DOCKERFILE_PATH.with_name("pyproject.toml").read_text("utf-8"))
+    assert any(dep.startswith("httpx>=") for dep in project["project"]["dependencies"])
+    dockerfile = DOCKERFILE_PATH.read_text("utf-8")
+    assert dockerfile.index("python -m pip install --no-deps .") < dockerfile.index(
+        'python -c "from edu_grader.main import app"'
+    )

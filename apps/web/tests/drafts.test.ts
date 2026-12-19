@@ -54,6 +54,32 @@ describe('assignment draft outbox', () => {
       .toMatchObject({ answer: { format: 'text-v1', text: '6' }, status: 'conflict', serverAnswer: { format: 'text-v1', text: '4' }, serverVersion: 2 })
   })
 
+  it.each([
+    { kind: 'saved' as const, version: 1 },
+    { kind: 'offline' as const },
+    { kind: 'validation_error' as const },
+    { kind: 'rate_limited' as const }
+  ])('keeps the newer edit if the earlier request returns $kind', async result => {
+    const draft = {
+      tenantId: 'tenant-1', userId: 'student-1', attemptId: 'attempt-1', itemId: 'item-1', version: 0
+    }
+    await queueAnswer({ ...draft, answer: { format: 'text-v1', text: 'A' } })
+    await flushAttempt(draft.attemptId, {
+      async saveAnswer() {
+        await queueAnswer({ ...draft, answer: { format: 'text-v1', text: 'AB' } })
+        return result
+      }
+    })
+    expect(await canSubmitAttempt(draft.attemptId)).toBe(false)
+    const version = result.kind === 'saved' ? 1 : 0
+    expect(await draftDatabase.outbox.toArray()).toMatchObject([{ version, answer: { text: 'AB' } }])
+    await flushAttempt(draft.attemptId, { saveAnswer: async () => ({ kind: 'saved', version: version + 1 }) })
+    expect(await canSubmitAttempt(draft.attemptId)).toBe(true)
+    expect(await getDraft('tenant-1', 'student-1', 'attempt-1', 'item-1')).toMatchObject({
+      answer: { text: 'AB' }, version: version + 1, status: 'synced'
+    })
+  })
+
   it('blocks submission until the outbox is clear and reuses one generated submission key', async () => {
     await queueAnswer({
       tenantId: 'tenant-1', userId: 'student-1', attemptId: 'attempt-1', itemId: 'item-1',
@@ -109,6 +135,7 @@ describe('assignment draft outbox', () => {
     expect((await draftDatabase.drafts.get(['tenant-1', 'student-1', 'attempt-1', 'item-1'])))
       .toMatchObject({ status, errorCode: status === 'validation_error' ? 'mathjson_invalid' : undefined })
     expect(await draftDatabase.outbox.count()).toBe(0)
+    expect(await canSubmitAttempt('attempt-1')).toBe(false)
   })
 
   it('keeps rate-limited work queued with a bounded retry count', async () => {

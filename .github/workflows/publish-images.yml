@@ -16,6 +16,10 @@ concurrency:
 jobs:
   eligibility:
     if: >-
+      github.repository == 'henryxu1008/edu-homework-grader' &&
+      github.repository_id == '803556624' &&
+      github.repository_owner_id == '6007227' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main'

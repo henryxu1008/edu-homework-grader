@@ -10,20 +10,25 @@ from ..audit import append_audit_event
 from ..models import (
     Assignment,
     AssignmentItem,
+    AssignmentStatus,
     AttemptAnswer,
+    AttemptStatus,
+    AuditLog,
     ClassTeacher,
-    GradingRun,
     GradePublication,
+    GradingRun,
     QuestionVersion,
-    ReviewReason,
     ReviewAction,
     ReviewDecision,
+    ReviewReason,
     ReviewTask,
     ReviewTaskStatus,
     StudentAttempt,
+    User,
     utc_now,
 )
 from ..settings import settings
+from .assignment_results import current_review_tasks, final_score, fully_reviewed
 from .grader import HttpGraderClient
 
 
@@ -140,17 +145,33 @@ def list_teacher_review_tasks(
     subject: str | None = None,
     question_type: str | None = None,
     reason: ReviewReason | None = None,
-) -> list[ReviewTask]:
+) -> list[dict[str, object]]:
     statement = (
-        select(ReviewTask)
+        select(
+            ReviewTask.id,
+            Assignment.id.label("assignment_id"),
+            Assignment.title.label("assignment_title"),
+            User.display_name.label("student_name"),
+            AttemptAnswer.attempt_id,
+            AttemptAnswer.assignment_item_id,
+            AssignmentItem.position,
+            ReviewTask.reason,
+            QuestionVersion.question_type,
+            ReviewTask.version,
+        )
+        .select_from(ReviewTask)
         .join(AttemptAnswer, ReviewTask.attempt_answer_id == AttemptAnswer.id)
         .join(StudentAttempt, AttemptAnswer.attempt_id == StudentAttempt.id)
+        .join(User, User.id == StudentAttempt.student_id)
         .join(Assignment, StudentAttempt.assignment_id == Assignment.id)
         .join(AssignmentItem, AttemptAnswer.assignment_item_id == AssignmentItem.id)
         .join(QuestionVersion, AssignmentItem.question_version_id == QuestionVersion.id)
         .join(ClassTeacher, ClassTeacher.class_id == Assignment.class_id)
         .where(
             Assignment.tenant_id == tenant_id,
+            StudentAttempt.tenant_id == tenant_id,
+            User.tenant_id == tenant_id,
+            AssignmentItem.assignment_id == Assignment.id,
             ClassTeacher.teacher_id == teacher_id,
             ReviewTask.status == ReviewTaskStatus.OPEN,
         )
@@ -167,7 +188,25 @@ def list_teacher_review_tasks(
         statement = statement.where(ReviewTask.reason != ReviewReason.AUTO_CONFIRMATION)
     else:
         statement = statement.where(ReviewTask.reason == reason)
-    return list(session.scalars(statement.order_by(ReviewTask.created_at, ReviewTask.id)))
+    tasks = (
+        session.execute(statement.order_by(ReviewTask.created_at, ReviewTask.id)).mappings().all()
+    )
+    if not tasks:
+        return []
+    # Lateness is the submission-time fact, even if the deadline has since changed.
+    lateness = {
+        attempt_id: metadata.get("submitted_late") is True
+        for attempt_id, metadata in session.execute(
+            select(AuditLog.target_id, AuditLog.metadata_json)
+            .where(
+                AuditLog.tenant_id == tenant_id,
+                AuditLog.event_type == "student_attempt.submitted",
+                AuditLog.target_id.in_({task.attempt_id for task in tasks}),
+            )
+            .order_by(AuditLog.occurred_at, AuditLog.sequence)
+        )
+    }
+    return [{**task, "submitted_late": lateness.get(task.attempt_id, False)} for task in tasks]
 
 
 def get_teacher_review_task(
@@ -340,26 +379,29 @@ def publish_attempt_results(
         .join(ClassTeacher, ClassTeacher.class_id == Assignment.class_id)
         .where(
             StudentAttempt.id == attempt_id,
+            StudentAttempt.tenant_id == tenant_id,
             Assignment.id == assignment_id,
             Assignment.tenant_id == tenant_id,
             ClassTeacher.teacher_id == teacher_id,
         )
+        .with_for_update(of=StudentAttempt)
     )
     if attempt is None:
         raise ReviewAccessError()
     if session.scalar(select(GradePublication).where(GradePublication.attempt_id == attempt.id)):
         raise ReviewConflictError()
-    tasks = list(
+    if (
+        attempt.status is not AttemptStatus.SUBMITTED
+        or attempt.assignment.status is not AssignmentStatus.PUBLISHED
+    ):
+        raise ReviewConflictError()
+    tasks = current_review_tasks(session, attempt_ids=[attempt.id])
+    item_ids = set(
         session.scalars(
-            select(ReviewTask)
-            .join(AttemptAnswer, ReviewTask.attempt_answer_id == AttemptAnswer.id)
-            .where(
-                AttemptAnswer.attempt_id == attempt.id,
-                ReviewTask.superseded_by_task_id.is_(None),
-            )
+            select(AssignmentItem.id).where(AssignmentItem.assignment_id == assignment_id)
         )
     )
-    if not tasks or any(task.status is not ReviewTaskStatus.RESOLVED for task in tasks):
+    if not fully_reviewed(tasks, item_ids):
         raise ReviewConflictError()
     publication = GradePublication(attempt=attempt, published_by_user_id=teacher_id)
     session.add(publication)
@@ -376,32 +418,13 @@ def publish_attempt_results(
 
 
 def published_student_grading(session: Session, *, attempt_id: UUID) -> list[dict[str, object]]:
-    answers = list(
-        session.scalars(
-            select(AttemptAnswer)
-            .join(AssignmentItem, AttemptAnswer.assignment_item_id == AssignmentItem.id)
-            .where(AttemptAnswer.attempt_id == attempt_id)
-            .order_by(AssignmentItem.position)
-        )
-    )
     results: list[dict[str, object]] = []
-    for answer in answers:
-        task = session.scalar(
-            select(ReviewTask)
-            .where(
-                ReviewTask.attempt_answer_id == answer.id,
-                ReviewTask.superseded_by_task_id.is_(None),
-            )
-            .order_by(ReviewTask.created_at.desc())
-        )
-        if task is None:
-            continue
-        decision = task.decisions[-1] if task.decisions else None
+    for task in current_review_tasks(session, attempt_ids=[attempt_id], include_feedback=True):
         feedback = task.grading_run.evidence_json.get("feedback")
         results.append(
             {
-                "assignment_item_id": str(answer.assignment_item_id),
-                "score": decision.final_score if decision is not None else task.grading_run.score,
+                "assignment_item_id": str(task.attempt_answer.assignment_item_id),
+                "score": final_score(task),
                 "max_score": task.grading_run.max_score,
                 "feedback": feedback if isinstance(feedback, list) else [],
             }

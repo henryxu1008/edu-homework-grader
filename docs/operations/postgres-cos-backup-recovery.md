@@ -55,7 +55,7 @@ digest-pinned image reference without using the mutable SHA tag:
 
 ```powershell
 $digest = Read-Host 'SHA-256 digest from api-migration-image-digest.txt'
-$image = "ghcr.io/qq550723504/edu-homework-grader-api@$digest"
+$image = "ghcr.io/henryxu1008/edu-homework-grader-api@$digest"
 ```
 
 ## Initialize the application schema
@@ -139,6 +139,9 @@ Keep `backup_restore_drill_verified` false until that evidence exists, then
 update the machine-readable release evidence to `true`.
 
 ## Verified execution: 2026-07-29
+
+The image below records the original execution. Use the current production
+repository and a newly verified digest for future migrations.
 
 The following P0 recovery evidence was collected in Kubernetes context
 `pilot-64.90.22.137`, namespace `edu-homework-grader`:
