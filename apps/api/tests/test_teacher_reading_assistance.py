@@ -724,7 +724,8 @@ def test_core_validates_the_actual_grader_reconciliation_contract():
     first_point, second_point = _v3_result(result.model_dump(mode="json")).points
     assert first_point.semantic.previous_risks == ["insufficient"] and first_point.risks == []
     assert second_point.semantic.status == "contradicted" and "context" in second_point.risks
-    assert second_point.semantic.answer_quote == ANSWER["text"]
+    assert first_point.semantic.answer_quote == FIRST.removesuffix(".")
+    assert second_point.semantic.answer_quote == SECOND.removesuffix(".")
     assert len(second_point.semantic.source_quotes) == 2
     assert all(q in MATERIAL for q in second_point.semantic.source_quotes)
     assert "blue umbrella" in second_point.semantic.source_quotes[1]

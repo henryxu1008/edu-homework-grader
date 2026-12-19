@@ -76,6 +76,87 @@ test('reading assistance is opt-in, flags uncertainty and keeps the teacher deci
   expect(analyses).toBe(1)
 })
 
+test('semantic review contrasts source and response without changing the teacher decision', async ({ page }) => {
+  await signIn(page, 'teacher')
+  const task = {
+    id: 'joint', question_type: 'E4', reason: 'needs_review', student_name: '学生乙',
+    assignment_title: '阅读理解 · 活动顺序', position: 2, submitted_late: false, assignment_id: 'event',
+  }
+  const lines = [
+    'Eli put up the timetable.', 'He did this before the gates opened.',
+    'Nora rang the bell after the gates opened.',
+  ]
+  const claims = ['Eli posted the timetable before the gates opened', 'Nora rang the bell before they opened']
+  const answer = claims.join('. ') + '.'
+  await page.route('**/api/core/v1/review-tasks', route => route.fulfill({ json: { review_tasks: [task] } }))
+  await page.route('**/api/core/v1/review-tasks/joint', route => route.fulfill({ json: {
+    ...task, status: 'open', version: 1, reading_assist_available: true,
+    reading_material: lines.join(' '), prompt: 'Did Eli put up the timetable and Nora ring the bell before or after the gates opened?',
+    grading: { score: 0.5, max_score: 1 }, answer: { text: answer },
+  } }))
+  const context = { focus: 'sequence', condition: null, cause: null }
+  const checks = { actor: 'aligned', action: 'aligned', object: 'aligned', relation: 'aligned', quantity: 'irrelevant' }
+  let requests = 0
+  await page.route('**/api/core/v1/review-tasks/joint/reading-assistance', route => {
+    requests++
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().postDataJSON()).toEqual({ version: 1 })
+    return route.fulfill({ json: {
+      schema_version: 'reading-evidence-v3', task_id: task.id, version: 1, requires_review: true,
+      model: 'cross-encoder/nli-deberta-v3-small',
+      points: [
+        {
+          code: 'a', subject: 'Eli', evidence: 'put up the timetable', reason: 'semantic_support', risks: [],
+          context: { ...context, source: lines[0], anchor: 'put up the timetable', subject: 'Eli',
+            object: 'the timetable', action: 'put', time: null },
+          semantic: { status: 'supported', source_quotes: lines.slice(0, 2), answer_quote: requests === 1 ? claims[0] : answer,
+            previous_risks: ['entity'], checks },
+        },
+        {
+          code: 'b', subject: 'Nora', evidence: 'rang the bell', reason: 'needs_check', risks: ['context'],
+          context: { ...context, source: lines[2], anchor: 'rang the bell', subject: 'Nora',
+            object: 'the bell', action: 'rang', time: 'after the gates opened' },
+          semantic: { status: 'contradicted', source_quotes: [lines[2]], answer_quote: requests === 1 ? claims[1] : answer,
+            previous_risks: [], checks: { ...checks, relation: 'conflict' } },
+        },
+      ],
+    } })
+  })
+  await page.goto('/teacher/reviews')
+  await page.getByRole('button', { name: '查看证据' }).click()
+  await page.getByLabel('处理方式').selectOption('adjust_score')
+  await page.getByLabel('最终分数').fill('0')
+  await page.getByLabel('处理理由').fill('等待核对事件发生的时间。')
+  expect(requests).toBe(0)
+  await page.getByRole('button', { name: '分析阅读答案' }).click()
+  const assist = page.getByRole('region', { name: '阅读复核辅助' })
+  await expect(assist).toContainText('本地语义复核')
+  const first = assist.locator('li').first()
+  const second = assist.locator('li').last()
+  await expect(first.locator('.excerpt')).toHaveText([lines[0], lines[1], claims[0]])
+  await expect(first.locator('.previous')).toContainText('人物或事物')
+  await expect(first.locator('.alert')).toHaveCount(0)
+  await expect(second.locator('.conflict')).toContainText('事实关系')
+  await expect(second.locator('.alert')).toContainText('核对关系、时序和条件')
+  await expect(assist).not.toContainText(/分|建议|正确|一致|符合|[0-9] *\//)
+  await expect(page.getByLabel('最终分数')).toHaveValue('0')
+  await expect(page.getByLabel('处理理由')).toHaveValue('等待核对事件发生的时间。')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await expect(second.locator('.excerpt').last()).toHaveText(claims[1])
+  await expect(assist.getByText('作答摘录', { exact: true })).toHaveCount(2)
+  expect(requests).toBe(1)
+
+  // When attribution is ambiguous, the service returns the entire response.
+  await page.getByRole('button', { name: '查看证据' }).click()
+  await page.getByRole('button', { name: '分析阅读答案' }).click()
+  await expect(assist.getByText('完整作答', { exact: true })).toHaveCount(2)
+  await expect(first.locator('.excerpt').last()).toHaveText(answer)
+  await expect(second.locator('.excerpt').last()).toHaveText(answer)
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  expect(requests).toBe(2)
+})
+
 test('student sees review priorities, limited evidence and the exact assigned objective on mobile', async ({ page }) => {
   await signIn(page, 'student')
   const record = {

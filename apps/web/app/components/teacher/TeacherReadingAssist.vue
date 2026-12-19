@@ -2,10 +2,15 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { AlertTriangle, BookOpenText } from '@lucide/vue'
 import { fetchCurrentPrincipal } from '../../lib/student-api'
-import { fetchReadingAssistance, type ReadingAssistancePoint, type ReadingContext } from '../../lib/teacher-api'
+import {
+  fetchReadingAssistance, type ReadingAssistancePoint, type ReadingContext, type ReadingSemanticEvidence,
+} from '../../lib/teacher-api'
+import { checkGroups, riskLabels, validSemanticPoint } from '../../lib/teacher-reading-evidence'
 
-const props = defineProps<{ taskId: string; version: number; disabled: boolean }>()
-const points = ref<Array<ReadingAssistancePoint & { warning: string }>>([])
+const props = defineProps<{
+  taskId: string; version: number; disabled: boolean; passage?: string | null; answer?: string | null
+}>()
+const points = ref<Array<ReadingAssistancePoint & { warning: string; semantic?: ReadingSemanticEvidence }>>([])
 const state = ref<'idle' | 'loading' | 'error' | 'stale'>('idle')
 let pending: AbortController | undefined
 
@@ -40,6 +45,11 @@ const hints: Record<string, string> = {
   cause_phrase: '作答中出现了原因短语，请核对因果关系',
   supported_entailment: '模型找到相近表达，请核对含义和条件',
 }
+const semanticHints = {
+  supported: '找到相关依据，请核对改写含义',
+  contradicted: '作答与原文可能有出入',
+  insufficient: '现有片段不足以判断',
+} as const
 
 const contextKeys = ['source', 'anchor', ...Object.keys(fields)] as (keyof ReadingContext)[]
 
@@ -48,11 +58,15 @@ function validContext(context: ReadingContext) {
     && contextKeys.every(key => context[key] === null || typeof context[key] === 'string')
 }
 
-function warnings(point: ReadingAssistancePoint) {
+function warnings(point: ReadingAssistancePoint, semantic?: ReadingSemanticEvidence) {
   const codes = new Set(point.risks)
-  if (!point.context.source?.trim()) codes.add('source')
-  if (!point.context.anchor?.trim()) codes.add('insufficient')
-  if (point.context.source && !point.context.subject && !point.context.action) codes.add('context')
+  // Only v2 needs syntax-based fallbacks. Missing grammatical fields must
+  // not reinstate a risk resolved by the validated v3 evidence.
+  if (!semantic) {
+    if (!point.context.source?.trim()) codes.add('source')
+    if (!point.context.anchor?.trim()) codes.add('insufficient')
+    if (point.context.source && !point.context.subject && !point.context.action) codes.add('context')
+  }
   return [...codes].map(code => Object.hasOwn(risks, code) ? risks[code] : '请对照原文核实').join('。')
 }
 
@@ -62,7 +76,7 @@ function reset() {
   points.value = []
   state.value = 'idle'
 }
-watch(() => [props.taskId, props.version], reset)
+watch(() => [props.taskId, props.version, props.passage, props.answer], reset)
 onBeforeUnmount(reset)
 
 async function analyse() {
@@ -81,16 +95,22 @@ async function analyse() {
       state.value = 'stale'
       return
     }
-    if (data.schema_version !== 'reading-evidence-v2' || data.requires_review !== true || data.model !== 'cross-encoder/nli-deberta-v3-small'
+    if (!['reading-evidence-v2', 'reading-evidence-v3'].includes(data.schema_version)
+      || data.requires_review !== true || data.model !== 'cross-encoder/nli-deberta-v3-small'
       || !Array.isArray(data.points) || ![1, 2].includes(data.points.length)
+      || new Set(data.points.map(p => p.code)).size !== data.points.length
       || data.points.some(p => !validContext(p.context) || typeof p.code !== 'string' || typeof p.reason !== 'string'
         || typeof p.subject !== 'string' || typeof p.evidence !== 'string'
-        || !Array.isArray(p.risks) || p.risks.some(r => typeof r !== 'string'))) {
+        || !Array.isArray(p.risks) || p.risks.some(r => typeof r !== 'string'))
+      || (data.schema_version === 'reading-evidence-v3'
+        ? data.points.some(p => !validSemanticPoint(p, props.passage, props.answer))
+        : data.points.some(p => 'semantic' in p || p.reason === 'semantic_support'))) {
       throw new Error('Invalid reading evidence')
     }
-    points.value = data.points.map(point => {
+    points.value = data.points.map((point, index) => {
       const { code, subject, evidence, reason, risks, context } = point
-      return { code, subject, evidence, reason, risks, context, warning: warnings(point) }
+      const semantic = data.schema_version === 'reading-evidence-v3' ? data.points[index].semantic : undefined
+      return { code, subject, evidence, reason, risks, context, warning: warnings(point, semantic), semantic }
     })
     state.value = 'idle'
   } catch (error) {
@@ -112,7 +132,7 @@ async function analyse() {
         v-if="!points.length && state !== 'stale'" class="button secondary compact" type="button"
         :disabled="disabled || state === 'loading'" @click="analyse"
       >{{ state === 'loading' ? '分析中…' : state === 'error' ? '重试分析' : '分析阅读答案' }}</button>
-      <span v-if="points.length" class="tag">仅供核对</span>
+      <span v-if="points.length" class="tag">{{ points[0].semantic ? '本地语义复核 · 仅供核对' : '仅供核对' }}</span>
     </div>
     <p v-if="state === 'error'" role="status" class="alert">暂时无法分析。可直接对照原文和评分规则人工复核。</p>
     <p v-else-if="state === 'stale'" role="status" class="alert">任务已更新，请重新打开「查看证据」核对最新答案。</p>
@@ -122,7 +142,29 @@ async function analyse() {
           <strong>核对点 {{ index + 1 }}<template v-if="point.subject"> · {{ point.subject }}</template></strong>
           <span class="focus">题目要求 · {{ questions[point.context.focus] }}</span>
         </div>
-        <p v-if="point.context.source" class="quote"><span>原文</span>{{ point.context.source }}</p>
+        <template v-if="point.semantic">
+          <p class="semantic-hint" :class="{ caution: point.semantic.status !== 'supported' }">
+            {{ semanticHints[point.semantic.status] }}
+          </p>
+          <div class="checks">
+            <span v-for="group in checkGroups(point.semantic.checks)" :key="group.status" :class="group.status">
+              <b>{{ group.label }}</b> {{ group.text }}
+            </span>
+          </div>
+          <div class="excerpts">
+            <div>
+              <h4>原文依据</h4>
+              <p v-for="(quote, i) in point.semantic.source_quotes" :key="i" class="excerpt" lang="en">{{ quote }}</p>
+              <p v-if="!point.semantic.source_quotes.length" class="missing">未提取原文片段，请查看全文。</p>
+            </div>
+            <div>
+              <h4>{{ point.semantic.answer_quote === answer ? '完整作答' : '作答摘录' }}</h4>
+              <p v-if="point.semantic.answer_quote" class="excerpt" lang="en">{{ point.semantic.answer_quote }}</p>
+              <p v-else class="missing">未提取相关片段，请查看完整作答。</p>
+            </div>
+          </div>
+        </template>
+        <p v-else-if="point.context.source" class="quote"><span>原文</span>{{ point.context.source }}</p>
         <p v-if="point.context.anchor || point.evidence" class="anchor">
           <span>关键短语</span>{{ point.context.anchor || point.evidence }}
         </p>
@@ -134,14 +176,20 @@ async function analyse() {
             </div>
           </template>
         </dl>
+        <p v-if="point.semantic" class="previous">
+          原有提示 · {{ point.semantic.previous_risks.map(code => riskLabels[code]).join('、') || '无' }}
+          <template v-if="point.semantic.previous_risks.length && !point.warning">（本轮未保留）</template>
+        </p>
         <p v-if="point.warning" class="alert">
           <AlertTriangle :size="15" aria-hidden="true" />
+          <template v-if="point.semantic">{{ point.semantic.previous_risks.length ? '当前提示' : '新增提示' }} · </template>
           {{ point.warning }}
         </p>
-        <p v-else class="reason">{{ Object.hasOwn(hints, point.reason) ? hints[point.reason] : '请对照原文核实' }}</p>
+        <p v-else-if="!point.semantic" class="reason">{{ Object.hasOwn(hints, point.reason) ? hints[point.reason] : '请对照原文核实' }}</p>
       </li>
     </ol>
-    <p class="note">DeBERTa 仅提供核对线索。即使没有风险提示，也请对照题干和原文，逐项核实时间条件和事实归属。</p>
+    <p v-if="points[0]?.semantic" class="note">语义复核只提供线索。即使没有风险提示，也请结合题干和原文核实时间条件和事实归属，由您决定如何处理。</p>
+    <p v-else class="note">DeBERTa 仅提供核对线索。即使没有风险提示，也请对照题干和原文，逐项核实时间条件和事实归属。</p>
   </section>
 </template>
 
@@ -150,6 +198,21 @@ async function analyse() {
 .heading, h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .heading { justify-content: space-between; }
 h3 { color: #374483; font-size: 15px; }
+.semantic-hint { margin: 7px 0; color: #364474; font-weight: 600; }
+.caution { color: #91450a; }
+.checks { display: flex; flex-wrap: wrap; gap: 5px 12px; font-size: 13px; color: #475d80; }
+.checks span { padding: 3px 8px; border-radius: 5px; background: #eaf0fa; }
+.checks .conflict, .checks .unknown { background: #fff1de; color: #834711; }
+.checks b { margin-right: 4px; }
+.excerpts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 10px 0; }
+.excerpts > div { padding: 12px; border-radius: 8px; border: 1px solid #dfe5f3; background: white; }
+.excerpts h4, .previous, .missing { font-size: 13px; color: #536588; }
+.excerpt { color: var(--ink); white-space: pre-wrap; margin-top: 5px; }
+.excerpt + .excerpt { padding-top: 6px; border-top: 1px dashed #dfe5f3; }
+@media(max-width: 760px) {
+  .excerpts { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .assist { padding: 12px; }
+}
 ol { margin: 12px 0 0; padding: 0; list-style: none; }
 li { padding: 12px 0; border-top: 1px solid #dde3f0; font-size: 14px; }
 li:last-child { padding-bottom: 4px; }
