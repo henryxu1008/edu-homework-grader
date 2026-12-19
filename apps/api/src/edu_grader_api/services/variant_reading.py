@@ -26,7 +26,9 @@ _COMPARISON = re.compile(
 _SEQUENCE_NAME = re.compile(r"\b(?:before|after)\s+([A-Z][a-z]+)\b")
 _PRONOUN = re.compile(r"^(?:he|she|they|it|we|i|you) ")
 _SENTENCE = re.compile(r"[;!?。]|\.(?!\d|\w\.)(?<![ap]\.m\.)")
-_JOIN = re.compile(r"[,—–]|\b(?:and|while|whilst|whereas|but|yet|though)\b")
+_JOIN = re.compile(
+    r"[,—–]|\b(?:and|while|whilst|whereas|but|yet|though|before|after|when|once|until|then)\b"
+)
 
 
 def _normalized(text: str) -> str:

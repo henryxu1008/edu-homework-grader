@@ -429,3 +429,14 @@ def test_linked_legacy_substring_grader_cannot_approve_new_comparisons():
             )
 
     assert verify_reading(candidate, SwappedGrader()) == "variant_reading_inconsistent"
+
+
+@pytest.mark.parametrize("link", ["before", "after", "when", "once", "until", "and then"])
+def test_ground_temporal_clauses_without_permitting_swapped_evidence(link):
+    value = _linked()
+    value["reading_material"] = f"Mia packed a red umbrella {link} Noah packed a blue umbrella."
+    assert verify_reading(value, LocalGrader()) is None
+    value["reading_material"] = f"Mia packed a blue umbrella {link} Noah packed a red umbrella."
+    grader = LocalGrader()
+    assert verify_reading(value, grader) == "variant_reading_inconsistent"
+    assert not grader.calls
