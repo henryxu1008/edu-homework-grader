@@ -32,7 +32,9 @@ COPY --from=model /usr/local /usr/local
 COPY --from=model /opt/english-model /opt/english-model
 COPY services/grader/pyproject.toml ./
 COPY services/grader/src ./src
-RUN python -m pip install --no-deps .
+RUN python -m pip install --no-deps . \
+    && python -m pip check \
+    && python -c "from edu_grader.main import app"
 
 ARG ENGLISH_EMBEDDING_MODEL_ID=sentence-transformers/all-MiniLM-L6-v2
 ARG ENGLISH_EMBEDDING_MODEL_REVISION=1110a243fdf4706b3f48f1d95db1a4f5529b4d41
