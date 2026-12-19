@@ -2,11 +2,14 @@ FROM maven:3.9.9-eclipse-temurin-17 AS build
 
 ARG LANGUAGETOOL_REF=e807fcde6a6506191e1470744d2345da28c26be6
 
+COPY settings.xml /tmp/languagetool-settings.xml
+
 RUN git clone --filter=blob:none https://github.com/languagetool-org/languagetool.git /src \
     && cd /src \
     && git checkout --detach "${LANGUAGETOOL_REF}" \
     && test "$(git rev-parse HEAD)" = "${LANGUAGETOOL_REF}" \
-    && ./build.sh languagetool-standalone package -DskipTests
+    && ./build.sh languagetool-standalone package -DskipTests \
+        --batch-mode --no-transfer-progress --settings /tmp/languagetool-settings.xml
 
 FROM eclipse-temurin:17-jre-jammy
 
