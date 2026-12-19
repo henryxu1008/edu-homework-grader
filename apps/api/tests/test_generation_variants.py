@@ -124,7 +124,7 @@ def test_variant_preserves_origin_without_leaking_class_data_or_recharging_repla
     assert client.get(f"{JOBS}/{job['id']}", headers=headers).json() == job
     stored = session.get(GenerationJob, UUID(job["id"]))
     assert stored.distribution_json["variant_source"] == body["variant_source"]
-    assert stored.attempts[0].request_summary["variant_schema_version"] == "classroom-variants-v3"
+    assert stored.attempts[0].request_summary["variant_schema_version"] == "classroom-variants-v4"
     assert version.prompt not in str(stored.distribution_json)
     assert version.prompt not in str(stored.attempts[0].request_summary)
     assert len(calls) == 1

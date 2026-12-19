@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, select
@@ -51,6 +51,7 @@ from ..services.assignments import (
     submit_attempt,
     void_assignment,
 )
+from ..services.personal_practice import get_practice_items
 from ..services.reviews import published_student_grading
 
 router = APIRouter(prefix="/v1/assignments", tags=["assignments"])
@@ -450,6 +451,20 @@ def list_teacher_grading_runs_route(
             }
             for run in runs
         ]
+    }
+
+
+@student_router.get("/practice")
+def student_practice_route(
+    response: Response,
+    principal: Annotated[CurrentPrincipal, Depends(require_student_processing_allowed)],
+    session: Annotated[Session, Depends(get_session)],
+) -> dict[str, list[dict]]:
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "items": get_practice_items(
+            session, tenant_id=UUID(principal.tenant_id), student_id=UUID(principal.user_id)
+        )
     }
 
 

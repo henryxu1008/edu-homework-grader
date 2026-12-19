@@ -9,6 +9,8 @@ from uuid import UUID
 from edu_generator.contracts import GenerationPlanItem
 from edu_generator.prompt_templates import resolve_prompt_template
 from edu_generator.providers import FakeGenerationProvider
+from edu_grader.english_dependencies import StaticSimilarity
+from edu_grader.english_orchestrator import NoopGrammarChecker, grade_english
 from edu_grader.math_ast import NumericGradeRequest, grade_numeric
 from edu_grader.mathjson import normalize_mathjson
 from jwt.exceptions import InvalidTokenError
@@ -182,6 +184,23 @@ class DeterministicE2EGraderClient:
             return self._grade_english_review("grammar_assistance")
         if question_type == "E4" and policy_version == "2":
             return self._grade_e4(rule_json, answer_json)
+        if question_type == "E4" and policy_version == "3":
+            result = grade_english(
+                {
+                    "question_type": question_type,
+                    "policy_version": policy_version,
+                    "rule": rule_json,
+                    "answer": {"answer": answer_json["text"]},
+                },
+                grammar_checker=NoopGrammarChecker(),
+                similarity=StaticSimilarity(0.0),
+            )
+            return GradeResult(
+                decision=result.decision,
+                score=result.score,
+                grader_version="e2e-e4@3",
+                evidence=result.model_dump(mode="json"),
+            )
         raise ValueError(f"the E2E grader does not support {question_type}@{policy_version}")
 
     @staticmethod

@@ -9,7 +9,7 @@ from edu_generator.contracts import GenerationRequest
 from edu_generator.openai_provider import OpenAIResponsesProvider
 from edu_generator.providers import FakeGenerationProvider
 
-from edu_generator.variants import variant_constraint
+from edu_generator.variants import VARIANT_SCHEMA_VERSION, variant_constraint
 
 
 @pytest.mark.parametrize(
@@ -153,7 +153,7 @@ def test_local_variant_is_repeatable_and_solvable_without_echoing_source():
 
 
 @pytest.mark.parametrize(
-    ("kind", "policy"), [("M1", "1"), ("M2", "2"), ("E1", "2"), ("E4", "2")]
+    ("kind", "policy"), [("M1", "1"), ("M2", "2"), ("E1", "2"), ("E4", "3")]
 )
 def test_variant_output_is_bound_to_the_plan_not_the_policy_catalog(kind, policy):
     from openai.lib._pydantic import to_strict_json_schema
@@ -195,6 +195,120 @@ def test_variant_output_is_bound_to_the_plan_not_the_policy_catalog(kind, policy
         assert points["maxItems"] == 2
     if kind == "M1":
         assert props["rule_json"]["properties"]["tolerance"]["enum"] == [0]
+
+
+@pytest.mark.parametrize(
+    "topic,count",
+    [
+        ("Change over time", 2),
+        ("Compare two details", 2),
+        ("前后变化", 2),
+        ("Sequence of events", 1),
+        ("Purpose of an action", 1),
+        ("Location detail", 1),
+        ("Explicit cause", 1),
+        ("Other reading skill", None),
+        (None, None),
+    ],
+)
+def test_e4_variant_schema_and_fake_are_consistent_with_the_target(topic, count):
+    from openai.lib._pydantic import to_strict_json_schema
+    from edu_generator.contracts import ProviderCandidatePayload
+    from edu_generator.openai_provider import _configure_rule_schema
+
+    assert VARIANT_SCHEMA_VERSION == "classroom-variants-v4"
+    request = _request(
+        items=[
+            dict(question_type="E4", difficulty_band="standard", target_difficulty=0.5)
+        ],
+        knowledge_point=topic,
+        teacher_constraint=variant_constraint("E4", "练" * 500),
+        avoid_prompts=["Where did Ben leave his book?"],
+        subject="English",
+    )
+    schema = to_strict_json_schema(ProviderCandidatePayload)
+    _configure_rule_schema(schema, request)
+    props = schema["$defs"]["GeneratedCandidate"]["properties"]
+    for token in ("subject", "alternatives", "Final answer:"):
+        assert token in request.teacher_constraint
+        assert token in props["prompt"]["description"]
+    points = props["rule_json"]["properties"]["scoring_points"]
+    assert points["minItems"] == (count or 1)
+    assert points["maxItems"] == (count or 2)
+    assert points["items"]["additionalProperties"] is False
+    fields = points["items"]["properties"]
+    assert (
+        set(points["items"]["required"])
+        == set(fields)
+        == {"id", "score", "subject", "evidence_phrases", "alternatives"}
+    )
+    assert fields["score"]["enum"] == ([1 / count] if count else [0.5, 1])
+    assert fields["subject"]["maxLength"] == 60
+    if count == 1:
+        assert fields["subject"]["enum"] == [""]
+    elif count == 2:
+        assert fields["subject"]["minLength"] == 1
+    for key, limit in [("evidence_phrases", 1), ("alternatives", 2)]:
+        assert fields[key]["minItems"] == 1
+        assert fields[key]["maxItems"] == limit
+        assert fields[key]["items"] == {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180,
+        }
+
+    provider = FakeGenerationProvider(seed=4)
+    candidate = provider.generate(request).candidates[0]
+    assert candidate.policy_version == "3"
+    rules = candidate.rule_json["scoring_points"]
+    assert len(rules) == (count or 1)
+    subjects = {point["subject"] for point in rules}
+    assert len(subjects) == len(rules)
+    final = candidate.explanation.splitlines()[-1]
+    assert final.startswith("Final answer: ") and final.endswith(".")
+    sentences = final.removeprefix("Final answer: ").rstrip(".").split(". ")
+    assert len(sentences) == len(rules)
+    for point in rules:
+        assert set(point) == set(fields)
+        assert point["score"] == 1 / len(rules)
+        subject = point["subject"]
+        assert bool(subject) == (count == 2)
+        assert subject in candidate.reading_material
+        (evidence,) = point["evidence_phrases"]
+        assert evidence in candidate.reading_material
+        assert evidence in final
+        assert 1 <= len(point["alternatives"]) <= 2
+        assert evidence not in point["alternatives"]
+        if subject:
+            assert all(
+                label not in text
+                for label in subjects
+                for text in [evidence, *point["alternatives"]]
+            )
+            assert any(evidence in s.partition(subject)[2] for s in sentences)
+
+
+def test_e4_non_variant_retains_v2_and_string_rule_schema():
+    from openai.lib._pydantic import to_strict_json_schema
+    from edu_generator.contracts import ProviderCandidatePayload
+    from edu_generator.openai_provider import _configure_rule_schema
+
+    legacy = _request(
+        items=[
+            dict(question_type="E4", difficulty_band="standard", target_difficulty=0.5)
+        ],
+        knowledge_point="Change over time",
+        variant=False,
+        teacher_constraint=None,
+    )
+    schema = to_strict_json_schema(ProviderCandidatePayload)
+    _configure_rule_schema(schema, legacy)
+    assert schema["$defs"]["GeneratedCandidate"]["properties"]["rule_json"] == {
+        "type": "string"
+    }
+    original = FakeGenerationProvider(seed=4).generate(legacy).candidates[0]
+    assert original.policy_version == "2"
+    assert "subject" not in original.rule_json["scoring_points"][0]
 
 
 def test_variant_schema_does_not_widen_production_model_policy():

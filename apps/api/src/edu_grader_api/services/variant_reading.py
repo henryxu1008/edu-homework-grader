@@ -6,6 +6,8 @@ import math
 import re
 from typing import TYPE_CHECKING
 
+from edu_generator.english_variants import reading_point_count
+
 from .question_fingerprints import normalize_prompt
 
 if TYPE_CHECKING:
@@ -38,9 +40,13 @@ def _unit_maximum(mapping: dict) -> bool:
     return _score(value) and value == 1
 
 
-def _probe(grader: GraderClient, rule: dict, answer: str, expected: float) -> str | None:
+def _probe(
+    grader: GraderClient, rule: dict, answer: str, expected: float, version: str = "2"
+) -> str | None:
     try:
-        result = grader.grade("E4", rule, {"format": "text-v1", "text": answer}, policy_version="2")
+        result = grader.grade(
+            "E4", rule, {"format": "text-v1", "text": answer}, policy_version=version
+        )
         evidence = result.evidence
         if (
             result.decision != "needs_review"
@@ -59,19 +65,20 @@ def _probe(grader: GraderClient, rule: dict, answer: str, expected: float) -> st
 
 
 def verify_reading(candidate: dict, grader_client: GraderClient) -> str | None:
-    """Check one complete example and at most six single-fact answers on the full rule.
+    """Verify the demonstration and probe the complete reading rule.
 
     E4@2 treats phrases within a point as alternatives, never as required conjuncts.
     Use one extractive anchor per fact. Other paraphrases remain subject to teacher
-    review: embedding similarity alone cannot verify the direction of a comparison.
+    review. E4@3 probes attributed examples, reversals and paraphrases separately.
     """
+    version = candidate.get("policy_version")
     prompt = candidate.get("prompt")
     material = candidate.get("reading_material")
     explanation = candidate.get("explanation")
     rule = candidate.get("rule_json")
     if (
         candidate.get("question_type") != "E4"
-        or candidate.get("policy_version") != "2"
+        or version not in ("2", "3")
         or not all(
             isinstance(text, str) and text.strip() for text in (prompt, material, explanation)
         )
@@ -141,10 +148,80 @@ def verify_reading(candidate: dict, grader_client: GraderClient) -> str | None:
 
     if not math.isclose(math.fsum(score for _, score in probes), 1, rel_tol=0, abs_tol=1e-9):
         return _INCOMPLETE
+    if version == "3":
+        return _verify_linked_facts(grader_client, rule, answer, prompt, passage, topic)
     error = _probe(grader_client, rule, answer, 1)
     if error or len(probes) == 1:
         return error
     for phrase, score in probes:
         if error := _probe(grader_client, rule, phrase, score):
+            return error
+    return None
+
+
+def _contains(text: str, phrase: str) -> bool:
+    return bool(re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", text))
+
+
+def _verify_linked_facts(
+    grader: GraderClient, rule: dict, answer: str, question: str, passage: str, topic: str
+) -> str | None:
+    """Exercise a complete, bounded rubric, including counterexamples, before adoption."""
+    points = rule["scoring_points"]
+    count = len(points)
+    planned = reading_point_count(topic)
+    if count > 2 or (planned and count != planned):
+        return _INCOMPLETE
+    subjects: list[str] = []
+    phrases: list[str] = []
+    paraphrases: list[list[str]] = []
+    known: set[str] = set()
+    for point in points:
+        subject = point.get("subject")
+        aliases = point.get("alternatives")
+        if (
+            not isinstance(subject, str)
+            or not isinstance(aliases, list)
+            or not 1 <= len(aliases) <= 2
+            or not all(isinstance(s, str) and 0 < len(s) <= 180 for s in aliases)
+            or len(subject) > 60
+            or point["score"] != 1 / count
+        ):
+            return _INCOMPLETE
+        subject = _normalized(subject)
+        if (count == 2) != bool(subject):
+            return _INCOMPLETE
+        if subject and (
+            not _contains(passage, subject)
+            or not _contains(_normalized(answer), subject)
+            or any(_contains(other, subject) or _contains(subject, other) for other in subjects)
+        ):
+            return _INCONSISTENT
+        phrase = _normalized(point["evidence_phrases"][0])
+        choices = [_normalized(s) for s in aliases]
+        for fact in [phrase, *choices]:
+            if not fact or fact in known or _contains(_normalized(question), fact):
+                return _INCONSISTENT
+            known.add(fact)
+        subjects.append(subject)
+        phrases.append(phrase)
+        paraphrases.append(choices)
+    if any(_contains(fact, label) for fact in known for label in subjects if label):
+        return _INCONSISTENT
+
+    def sentence(index: int, fact: str) -> str:
+        label = points[index]["subject"].strip()
+        return (f"{label}: " if label else "") + fact + "."
+
+    probes = [(answer, 1.0), (question, 0.0)]
+    for i, phrase in enumerate(phrases):
+        if count == 2:
+            probes.append((sentence(i, phrase), 0.5))
+        probes.extend((sentence(i, alias), 1 / count) for alias in paraphrases[i])
+    probes.append((" ".join(sentence(i, "not " + fact) for i, fact in enumerate(phrases)), 0.0))
+    if count == 2:
+        probes.append((sentence(0, phrases[1]) + " " + sentence(1, phrases[0]), 0.0))
+    for text, expected in probes:
+        if error := _probe(grader, rule, text, expected, "3"):
             return error
     return None

@@ -17,8 +17,8 @@ from edu_generator.contracts import (
     GenerationRequest,
     ProviderFailure,
 )
-from edu_generator.variants import variant_constraint
-from edu_grader_api.policies import DEFAULT_POLICY_KEYS, validate_policy
+from edu_generator.variants import VARIANT_POLICIES, variant_constraint
+from edu_grader_api.policies import validate_policy
 from edu_grader_api.services.generation import GENERATION_PROMPT_VERSION
 from edu_grader_api.services.grader import HttpGraderClient
 from edu_grader_api.services.question_fingerprints import fingerprint_prompt
@@ -125,7 +125,7 @@ def verify_variant(provider, kind):
         fingerprint_prompt(source).normalized_hash
         != fingerprint_prompt(candidate.prompt).normalized_hash
     )
-    assert (kind, candidate.policy_version) in DEFAULT_POLICY_KEYS
+    assert candidate.policy_version == VARIANT_POLICIES[kind]
     if validate_policy(kind, candidate.policy_version, rule):
         raise AssertionError("policy_schema_invalid")
     if kind.startswith("M"):
@@ -151,7 +151,10 @@ def verify_variant(provider, kind):
         assert all(
             p.casefold() in candidate.reading_material.casefold() for p in phrases
         )
-        answer = {"format": "text-v1", "text": " ".join(phrases)}
+        answer = {
+            "format": "text-v1",
+            "text": candidate.explanation.partition("Final answer:")[2].strip(),
+        }
     else:
         assert not candidate.verification_assertions
         answer = {"format": "text-v1", "text": rule["accepted_answers"][0]}

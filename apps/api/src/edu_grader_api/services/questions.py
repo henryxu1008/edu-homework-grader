@@ -530,7 +530,8 @@ def _e4_evidence_text(rule_json: dict[str, object]) -> str:
                 continue
             phrase = _first_rule_text(point, "evidence_phrases", "")
             if phrase:
-                evidence_phrases.append(phrase)
+                subject = point.get("subject")
+                evidence_phrases.append(f"{subject}: {phrase}." if subject else phrase)
     if evidence_phrases:
         return "\n".join(evidence_phrases)
     return "evidence"

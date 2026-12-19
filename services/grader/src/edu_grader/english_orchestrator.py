@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from pydantic import ValidationError
+
 from .english import grade_english_rule, normalize_answer
 from .english_dependencies import (
     EnglishDependencyError,
@@ -11,6 +13,7 @@ from .english_dependencies import (
     SemanticSimilarity,
 )
 from .models import Criterion, Feedback, GradingResult
+from .reading import ReadingRule, grade_reading
 
 
 class NoopGrammarChecker:
@@ -40,6 +43,22 @@ def grade_english(
         return _grade_e3(request, grammar_checker)
     if question_type == "E4" and policy_version == "2":
         return _grade_e4(request, similarity)
+    if question_type == "E4" and policy_version == "3":
+        rule, answer = _rule_and_answer(request)
+        if rule is None or answer is None:
+            return _review_result("invalid_request", "Expected an English reading response.")
+        try:
+            rubric = ReadingRule.model_validate(rule)
+        except ValidationError:
+            return _review_result("invalid_rule", "Invalid E4@3 reading rubric.")
+        try:
+            return grade_reading(rubric, answer, similarity)
+        except EnglishDependencyError:
+            return _review_result(
+                "similarity_dependency",
+                "English similarity unavailable.",
+                max_score=rubric.max_score,
+            )
     return _review_result("unsupported_rule", "English rule is unsupported.")
 
 

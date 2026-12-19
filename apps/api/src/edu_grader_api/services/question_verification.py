@@ -60,7 +60,7 @@ from .verification_budget import (
     VerificationDependencyTimeout,
 )
 
-VARIANT_CHECK_VERSION = "variant-checks-v2"
+VARIANT_CHECK_VERSION = "variant-checks-v3"
 VALIDATOR_VERSION = "verification-v8"
 RULESET_VERSION = "rules-v8"
 _SEMANTIC_CHUNK_SIZE = 128
@@ -479,8 +479,13 @@ def _evaluate_candidate(
         findings.extend(_e3_findings(rule_json, policy_version, prompt, grader_client))
     code = None
     is_variant = "variant_source" in job.distribution_json
-    if is_variant and not policy_errors and not math_semantics_blocked:
-        code = _variant_check(candidate, revision.objective.knowledge_point, grader_client)
+    is_linked_reading = question_type == "E4" and policy_version == "3"
+    if (is_variant or is_linked_reading) and not policy_errors and not math_semantics_blocked:
+        code = (
+            _variant_check(candidate, revision.objective.knowledge_point, grader_client)
+            if is_variant
+            else verify_reading(candidate, grader_client)
+        )
         if code:
             findings.append(
                 _blocked(code, {"version": VARIANT_CHECK_VERSION}, _VARIANT_REMEDIATION[code])
@@ -1424,7 +1429,7 @@ def _e4_findings(
     reading_material: object,
     grader_client: VerificationGraderClient,
 ) -> list[VerificationFinding]:
-    if policy_version != "2":
+    if policy_version not in ("2", "3"):
         return []
     scoring_points = rule_json.get("scoring_points")
     if not isinstance(scoring_points, list) or not all(
@@ -1556,6 +1561,10 @@ def _e4_findings(
                 "Regenerate the candidate so each rubric phrase occurs in its reading passage.",
             )
         ]
+    if policy_version == "3":
+        # A single detached point does not carry the answer attribution of a pair.
+        # The full-rule probes run in verify_reading() on the variant path.
+        return []
     for point in scoring_points:
         point_score = float(point["score"])
         probe_rule = _e4_probe_rule(rule_json, point, point_score)

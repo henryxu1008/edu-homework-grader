@@ -22,6 +22,7 @@ from .e2e_support import (
 )
 from .main import app as production_app
 from .routers import ai_question_generation as ai_question_generation_router
+from .routers import practice as practice_router
 from .routers import questions as questions_router
 from .services import assignments as assignments_service
 from .services import reviews as reviews_service
@@ -64,9 +65,11 @@ def e2e_session() -> Generator[Session, None, None]:
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     original_ai_question_client = ai_question_generation_router.HttpGraderClient
+    original_practice_client = practice_router.HttpGraderClient
     original_question_client = questions_router.HttpGraderClient
     original_assignment_client = assignments_service.HttpGraderClient
     original_review_client = reviews_service.HttpGraderClient
+    practice_router.HttpGraderClient = DeterministicM2Client
     questions_router.HttpGraderClient = DeterministicM2Client
     ai_question_generation_router.HttpGraderClient = DeterministicM2Client
     assignments_service.HttpGraderClient = DeterministicM2Client
@@ -78,6 +81,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         ai_question_generation_router.HttpGraderClient = original_ai_question_client
+        practice_router.HttpGraderClient = original_practice_client
         questions_router.HttpGraderClient = original_question_client
         assignments_service.HttpGraderClient = original_assignment_client
         reviews_service.HttpGraderClient = original_review_client
