@@ -61,14 +61,30 @@ python services/grader/scripts/evaluate_reading_nli.py cases.json /weights compa
 
 ## 教师复核辅助
 
-仅在隔离的验收环境中，给 Grader 进程指定 `READING_NLI_MODEL_DIRECTORY` 指向上述 deberta 子目录，并给 Core API 进程设置 `READING_ASSIST_ENABLED=true`。两个进程都要重启。Grader 启动时校验固定版本的权重、分词器、配置文件摘要，只读取本地模型。每个进程同时仅处理一次辅助请求。关闭时清除两个验收进程的环境变量并重启。常规判卷、健康检查和学生试做不依赖辅助模型。
+### 隔离环境安装
 
-1. 任课教师在未完成的 E4 第 3 版任务点击分析。客户端向 `POST /v1/review-tasks/{id}/reading-assistance` 仅提交当前任务版本。服务器以判卷时的答案和评分规则快照为准，先后两次核验教师权限、学生数据处理限制和任务状态。
-2. Core 只向允许的内部 Grader 发送规则和作答文本，拦截已知身份字段及可识别的联系方式模式。模型使用作答与评分证据，不会收到学生档案、题号、预期得分或整篇材料。文本过滤不能保证识别所有身份信息。
-3. 沿用上一轮候选判读，另外核对主体、否定、数量、单位、关系方向、角色互换及近似照抄时的关键替换。方向按最相近的完整证据核对，避免把含义相同而语序相反的两条参考表达拆成可随意组合的词。词面检查仍可能漏掉复杂指代或拦住正确改写。
-4. 辅助接口仅返回证据和核对理由，任何情况下都不提供分数、满分、正确性结论或模型置信度。Core 拒绝带分数的旧响应。老师仍需结合题干及原文判断时序、条件、数量与归属。分析不会写入成绩、代填复核理由、创建决定或更新掌握度。版本冲突需刷新。模型缺失、繁忙或异常时仍可人工复核。
+`reading-evidence-v2` 需要已安装的 Grader 开发环境、本地 DeBERTa 和固定的英文句法管线。可在隔离的 Python 3.13 环境、仓库根目录执行以下命令。英文模型来自 [spaCy 官方模型发布页](https://github.com/explosion/spacy-models/releases/tag/en_core_web_sm-3.8.0)。
 
-复现三组配对比较可运行以下命令，只需 deberta 子目录。每份作答复用相同候选结果。只有离线脚本计算假设分数 `hypothetical_score`。所有评分点看似吻合时假设给满分，其余作答在 `scores.assisted` 中回退到原始 E4 暂分。应同时报告回退数量和相对原暂分新增的误给分数。
+```sh
+python -m pip install "services/grader[reading-context]"
+python -m pip install --no-deps "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl#sha256=1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85"
+python -m pytest services/grader/tests/test_contextual_reading.py services/grader/tests/test_reading_assistance.py
+```
+
+仅在隔离验收时设置 Grader 进程的 `READING_NLI_MODEL_DIRECTORY` 指向上述 deberta 子目录，并设置 Core API 进程的 `READING_ASSIST_ENABLED=true`。重启两个进程。Grader 启动时校验 NLI 权重、分词器及配置摘要，检查 spaCy 3.8.21 和 en_core_web_sm 3.8.0 的包版本，只读取本地模型。每个进程同时仅处理一次辅助请求。关闭时清除两个验收进程的环境变量并重启。生产安装不包含可选句法依赖。常规判卷、健康检查和学生试做均不依赖辅助模型。缺失模型、繁忙或异常时仍可人工复核。
+
+### 从题干回到原文
+
+1. 任课教师在未完成的 E4 第 3 版任务点击分析，客户端向 `POST /v1/review-tasks/{id}/reading-assistance` 仅提交当前任务版本。Core 在推理前后核对权限、学生数据处理限制、全部引用来源的 AI 处理许可与有效期、任务状态和内容版本。
+2. Core 只向允许的内部 Grader 发送协议版本、已发布题干及阅读材料、判卷时的规则和作答快照。拦截已知身份字段及联系方式模式，文本过滤无法识别所有身份信息。学生档案、题号、预期得分均不发送。DeBERTa 继续核对候选短语与作答，句法管线在本地处理题干、原文和作答。
+3. 每个评分点记录问题焦点和证据所在句，并尽量定位主体、动作、对象、时间、条件及原因。按完整单词匹配，忽略大小写与空白差异。原文证据无法唯一定位时提示核对来源。检查题干限定、角色互换、时序和归属等风险，保留旧版全部风险。复杂指代、跨句推理和自由改写仍可能漏报或误报。
+4. Grader 只返回协议定义的证据位置、风险与核对理由。位置使用原始材料的 Unicode 码点下标，左闭右开。Core 核验评分点、证据唯一性和片段范围，从自己的原文中截取展示文本。异常响应不展示。无风险提示也必须由教师判断。辅助结果不含得分或置信度，不能写入成绩、代填理由、创建复核决定或更新掌握度。
+
+对比新旧证据时，同一份作答分别运行旧版 `assist_reading` 与 `POST /v1/assist/reading`。对预期零分的样本，只要有一个评分点未提示风险，即记为一次漏报。对正确答案，所有评分点均未提示风险才算保留。分开报告关系错误、标准答案、自由改写与部分正确作答。这些指标只衡量教师核对提示，不能等同于评分准确率。
+
+### 历史基线
+
+下列 `--teacher` 命令复现旧版短语辅助的三组离线比较，不调用联合验证接口。仅需 deberta 子目录。每份作答复用相同候选结果。只有离线脚本计算假设分数 `hypothetical_score`。所有评分点看似吻合时假设给满分，其余作答在 `scores.assisted` 中回退到原始 E4 暂分。应同时报告回退数量和相对原暂分新增的误给分数。
 
 ```sh
 python services/grader/scripts/evaluate_reading_nli.py cases.json /weights comparison.json --teacher

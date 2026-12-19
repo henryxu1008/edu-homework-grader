@@ -2,14 +2,29 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { AlertTriangle, BookOpenText } from '@lucide/vue'
 import { fetchCurrentPrincipal } from '../../lib/student-api'
-import { fetchReadingAssistance, type ReadingAssistancePoint } from '../../lib/teacher-api'
+import { fetchReadingAssistance, type ReadingAssistancePoint, type ReadingContext } from '../../lib/teacher-api'
 
 const props = defineProps<{ taskId: string; version: number; disabled: boolean }>()
-const points = ref<ReadingAssistancePoint[]>([])
+const points = ref<Array<ReadingAssistancePoint & { warning: string }>>([])
 const state = ref<'idle' | 'loading' | 'error' | 'stale'>('idle')
 let pending: AbortController | undefined
 
+const questions: Record<ReadingContext['focus'], string> = {
+  cause: '解释原因',
+  purpose: '说明目的',
+  sequence: '梳理事件先后',
+  place: '指出地点',
+  quantity: '说明数量和单位',
+  comparison: '比较异同',
+  detail: '找出具体细节',
+}
+const fields = {
+  subject: '主体', action: '动作', object: '对象', time: '时间', condition: '条件', cause: '原因',
+} as const
 const risks: Record<string, string> = {
+  source: '无法定位原文句子，请查阅全文',
+  context: '结合题干核对关系、时序和条件',
+  role: '核对动作的发出者和承受者',
   entity: '核对人物、物品或地点',
   relation: '核对方向、先后或因果关系',
   quantity: '核对数量和单位',
@@ -24,6 +39,21 @@ const hints: Record<string, string> = {
   supported_paraphrase: '找到相近表达，请逐项核实',
   cause_phrase: '作答中出现了原因短语，请核对因果关系',
   supported_entailment: '模型找到相近表达，请核对含义和条件',
+}
+
+const contextKeys = ['source', 'anchor', ...Object.keys(fields)] as (keyof ReadingContext)[]
+
+function validContext(context: ReadingContext) {
+  return context && typeof context.focus === 'string' && Object.hasOwn(questions, context.focus)
+    && contextKeys.every(key => context[key] === null || typeof context[key] === 'string')
+}
+
+function warnings(point: ReadingAssistancePoint) {
+  const codes = new Set(point.risks)
+  if (!point.context.source?.trim()) codes.add('source')
+  if (!point.context.anchor?.trim()) codes.add('insufficient')
+  if (point.context.source && !point.context.subject && !point.context.action) codes.add('context')
+  return [...codes].map(code => Object.hasOwn(risks, code) ? risks[code] : '请对照原文核实').join('。')
 }
 
 function reset() {
@@ -51,14 +81,17 @@ async function analyse() {
       state.value = 'stale'
       return
     }
-    if (data.requires_review !== true || data.model !== 'cross-encoder/nli-deberta-v3-small'
+    if (data.schema_version !== 'reading-evidence-v2' || data.requires_review !== true || data.model !== 'cross-encoder/nli-deberta-v3-small'
       || !Array.isArray(data.points) || ![1, 2].includes(data.points.length)
-      || data.points.some(p => typeof p.code !== 'string' || typeof p.reason !== 'string'
+      || data.points.some(p => !validContext(p.context) || typeof p.code !== 'string' || typeof p.reason !== 'string'
         || typeof p.subject !== 'string' || typeof p.evidence !== 'string'
         || !Array.isArray(p.risks) || p.risks.some(r => typeof r !== 'string'))) {
       throw new Error('Invalid reading evidence')
     }
-    points.value = data.points.map(({ code, subject, evidence, reason, risks }) => ({ code, subject, evidence, reason, risks }))
+    points.value = data.points.map(point => {
+      const { code, subject, evidence, reason, risks, context } = point
+      return { code, subject, evidence, reason, risks, context, warning: warnings(point) }
+    })
     state.value = 'idle'
   } catch (error) {
     if (controller.signal.aborted) return
@@ -85,11 +118,25 @@ async function analyse() {
     <p v-else-if="state === 'stale'" role="status" class="alert">任务已更新，请重新打开「查看证据」核对最新答案。</p>
     <ol v-else-if="points.length" aria-live="polite">
       <li v-for="(point, index) in points" :key="point.code">
-        <strong>核对点 {{ index + 1 }}<template v-if="point.subject"> · {{ point.subject }}</template></strong>
-        <p class="quote">{{ point.evidence }}</p>
-        <p v-if="point.risks.length" class="alert">
+        <div class="heading">
+          <strong>核对点 {{ index + 1 }}<template v-if="point.subject"> · {{ point.subject }}</template></strong>
+          <span class="focus">题目要求 · {{ questions[point.context.focus] }}</span>
+        </div>
+        <p v-if="point.context.source" class="quote"><span>原文</span>{{ point.context.source }}</p>
+        <p v-if="point.context.anchor || point.evidence" class="anchor">
+          <span>关键短语</span>{{ point.context.anchor || point.evidence }}
+        </p>
+        <dl v-if="point.context.source">
+          <template v-for="(label, key) in fields" :key="key">
+            <div v-if="point.context[key]">
+              <dt>{{ label }}</dt>
+              <dd>{{ point.context[key] }}</dd>
+            </div>
+          </template>
+        </dl>
+        <p v-if="point.warning" class="alert">
           <AlertTriangle :size="15" aria-hidden="true" />
-          {{ point.risks.map(r => Object.hasOwn(risks, r) ? risks[r] : '请对照原文核实').join('。') }}
+          {{ point.warning }}
         </p>
         <p v-else class="reason">{{ Object.hasOwn(hints, point.reason) ? hints[point.reason] : '请对照原文核实' }}</p>
       </li>
@@ -107,7 +154,14 @@ ol { margin: 12px 0 0; padding: 0; list-style: none; }
 li { padding: 12px 0; border-top: 1px solid #dde3f0; font-size: 14px; }
 li:last-child { padding-bottom: 4px; }
 .quote { margin: 7px 0; color: var(--ink); padding-left: 10px; border-left: 3px solid #c3c9ec; white-space: pre-wrap; }
+.anchor, .focus, dl { font-size: 13px; }
+.focus, dt, .quote span, .anchor span { color: #536588; }
+.quote span, .anchor span { font-size: 13px; margin-right: 8px; }
+dl { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0; }
+dl > div { display: flex; gap: 6px; }
+dt { flex: none; }
+dd { margin: 0; font-weight: 600; }
 .alert { color: #91450a; font-weight: 600; margin-top: 6px; }
-.reason { color: #455681; }
+.reason { color: #455681; margin-top: 6px; }
 .note { font-size: 13px; color: #556680; margin-top: 8px; }
 </style>

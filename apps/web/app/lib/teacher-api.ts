@@ -46,7 +46,20 @@ export interface TeacherReviewTask {
   submitted_late: boolean
 }
 
+export interface ReadingContext {
+  focus: 'cause' | 'purpose' | 'sequence' | 'place' | 'quantity' | 'comparison' | 'detail'
+  source: string | null
+  anchor: string | null
+  subject: string | null
+  action: string | null
+  object: string | null
+  time: string | null
+  condition: string | null
+  cause: string | null
+}
+
 export interface ReadingAssistancePoint {
+  context: ReadingContext
   code: string
   subject: string
   evidence: string
@@ -55,6 +68,7 @@ export interface ReadingAssistancePoint {
 }
 
 export interface ReadingAssistance {
+  schema_version: 'reading-evidence-v2'
   task_id: string
   version: number
   model: 'cross-encoder/nli-deberta-v3-small'

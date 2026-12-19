@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from edu_grader import main
+from edu_grader.contextual_reading import Observation, ReadingContext, TextRange
 from edu_grader.english_dependencies import StaticSimilarity
 from edu_grader.nli_model import LocalClassifier
 from edu_grader.reading import grade_reading
@@ -133,12 +134,32 @@ def test_corrupt_local_checkpoint_rejected_before_loading_transformers(tmp_path)
 def client(monkeypatch):
     monkeypatch.delenv("READING_NLI_MODEL_DIRECTORY", raising=False)
     monkeypatch.setattr(main, "_load_semantic_similarity", lambda _: SIMILAR)
+
+    class Parser:
+        def extract(self, request):
+            return [
+                Observation(
+                    ReadingContext(
+                        focus="cause",
+                        source=TextRange(start=0, end=26),
+                        anchor=TextRange(start=0, end=25),
+                    )
+                )
+            ]
+
     with TestClient(main.app) as c:
+        main.app.state.reading_parser = Parser()
         yield c
 
 
 PATH = "/v1/assist/reading"
-BODY = {"rule": SINGLE.model_dump(), "text": ANSWER}
+BODY = {
+    "schema_version": "reading-evidence-v2",
+    "prompt": "Why was the bell silent?",
+    "reading_material": "The bell rope had snapped.",
+    "rule": SINGLE.model_dump(),
+    "text": ANSWER,
+}
 
 
 def test_teacher_only_endpoint_disabled_by_default_without_affecting_normal_grading(client):
@@ -159,7 +180,10 @@ def test_internal_service_returns_only_per_point_advice(client):
     main.app.state.reading_nli = Certain()
     response = client.post(PATH, json=BODY)
     assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
-    assert response.json() == dict(
+    result = response.json()
+    assert result["points"][0].pop("context")["focus"] == "cause"
+    assert result == dict(
+        schema_version="reading-evidence-v2",
         model="cross-encoder/nli-deberta-v3-small",
         requires_review=True,
         points=[dict(code="0", risks=[], reason="supported_entailment")],
@@ -179,6 +203,13 @@ def test_internal_service_returns_only_per_point_advice(client):
         {"text": "x@school.example"},
         {"student_id": "id"},
         {"score": 1},
+        {"prompt": "  "},
+        {"reading_material": " "},
+        {"prompt": "a@school.example"},
+        {"reading_material": "a@school.example"},
+        {"prompt": "X" * 10001},
+        {"reading_material": "Y" * 20001},
+        {"schema_version": "reading-evidence-v1"},
     ],
 )
 def test_reject_invalid_or_identifying_inputs(client, patch):
@@ -219,6 +250,6 @@ def test_neither_literal_nor_semantic_evidence_can_suggest_marks(client, answer)
     response = client.post(PATH, json=BODY | {"text": answer})
     assert response.status_code == 200
     data = response.json()
-    assert set(data) == {"model", "requires_review", "points"}
+    assert set(data) == {"model", "requires_review", "points", "schema_version"}
     assert data["requires_review"] and len(data["points"]) == 1
-    assert set(data["points"][0]) == {"code", "reason", "risks"}
+    assert set(data["points"][0]) == {"code", "reason", "risks", "context"}

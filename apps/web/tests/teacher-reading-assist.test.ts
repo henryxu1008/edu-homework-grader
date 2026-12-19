@@ -3,12 +3,17 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import TeacherReadingAssist from '../app/components/teacher/TeacherReadingAssist.vue'
-import type { ReadingAssistance } from '../app/lib/teacher-api'
+import type { ReadingAssistance, ReadingContext } from '../app/lib/teacher-api'
 
+const context: ReadingContext = {
+  focus: 'detail', source: 'Lucy read a book.', anchor: 'read a book',
+  subject: 'Lucy', action: 'read', object: 'a book', time: null, condition: null, cause: null,
+}
 const analysis: ReadingAssistance = {
+  schema_version: 'reading-evidence-v2',
   task_id: 'task/one', version: 3, model: 'cross-encoder/nli-deberta-v3-small',
   requires_review: true,
-  points: [{ code: 'a', subject: 'Lucy', evidence: 'Lucy read a book.', reason: 'phrase', risks: [] }],
+  points: [{ context, code: 'a', subject: 'Lucy', evidence: 'Lucy read a book.', reason: 'phrase', risks: [] }],
 }
 
 function subject() {
@@ -37,7 +42,11 @@ describe('teacher reading assistance', () => {
     expect(wrapper.text()).toContain('即使没有风险提示，也请对照题干和原文')
     expect(wrapper.text()).toContain('时间条件和事实归属')
     expect(wrapper.text()).not.toMatch(/分|建议|正确|一致|符合|[0-9] *\//)
-    expect(wrapper.text()).toContain('Lucy read a book.')
+    expect(wrapper.get('.quote').text()).toContain('Lucy read a book.')
+    expect(wrapper.get('.anchor').text()).toContain('read a book')
+    expect(wrapper.get('.focus').text()).toContain('找出具体细节')
+    expect(wrapper.findAll('dt').map(el => el.text())).toEqual(['主体', '动作', '对象'])
+    expect(wrapper.findAll('dd').map(el => el.text())).toEqual(['Lucy', 'read', 'a book'])
     expect(wrapper.find('input,textarea,select,button').exists()).toBe(false)
     await wrapper.setProps({ version: 4 })
     expect(wrapper.text()).not.toContain('Lucy')
@@ -73,6 +82,57 @@ describe('teacher reading assistance', () => {
     expect(wrapper.text()).toContain(hint)
     expect(wrapper.text()).toContain('即使没有风险提示')
     expect(wrapper.text()).not.toMatch(/分|建议|正确|一致|符合|[0-9] *\//)
+    wrapper.unmount()
+  })
+
+  it('separates question focus, source, conditions and risks without rendering untrusted markup', async () => {
+    const { request, wrapper } = subject()
+    request.mockResolvedValueOnce({
+      ...analysis,
+      points: [{ ...analysis.points[0], risks: ['context', 'role'], context: {
+        ...context, focus: 'cause', source: 'Lucy read <em>a book</em> after school because it rained.',
+        time: 'after school', condition: 'if it rained', cause: 'because it rained',
+      } }],
+    })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.focus').text()).toContain('解释原因')
+    expect(wrapper.get('.quote').text()).toContain('Lucy read <em>a book</em>')
+    expect(wrapper.find('em').exists()).toBe(false)
+    expect(wrapper.findAll('dd').slice(-3).map(el => el.text())).toEqual(['after school', 'if it rained', 'because it rained'])
+    expect(wrapper.get('.alert').text()).toContain('结合题干核对关系、时序和条件')
+    expect(wrapper.get('.alert').text()).toContain('核对动作的发出者和承受者')
+    expect(wrapper.find('.reason').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('flags a missing passage instead of presenting a rubric phrase as located source text', async () => {
+    const { request, wrapper } = subject()
+    request.mockResolvedValueOnce({
+      ...analysis,
+      points: [{ ...analysis.points[0], context: { ...context, source: null, anchor: null } }],
+    })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.alert').text()).toContain('无法定位原文句子')
+    expect(wrapper.get('.anchor').text()).toContain('Lucy read a book.')
+    expect(wrapper.find('.quote,dl,.reason').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([
+    { schema_version: 'reading-evidence-v1' },
+    { points: [{ ...analysis.points[0], context: null }] },
+    { points: [{ ...analysis.points[0], context: { ...context, focus: 'other' } }] },
+    { points: [{ ...analysis.points[0], context: { ...context, action: undefined } }] },
+  ])('requires a supported schema and all context keys for evidence', async malformed => {
+    const { request, wrapper } = subject()
+    request.mockResolvedValueOnce({ ...analysis, ...malformed })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toContain('人工复核')
+    expect(wrapper.text()).not.toContain('Lucy')
+    expect(wrapper.get('button').text()).toContain('重试分析')
     wrapper.unmount()
   })
 

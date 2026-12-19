@@ -13,6 +13,7 @@ from ..models import ReviewAction, ReviewReason, ReviewTask, Role
 from ..services.grader import HttpGraderClient
 from ..services.reading_assistance import (
     ReadingAssistance,
+    has_reading_material,
     is_open_reading_task,
     reading_assistance,
     sources_allow_assistance,
@@ -131,7 +132,7 @@ def get_review_task_route(
     response.headers["Cache-Control"] = "private, no-store"
     task = _teacher_task(session, principal, task_id)
     run = task.grading_run
-    version = task.attempt_answer.assignment_item.question_version
+    version = run.question_version
     return {
         "prompt": version.prompt,
         "reading_material": version.reading_material,
@@ -144,6 +145,7 @@ def get_review_task_route(
             settings.reading_assist_enabled
             and is_open_reading_task(task)
             and _processing_allowed(session, task)
+            and has_reading_material(task)
         ),
         "rule_snapshot": run.rule_snapshot_json,
         "grading": {
@@ -201,6 +203,8 @@ def reading_assistance_route(
 
     run = authorized_task().grading_run
     run_id, rule, answer = run.id, run.rule_snapshot_json, run.answer_snapshot_json
+    question = run.question_version
+    question_version_id, prompt, material = question.id, question.prompt, question.reading_material
     # Do not hold a connection while the model runs. Recheck permissions and task
     # state in a fresh transaction before serving potentially stale advice.
     session.rollback()
@@ -211,11 +215,21 @@ def reading_assistance_route(
             version=body.version,
             rule=rule,
             answer=answer,
+            prompt=prompt,
+            reading_material=material,
         )
     except Exception:
         # Validation and transport errors can include model output or student text.
         raise HTTPException(status_code=503, detail="reading assistance unavailable") from None
-    if authorized_task().grading_run_id != run_id:
+    current = authorized_task().grading_run
+    if (
+        current.id != run_id
+        or current.question_version_id != question_version_id
+        or current.question_version.prompt != prompt
+        or current.question_version.reading_material != material
+        or current.rule_snapshot_json != rule
+        or current.answer_snapshot_json != answer
+    ):
         raise HTTPException(status_code=409, detail="review task changed")
     return result
 

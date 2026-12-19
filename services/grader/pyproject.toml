@@ -16,6 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+reading-context = ["spacy==3.8.21"]
 dev = [
   "pytest>=8.4,<10",
   "ruff==0.16.0",

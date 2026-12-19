@@ -16,11 +16,14 @@ test('reading assistance is opt-in, flags uncertainty and keeps the teacher deci
   await page.route('**/api/core/v1/review-tasks', route => route.fulfill({ json: { review_tasks: [task] } }))
   const detail = {
     ...task, status: 'open', version: 4, reading_assist_available: true,
-    reading_material: 'The library opened at nine. Mia borrowed two books and Leo borrowed five.',
+    reading_material: 'Mia borrowed two books on Monday. Leo borrowed five books on Tuesday.',
     prompt: 'How many books did Mia and Leo each borrow?',
     grading: { score: 0, max_score: 1 }, answer: { text: 'Mia got two books. Leo borrowed four.' },
   }
   await page.route('**/api/core/v1/review-tasks/task-one', route => route.fulfill({ json: detail }))
+  const context = {
+    focus: 'quantity', action: 'borrowed', condition: null, cause: null,
+  }
   let analyses = 0
   await page.route('**/api/core/v1/review-tasks/task-one/reading-assistance', route => {
     analyses++
@@ -28,10 +31,18 @@ test('reading assistance is opt-in, flags uncertainty and keeps the teacher deci
     expect(route.request().headers()['x-csrf-token']).toBeTruthy()
     expect(route.request().postDataJSON()).toEqual({ version: 4 })
     return route.fulfill({ json: {
-      task_id: task.id, version: 4, requires_review: true, model: 'cross-encoder/nli-deberta-v3-small',
+      schema_version: 'reading-evidence-v2', task_id: task.id, version: 4, requires_review: true, model: 'cross-encoder/nli-deberta-v3-small',
       points: [
-        { code: 'a', subject: 'Mia', evidence: 'Mia borrowed two books', reason: 'supported_paraphrase', risks: [] },
-        { code: 'b', subject: 'Leo', evidence: 'Leo borrowed five', reason: 'needs_check', risks: ['quantity'] },
+        {
+          code: 'a', subject: 'Mia', evidence: 'two books', reason: 'supported_paraphrase', risks: [],
+          context: { ...context, source: 'Mia borrowed two books on Monday.', anchor: 'two books',
+            subject: 'Mia', object: 'two books', time: 'on Monday' },
+        },
+        {
+          code: 'b', subject: 'Leo', evidence: 'five books', reason: 'needs_check', risks: ['quantity'],
+          context: { ...context, source: 'Leo borrowed five books on Tuesday.', anchor: 'five books',
+            subject: 'Leo', object: 'five books', time: 'on Tuesday' },
+        },
       ],
     } })
   })
@@ -44,6 +55,9 @@ test('reading assistance is opt-in, flags uncertainty and keeps the teacher deci
   expect(analyses).toBe(0)
   await page.getByRole('button', { name: '分析阅读答案' }).click()
   const assist = page.getByRole('region', { name: '阅读复核辅助' })
+  await expect(assist).toContainText('题目要求 · 说明数量和单位')
+  await expect(assist.locator('.quote').last()).toContainText('Leo borrowed five books on Tuesday.')
+  await expect(assist.locator('li').last().locator('dd')).toHaveText(['Leo', 'borrowed', 'five books', 'on Tuesday'])
   await expect(assist).toContainText('核对数量和单位')
   await expect(assist).toContainText('找到相近表达，请逐项核实')
   await expect(assist).toContainText('时间条件和事实归属')
