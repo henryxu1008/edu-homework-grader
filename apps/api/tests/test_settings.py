@@ -67,7 +67,11 @@ def test_realm_allows_only_administrators_to_manage_student_identity_attributes(
 ) -> None:
     realm = json.loads(Path(realm_path).read_text(encoding="utf-8"))
 
-    profile = realm["userProfile"]
+    assert "userProfile" not in realm
+    (provider,) = realm["components"]["org.keycloak.userprofile.UserProfileProvider"]
+    assert provider["providerId"] == "declarative-user-profile"
+    (encoded_profile,) = provider["config"]["kc.user.profile.config"]
+    profile = json.loads(encoded_profile)
     assert profile["unmanagedAttributePolicy"] == "ADMIN_VIEW"
     school_id = next(
         attribute for attribute in profile["attributes"] if attribute["name"] == "school_id"
