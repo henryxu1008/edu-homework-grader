@@ -61,6 +61,8 @@ python services/grader/scripts/evaluate_reading_nli.py cases.json /weights compa
 
 ## 教师复核辅助
 
+如需对照原文和学生作答逐项复核，请参阅[本地语义复核与合成盲测](reading-semantic-review.md)。
+
 ### 隔离环境安装
 
 `reading-evidence-v2` 需要已安装的 Grader 开发环境、本地 DeBERTa 和固定的英文句法管线。可在隔离的 Python 3.13 环境、仓库根目录执行以下命令。英文模型来自 [spaCy 官方模型发布页](https://github.com/explosion/spacy-models/releases/tag/en_core_web_sm-3.8.0)。

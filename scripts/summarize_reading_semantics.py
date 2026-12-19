@@ -1,0 +1,169 @@
+"""Offline audit of one-response-at-a-time semantic review attempts and their fallbacks."""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+from statistics import median, quantiles
+
+from edu_grader.semantic_review import Findings, content_for, reconcile
+from edu_grader_api.services.reading_assistance import reading_assistance
+from verify_reading_semantics import MODEL, SEALED, payload, read_cases
+
+
+class Replay:
+    def __init__(self, evidence):
+        self.evidence = evidence
+
+    def reading_assistance(self, *args, **kwargs):
+        return self.evidence.model_dump()
+
+
+def checked(req, evidence):
+    """Run the real Core validator instead of accepting model-provided quotations."""
+    return reading_assistance(
+        Replay(evidence),
+        task_id="synthetic",
+        version=1,
+        rule=req.rule.model_dump(),
+        answer={"format": "text-v1", "text": req.text},
+        prompt=req.prompt,
+        reading_material=req.reading_material,
+    )
+
+
+def matches(evidence):
+    return [i for i, p in enumerate(evidence.points) if not p.risks]
+
+
+def expected_points(answer, count):
+    if answer["score"] == 0:
+        return []
+    if answer["score"] == 1:
+        return list(range(count))
+    if count != 2 or answer["score"] != 0.5 or answer["supported_index"] not in (0, 1):
+        raise ValueError("Unscorable synthetic answer")
+    return [answer["supported_index"]]
+
+
+def metrics(rows, key):
+    def count(kind):
+        items = [r for r in rows if r["kind"] == kind]
+        return sum(r[key] == r["expected"] for r in items)
+
+    return {
+        "exact": sum(r[key] == r["expected"] for r in rows),
+        "missed_zero": sum(not r["expected"] and bool(r[key]) for r in rows),
+        "missed_relation": sum(r["kind"] == "relation" and bool(r[key]) for r in rows),
+        "no_decision": sum(r[key] is None for r in rows),
+        "standard": count("standard"),
+        "paraphrase": count("paraphrase"),
+        "partial": count("partial"),
+        "recovered": sum(r[key] == r["expected"] != r["baseline"] for r in rows),
+        "regressions": sum(r[key] != r["expected"] == r["baseline"] for r in rows),
+    }
+
+
+def summarize(fixture: Path, baseline: Path, local: Path, official: Path):
+    cases = read_cases(fixture, baseline)
+    labels = [
+        (item, ans)
+        for item in json.loads(fixture.read_bytes())
+        for ans in item["responses"]
+    ]
+    timing = {
+        "local": [],
+        "official": [],
+        "baseline": [r["seconds"] for r in json.loads(baseline.read_bytes())["rows"]],
+    }
+    states = {"local": Counter(), "official": Counter()}
+    tokens = Counter()
+    rows = []
+    for index, ((req, old), (item, a)) in enumerate(zip(cases, labels, strict=True)):
+        checked(req, old)
+        row = {
+            "id": item["id"],
+            "kind": a["kind"],
+            "expected": expected_points(a, len(old.points)),
+            "baseline": matches(old),
+            "index": index,
+            "question": req.prompt,
+            "answer": req.text,
+            "material": req.reading_material,
+            "v2_risks": [p.risks for p in old.points],
+        }
+        for provider, folder, model in (
+            ("official", official, MODEL),
+            ("local", local, "reading-review"),
+        ):
+            raw, hybrid = provider, provider + "_hybrid"
+            row[raw] = None
+            row[hybrid] = row["baseline"]
+            try:
+                content = content_for(req, old)
+            except ValueError:
+                row[provider + "_state"] = "unavailable_reference"
+                states[provider]["unavailable_reference"] += 1
+                continue
+            entry = json.loads((folder / f"{index:03d}.json").read_bytes())
+            key = hashlib.sha256(
+                json.dumps([model, payload(content)], sort_keys=True).encode()
+            ).hexdigest()
+            if entry["key"] != key or entry["model"] != model:
+                raise ValueError("Wrong prediction identity")
+            row[provider + "_state"] = entry["state"]
+            states[provider][entry["state"]] += 1
+            timing[provider].append(entry["seconds"])
+            if provider == "official":
+                tokens.update(entry.get("usage", {}))
+            if entry["state"] != "ok":
+                continue
+            revised = reconcile(req, old, Findings.model_validate(entry["findings"]))
+            if revised.model_dump() != entry["evidence"]:
+                raise ValueError("Evidence did not replay")
+            validated = checked(req, revised)
+            row[provider + "_points"] = [p.model_dump() for p in validated.points]
+            row[raw] = [
+                i
+                for i, p in enumerate(validated.points)
+                if p.semantic.status == "supported"
+            ]
+            row[hybrid] = matches(validated)
+        rows.append(row)
+    latency = {
+        k: dict(
+            median=round(median(v), 3),
+            p95=round(quantiles(v, n=20, method="inclusive")[-1], 3),
+        )
+        for k, v in timing.items()
+    }
+    return {
+        "input_sha256": SEALED,
+        "rows": rows,
+        "timing": latency,
+        "states": states,
+        "tokens": tokens,
+        "metrics": {
+            k: metrics(rows, k)
+            for k in (
+                "baseline",
+                "official",
+                "official_hybrid",
+                "local",
+                "local_hybrid",
+            )
+        },
+    }
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    for field in ("fixture", "baseline", "local", "official", "output"):
+        cli.add_argument(field, type=Path)
+    args = cli.parse_args()
+    result = summarize(args.fixture, args.baseline, args.local, args.official)
+    args.output.write_text(json.dumps(result, ensure_ascii=False), encoding="utf8")
+    print(json.dumps({k: v for k, v in result.items() if k != "rows"}, indent=2))
