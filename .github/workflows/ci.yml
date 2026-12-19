@@ -186,6 +186,7 @@ jobs:
         if: needs.changes.outputs.non_docs == 'true'
         env:
           LIVE_GRADER_INTEGRATION: "1"
+          LIVE_GRADER_DEPENDENCIES: "1"
           GRADER_BASE_URL: http://localhost:8010
         run: python -m pytest apps/api/tests/test_live_grader_integration.py -q
       - name: Collect Grader logs
