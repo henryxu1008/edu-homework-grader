@@ -250,8 +250,10 @@ def _sequence_conflict(question: Doc, answer: Doc | Span, verb: Token | None) ->
 _LIMITS = re.compile(
     r"\b(?:at (?:least|most)|(?:less|more|fewer) than|under|over|nearly|almost|no more than)\b"
 )
-_REVERSE_CAUSE = re.compile(
-    r"\b(?:caused?|led to|resulted in|made|was the reason|as a result|therefore|only after)\b"
+_CAUSAL_LINK = re.compile(
+    r"\b(?:(?P<reason>as\s+a\s+result\s+of|caused\s+by|resulted\s+from)"
+    r"|caused?|led to|resulted in|made|was the reason|as a result|therefore|only after)\b",
+    re.IGNORECASE,
 )
 _SPATIAL = (
     ("across", "same side"),
@@ -308,10 +310,15 @@ def _possible_reversal(
             t.dep_ == "neg" for t in question
         ):
             return True
-        # Match the original string so the regex positions and token indices
-        # share the same coordinate system, even around apostrophes.
-        for link in _REVERSE_CAUSE.finditer(answer.text.lower()):
-            if any(t.lemma_ in effect or t.dep_ == "csubj" for t in answer if t.idx < link.start()):
+        for link in _CAUSAL_LINK.finditer(answer.text):
+            if link["reason"]:
+                # In "X as a result of Y" only the complement of "of"
+                # expresses the cause, even when it precedes X.
+                marker = answer.char_span(*link.span(), alignment_mode="expand")
+                if marker and any(t.lemma_ in effect for t in marker[-1].subtree):
+                    return True
+            elif any(t.lemma_ in effect for t in answer if t.idx < link.start()):
+                # "X caused Y" and "X. As a result, Y" put the cause first.
                 return True
         if "only after" in stated and "only after" not in original:
             return True

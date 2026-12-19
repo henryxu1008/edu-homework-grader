@@ -249,3 +249,23 @@ def test_reciprocal_actions_align_coordinated_source_and_question_clauses(parser
     swapped = req.model_copy(update={"text": material.replace("Leo gave Mia", "Mia gave Leo")})
     first, second = parser.extract(swapped)
     assert not first.risks and "role" in second.risks
+
+
+@pytest.mark.parametrize(
+    "answer, reversed_cause",
+    [
+        ("The band stopped playing as a result of the bell rope snapping.", False),
+        ("As a result of the bell rope snapping, the band stopped playing.", False),
+        ("The bell rope snapped. As a result, the band stopped playing.", False),
+        ("The bell rope snapped as a result of the band stopping.", True),
+        ("As a result of the band stopping, the bell rope snapped.", True),
+        ("The band stopped playing. As a result, the bell rope snapped.", True),
+        ("The bell rope snapping caused the band to stop playing.", False),
+        ("The bell rope snapping was caused by the band stopping.", True),
+    ],
+)
+def test_causal_connector_direction(parser, answer, reversed_cause):
+    material = "The band stopped playing as a result of the bell rope snapping."
+    rule = rubric(("", "the bell rope snapping", "the bell rope snapped"))
+    req = request(material, "Why did the band stop playing?", answer, rule)
+    assert ("context" in parser.extract(req)[0].risks) is reversed_cause
