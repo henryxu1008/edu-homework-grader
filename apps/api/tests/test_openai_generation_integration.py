@@ -33,6 +33,10 @@ def test_openai_responses_provider_returns_active_contract_representative_batch(
         ),
     )
 
+    check_representative_batch(provider)
+
+
+def check_representative_batch(provider: OpenAIResponsesProvider) -> None:
     result = provider.generate(
         GenerationRequest(
             objective_revision_id=uuid4(),
