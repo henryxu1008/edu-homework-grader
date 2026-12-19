@@ -1,5 +1,6 @@
 """Teacher-only E4 assistance is transient and cannot mutate grading state."""
 
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 from unittest.mock import Mock
 
@@ -9,6 +10,7 @@ from sqlalchemy import func, select
 
 from edu_grader_api.models import (
     AuditLog,
+    ExternalContentReference,
     GradingRun,
     PrivacyRequest,
     PrivacyRequestStatus,
@@ -19,6 +21,7 @@ from edu_grader_api.models import (
     StudentGuardianConsent,
     User,
 )
+from edu_grader_api.services import reading_assistance
 from edu_grader_api.services.assignments import get_student_assignment, save_answer, submit_attempt
 from edu_grader_api.services.questions import GradeResult
 from edu_grader_api.settings import settings
@@ -328,3 +331,83 @@ def test_revoke_stale_evidence_after_inference(client, session, task, upstream, 
 
     upstream.side_effect = changed
     assert _assist(client, task).status_code == (409 if change == "version" else 403)
+
+
+def _source(task, **overrides):
+    defaults = dict(
+        question_version_id=task.grading_run.question_version_id,
+        tenant_scope_id=task.attempt_answer.attempt.tenant_id,
+        provider="licensed",
+        external_id=str(uuid4()),
+        source_version="v1",
+        content_hash="a" * 64,
+        license_code="private",
+        license_snapshot_json={"private": "provider terms"},
+        allow_persist=True,
+        allow_student_display=True,
+        allow_ai_processing=True,
+        allow_redistribution=False,
+    )
+    return ExternalContentReference(**(defaults | overrides))
+
+
+NOW = datetime(2026, 7, 15, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "restriction",
+    [
+        {"allow_ai_processing": False},
+        {"tenant_scope_id": uuid4()},
+        {"contract_expires_at": NOW},
+        {"contract_expires_at": NOW - timedelta(seconds=1)},
+    ],
+)
+def test_any_restricted_source_disables_analysis_but_not_manual_review(
+    session, client, task, upstream, monkeypatch, restriction
+):
+    monkeypatch.setattr(reading_assistance, "utc_now", lambda: NOW)
+    session.add_all([_source(task), _source(task, **restriction)])
+    session.commit()
+    detail = _detail(client, task)
+    assert detail["reading_assist_available"] is False
+    assert detail["answer"] == ANSWER and detail["status"] == "open"
+    response = _assist(client, task)
+    assert response.status_code == 403
+    assert response.json() == {"detail": "data processing restricted"}
+    upstream.assert_not_called()
+
+
+def test_valid_source_rights_do_not_disclose_license_details(
+    session, client, task, upstream, monkeypatch
+):
+    monkeypatch.setattr(reading_assistance, "utc_now", lambda: NOW)
+    session.add_all([_source(task), _source(task, contract_expires_at=NOW + timedelta(seconds=1))])
+    session.commit()
+    assert _detail(client, task)["reading_assist_available"] is True
+    response = _assist(client, task)
+    assert response.status_code == 200 and "provider terms" not in response.text
+    assert upstream.call_args.kwargs["json"] == {"rule": RULE, "text": ANSWER["text"]}
+
+
+@pytest.mark.parametrize("change", ["expired", "revoked"])
+def test_source_rechecked_after_inference(session, client, task, upstream, monkeypatch, change):
+    monkeypatch.setattr(reading_assistance, "utc_now", lambda: NOW)
+    deadline = NOW + timedelta(seconds=5)
+    source = _source(task, contract_expires_at=deadline)
+    session.add(source)
+    session.commit()
+    assert _detail(client, task)["reading_assist_available"] is True
+
+    def changed(*args, **kwargs):
+        if change == "expired":
+            monkeypatch.setattr(reading_assistance, "utc_now", lambda: deadline)
+        else:
+            source.allow_ai_processing = False
+            session.commit()
+        return upstream.return_value
+
+    upstream.side_effect = changed
+    assert _assist(client, task).status_code == 403
+    upstream.assert_called_once()
+    assert _detail(client, task)["reading_assist_available"] is False

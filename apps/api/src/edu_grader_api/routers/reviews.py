@@ -15,6 +15,7 @@ from ..services.reading_assistance import (
     ReadingAssistance,
     is_open_reading_task,
     reading_assistance,
+    sources_allow_assistance,
 )
 from ..services.reviews import (
     ReviewAccessError,
@@ -114,6 +115,12 @@ def _teacher_task(session: Session, principal: CurrentPrincipal, task_id: UUID) 
         ) from None
 
 
+def _processing_allowed(session: Session, task: ReviewTask) -> bool:
+    return not student_processing_restriction(
+        session, task.attempt_answer.attempt.student_id
+    ) and sources_allow_assistance(session, task)
+
+
 @router.get("/{task_id}")
 def get_review_task_route(
     task_id: UUID,
@@ -136,7 +143,7 @@ def get_review_task_route(
         "reading_assist_available": (
             settings.reading_assist_enabled
             and is_open_reading_task(task)
-            and not student_processing_restriction(session, task.attempt_answer.attempt.student_id)
+            and _processing_allowed(session, task)
         ),
         "rule_snapshot": run.rule_snapshot_json,
         "grading": {
@@ -188,7 +195,7 @@ def reading_assistance_route(
             raise HTTPException(status_code=503, detail="reading assistance unavailable")
         if task.version != body.version or not is_open_reading_task(task):
             raise HTTPException(status_code=409, detail="review task changed")
-        if student_processing_restriction(session, task.attempt_answer.attempt.student_id):
+        if not _processing_allowed(session, task):
             raise HTTPException(status_code=403, detail="data processing restricted")
         return task
 

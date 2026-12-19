@@ -3,8 +3,10 @@
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import exists, or_, select
+from sqlalchemy.orm import Session
 
-from ..models import ReviewTask, ReviewTaskStatus
+from ..models import ExternalContentReference, ReviewTask, ReviewTaskStatus, utc_now
 from .grader import HttpGraderClient
 
 
@@ -20,6 +22,20 @@ def is_open_reading_task(task: ReviewTask) -> bool:
         and run.requires_review
         and run.max_score == 1
     )
+
+
+def sources_allow_assistance(session: Session, task: ReviewTask) -> bool:
+    """Publication grants display rights only. Every cited source must permit AI use."""
+    source = ExternalContentReference
+    denied = exists().where(
+        source.question_version_id == task.grading_run.question_version_id,
+        or_(
+            source.tenant_scope_id != task.attempt_answer.attempt.tenant_id,
+            source.allow_ai_processing.is_not(True),
+            source.contract_expires_at <= utc_now(),
+        ),
+    )
+    return session.scalar(select(denied)) is False
 
 
 class _Point(BaseModel):
