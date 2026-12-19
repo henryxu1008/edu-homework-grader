@@ -48,6 +48,7 @@ describe('teacher AI generation request rendering', () => {
     vi.stubGlobal('$fetch', vi.fn())
     vi.stubGlobal('navigateTo', vi.fn())
     vi.stubGlobal('useHead', vi.fn())
+    vi.stubGlobal('useRoute', () => ({ query: {} }))
     vi.stubGlobal('crypto', { randomUUID: vi.fn(() => 'request-key') })
     mocks.fetchCurriculumProfiles.mockResolvedValue([{ code: 'cn-2022', name: '课程标准' }])
     mocks.fetchCurriculumGradeMappings.mockResolvedValue([{ internal_level: 'G5', external_label: '五年级' }])

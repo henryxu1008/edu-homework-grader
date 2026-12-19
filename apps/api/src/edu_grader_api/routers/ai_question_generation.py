@@ -47,11 +47,13 @@ from ..services.budget_aware_verification import run_budget_aware_candidate_veri
 from ..services.generation import (
     GenerationJobRequest,
     GenerationServiceError,
+    VariantSource,
     assert_generation_snapshot_prompt_current,
     cancel_generation_job,
     create_or_get_job,
     derive_generation_plan,
     generation_plan_item_for_ordinal,
+    job_variant_source,
     run_generation_job,
     snapshot_for_new_generation,
     snapshot_for_regeneration,
@@ -78,9 +80,12 @@ class CreateGenerationJobRequest(BaseModel):
     items: list[CreateGenerationPlanItemRequest] = Field(min_length=1, max_length=20)
     requested_count: int = Field(ge=1, le=20)
     teacher_constraint: str | None = Field(default=None, max_length=1_000)
+    variant_source: VariantSource | None = None
 
 
 class RegenerateDraftRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     teacher_constraint: str | None = Field(default=None, max_length=1_000)
 
 
@@ -146,6 +151,7 @@ def create_generation_job_route(
         items=derive_generation_plan(revision, body.items),
         requested_count=body.requested_count,
         teacher_constraint=body.teacher_constraint,
+        variant_source=body.variant_source,
         idempotency_key=key,
     )
     existing = _find_job_by_idempotency(session, actor=actor, idempotency_key=key)
@@ -189,16 +195,14 @@ def create_generation_job_route(
         session.commit()
     except GenerationServiceError as exc:
         session.rollback()
-        if str(exc) in {"generation_distribution_invalid", "teacher_constraint_contains_pii"}:
-            raise _api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-        raise _api_error(status.HTTP_409_CONFLICT, "generation_request_rejected") from exc
+        raise _generation_error(exc) from exc
     except ProviderFailure as exc:
         session.rollback()
         raise _api_error(status.HTTP_503_SERVICE_UNAVAILABLE, exc.code) from exc
     except HTTPException:
         session.rollback()
         raise
-    return _job_payload(job)
+    return _job_payload(job, actor=actor)
 
 
 @router.get("/jobs")
@@ -234,7 +238,7 @@ def list_generation_jobs_route(
     ).all()
     items = jobs[:limit]
     return {
-        "items": [_job_payload(job) for job in items],
+        "items": [_job_payload(job, actor=actor) for job in items],
         "next_after": str(items[-1].id) if len(jobs) > limit else None,
     }
 
@@ -246,7 +250,7 @@ def get_generation_job_route(
     session: Annotated[Session, Depends(get_session)],
 ) -> dict[str, object]:
     actor = _actor(session, principal)
-    return _job_payload(_authorized_job(session, job_id=job_id, actor=actor))
+    return _job_payload(_authorized_job(session, job_id=job_id, actor=actor), actor=actor)
 
 
 @router.get("/jobs/{job_id}/questions")
@@ -259,7 +263,11 @@ def list_generated_questions_route(
 ) -> dict[str, object]:
     actor = _actor(session, principal)
     job = _authorized_job(session, job_id=job_id, actor=actor)
-    statement = select(GeneratedQuestionDraft).where(GeneratedQuestionDraft.job_id == job.id)
+    statement = (
+        select(GeneratedQuestionDraft)
+        .options(selectinload(GeneratedQuestionDraft.current_revision))
+        .where(GeneratedQuestionDraft.job_id == job.id)
+    )
     if after is not None:
         after_draft = session.get(GeneratedQuestionDraft, after)
         if after_draft is None or after_draft.job_id != job.id:
@@ -269,8 +277,25 @@ def list_generated_questions_route(
         statement.order_by(GeneratedQuestionDraft.ordinal).limit(limit + 1)
     ).all()
     items = drafts[:limit]
+    accepted_versions: dict[UUID, UUID] = {}
+    accepted = [draft.current_revision_id for draft in items if draft.teacher_state == "accepted"]
+    if accepted and job.teacher_user_id == actor.id:
+        decision = GeneratedQuestionReviewDecision
+        accepted_versions = dict(
+            session.execute(
+                select(decision.draft_revision_id, decision.accepted_question_version_id).where(
+                    decision.draft_revision_id.in_(accepted),
+                    decision.actor_user_id == actor.id,
+                    decision.action == "accept",
+                    decision.accepted_question_version_id.is_not(None),
+                )
+            ).all()
+        )
     return {
-        "items": [_draft_payload(draft) for draft in items],
+        "items": [
+            _draft_payload(draft, accepted_versions.get(draft.current_revision_id))
+            for draft in items
+        ],
         "next_after": str(items[-1].id) if len(drafts) > limit else None,
     }
 
@@ -362,7 +387,7 @@ def cancel_generation_job_route(
     except GenerationServiceError as exc:
         session.rollback()
         raise _api_error(status.HTTP_409_CONFLICT, "generation_cancel_rejected") from exc
-    return _job_payload(job)
+    return _job_payload(job, actor=actor)
 
 
 @draft_router.post("/{draft_id}/regenerate", status_code=status.HTTP_201_CREATED)
@@ -379,6 +404,7 @@ def regenerate_draft_route(
     original = draft.job
     try:
         source_item = generation_plan_item_for_ordinal(original, draft.ordinal)
+        variant_source = job_variant_source(original)
     except GenerationServiceError:
         raise _api_error(status.HTTP_409_CONFLICT, "generation_draft_invalid")
     request = GenerationJobRequest(
@@ -387,6 +413,7 @@ def regenerate_draft_route(
         requested_count=1,
         idempotency_key=key,
         teacher_constraint=body.teacher_constraint,
+        variant_source=variant_source,
     )
     existing = _find_job_by_idempotency(session, actor=actor, idempotency_key=key)
     try:
@@ -427,16 +454,14 @@ def regenerate_draft_route(
         session.commit()
     except GenerationServiceError as exc:
         session.rollback()
-        if str(exc) == "teacher_constraint_contains_pii":
-            raise _api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-        raise _api_error(status.HTTP_409_CONFLICT, "generation_request_rejected") from exc
+        raise _generation_error(exc) from exc
     except ProviderFailure as exc:
         session.rollback()
         raise _api_error(status.HTTP_503_SERVICE_UNAVAILABLE, exc.code) from exc
     except HTTPException:
         session.rollback()
         raise
-    return _job_payload(job)
+    return _job_payload(job, actor=actor)
 
 
 @draft_router.post("/{draft_id}/revisions", status_code=status.HTTP_201_CREATED)
@@ -916,8 +941,8 @@ def _utc_today() -> date:
     return datetime.now(UTC).date()
 
 
-def _job_payload(job: GenerationJob) -> dict[str, object]:
-    return {
+def _job_payload(job: GenerationJob, *, actor: User) -> dict[str, object]:
+    payload: dict[str, object] = {
         "id": str(job.id),
         "subject": job.subject,
         "status": job.status.value,
@@ -931,6 +956,11 @@ def _job_payload(job: GenerationJob) -> dict[str, object]:
         "started_at": job.started_at.isoformat() if job.started_at else None,
         "finished_at": job.finished_at.isoformat() if job.finished_at else None,
     }
+    if job.teacher_user_id == actor.id:
+        source = job_variant_source(job)
+        if source is not None:
+            payload["variant_source"] = source.model_dump(mode="json")
+    return payload
 
 
 _CANDIDATE_REJECTION_CODES = frozenset(
@@ -940,6 +970,7 @@ _CANDIDATE_REJECTION_CODES = frozenset(
         "difficulty_out_of_tolerance",
         "policy_rule_invalid",
         "unexpected_candidate_ordinal",
+        "variant_source_duplicate",
     }
 )
 
@@ -991,9 +1022,11 @@ def _job_failure_details(job: GenerationJob) -> list[dict[str, str]]:
     return details
 
 
-def _draft_payload(draft: GeneratedQuestionDraft) -> dict[str, object]:
+def _draft_payload(
+    draft: GeneratedQuestionDraft, accepted_question_version_id: UUID | None = None
+) -> dict[str, object]:
     revision = draft.current_revision
-    return {
+    payload: dict[str, object] = {
         "id": str(draft.id),
         "ordinal": draft.ordinal,
         "teacher_state": draft.teacher_state,
@@ -1001,6 +1034,9 @@ def _draft_payload(draft: GeneratedQuestionDraft) -> dict[str, object]:
         "revision_number": revision.revision_number,
         "validation_errors": draft.validation_errors_json or [],
     }
+    if accepted_question_version_id is not None:
+        payload["accepted_question_version_id"] = str(accepted_question_version_id)
+    return payload
 
 
 def _revision_payload(
@@ -1034,6 +1070,22 @@ def _public_validation_run_payload(run: GenerationValidationRun) -> dict[str, ob
     from .ai_question_validation import _run_payload
 
     return _run_payload(run)
+
+
+def _generation_error(exc: GenerationServiceError) -> HTTPException:
+    code = str(exc)
+    if code == "variant_source_not_found":
+        return _api_error(status.HTTP_404_NOT_FOUND, code)
+    if code == "variant_source_not_eligible":
+        return _api_error(status.HTTP_409_CONFLICT, code)
+    if code in {
+        "generation_distribution_invalid",
+        "teacher_constraint_contains_pii",
+        "variant_source_incompatible",
+        "variant_source_unsafe",
+    }:
+        return _api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, code)
+    return _api_error(status.HTTP_409_CONFLICT, "generation_request_rejected")
 
 
 def _review_error(exc: Exception) -> HTTPException:

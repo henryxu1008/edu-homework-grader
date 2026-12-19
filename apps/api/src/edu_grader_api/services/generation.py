@@ -19,6 +19,7 @@ from edu_generator.contracts import (
 )
 from edu_generator.prompt_templates import PromptTemplate, resolve_prompt_template
 from edu_generator.providers import GenerationProvider
+from edu_generator.variants import variant_constraint
 from edu_grader_processor_policy import (
     ProcessorPolicyError,
     assert_deidentified_payload,
@@ -29,6 +30,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import (
+    AssignmentStatus,
+    CurriculumActivityType,
     CurriculumObjectiveRevision,
     CurriculumProfileStatus,
     CurriculumRevisionStatus,
@@ -37,6 +40,8 @@ from ..models import (
     GenerationAttempt,
     GenerationJob,
     GenerationJobStatus,
+    Question,
+    QuestionVersion,
     Role,
     User,
     utc_now,
@@ -51,6 +56,8 @@ from ..services.generation_governance import (
     assert_generation_configured_components_allowed,
     assert_generation_pipeline_allowed,
 )
+from .assignment_results import teacher_assignment_results
+from .assignments import SUBJECT_QUESTION_TYPES, AssignmentAccessError, get_teacher_assignment
 from .question_fingerprints import fingerprint_prompt
 
 
@@ -75,6 +82,24 @@ class _GenerationPlanSourceItem(Protocol):
     difficulty_band: Literal["foundation", "standard", "stretch"]
 
 
+class VariantSource(BaseModel):
+    """Local references only. The generator never receives this object."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    assignment_id: UUID
+    assignment_item_id: UUID
+
+
+def job_variant_source(job: GenerationJob) -> VariantSource | None:
+    if "variant_source" not in job.distribution_json:
+        return None
+    try:
+        return VariantSource.model_validate(job.distribution_json["variant_source"])
+    except ValidationError as exc:
+        raise GenerationServiceError("variant_source_not_found") from exc
+
+
 class GenerationJobRequest(BaseModel):
     """Bounded, de-identified teacher request for candidate generation."""
 
@@ -85,6 +110,7 @@ class GenerationJobRequest(BaseModel):
     requested_count: int = Field(ge=1, le=20)
     idempotency_key: str = Field(min_length=1, max_length=128)
     teacher_constraint: str | None = Field(default=None, max_length=1_000)
+    variant_source: VariantSource | None = None
 
     def model_post_init(self, __context: object, /) -> None:
         try:
@@ -150,6 +176,8 @@ def create_or_get_job(
 
     if actor.role not in {Role.TEACHER, Role.ADMIN}:
         raise GenerationServiceError("only teachers and administrators can generate candidates")
+    if request.variant_source is not None and actor.role is not Role.TEACHER:
+        raise GenerationServiceError("variant_source_not_found")
     request_digest = _request_digest(request)
     existing = session.scalar(
         select(GenerationJob).where(
@@ -158,7 +186,7 @@ def create_or_get_job(
         )
     )
     if existing is not None:
-        if existing.request_digest != request_digest:
+        if existing.teacher_user_id != actor.id or existing.request_digest != request_digest:
             raise GenerationServiceError("idempotency key belongs to another generation request")
         return existing
 
@@ -172,7 +200,13 @@ def create_or_get_job(
     ):
         raise GenerationServiceError("curriculum objective revision must be active")
     question_types = [item.question_type for item in request.items]
-    if not set(question_types).issubset(set(revision.allowed_question_types)):
+    allowed_by_objective = set(question_types).issubset(revision.allowed_question_types)
+    if request.variant_source is not None and (
+        revision.activity_type is not CurriculumActivityType.SCORED_QUESTION
+        or not allowed_by_objective
+    ):
+        raise GenerationServiceError("variant_source_incompatible")
+    if not allowed_by_objective:
         raise GenerationServiceError("requested question types are not allowed by the objective")
     if len(request.items) != request.requested_count:
         raise GenerationServiceError("generation_distribution_invalid")
@@ -201,9 +235,9 @@ def create_or_get_job(
         curriculum_objective_revision_id=revision.id,
         grade=active_snapshot.grade,
         subject=active_snapshot.subject,
-        distribution_json={
-            "items": [item.model_dump(mode="json") for item in request.items],
-        },
+        distribution_json=request.model_dump(
+            mode="json", include={"items", "variant_source"}, exclude_none=True
+        ),
         requested_count=request.requested_count,
         status=GenerationJobStatus.QUEUED,
         idempotency_key=request.idempotency_key,
@@ -324,6 +358,7 @@ def run_generation_job(
         return job
 
     request = _provider_request(session, job, teacher_constraint=teacher_constraint)
+    source_prompt = request.avoid_prompts[0] if request.variant else None
     try:
         template = assert_generation_snapshot_prompt_current(
             GenerationJobSnapshot.from_job(job), request.items
@@ -389,7 +424,11 @@ def run_generation_job(
         _finish_attempt(attempt, status="succeeded", failure_code=None, started_at=started_at)
         job.status = GenerationJobStatus.VALIDATING
         generated, candidate_rejections = _persist_valid_candidates(
-            session, job=job, attempt=attempt, candidates=result.candidates
+            session,
+            job=job,
+            attempt=attempt,
+            candidates=result.candidates,
+            source_prompt=source_prompt,
         )
         attempt.response_summary = {
             "candidate_count": len(result.candidates),
@@ -426,6 +465,58 @@ def cancel_generation_job(session: Session, *, job: GenerationJob) -> Generation
     return job
 
 
+def _eligible_variant_prompt(
+    session: Session,
+    *,
+    job: GenerationJob,
+    source: VariantSource,
+    revision: CurriculumObjectiveRevision,
+    items: list[GenerationPlanItem],
+) -> str:
+    actor = session.get(User, job.teacher_user_id)
+    if actor is None or actor.role is not Role.TEACHER or actor.tenant_id != job.tenant_id:
+        raise GenerationServiceError("variant_source_not_found")
+    try:
+        assignment = get_teacher_assignment(
+            session,
+            tenant_id=job.tenant_id,
+            teacher_id=actor.id,
+            assignment_id=source.assignment_id,
+        )
+    except AssignmentAccessError as exc:
+        raise GenerationServiceError("variant_source_not_found") from exc
+    if assignment.status is not AssignmentStatus.PUBLISHED:
+        raise GenerationServiceError("variant_source_not_found")
+    results = teacher_assignment_results(session, assignment)
+    item = next(
+        (row for row in results.items if row.assignment_item_id == source.assignment_item_id),
+        None,
+    )
+    if item is None or not session.scalar(
+        select(Question.id)
+        .join(QuestionVersion, QuestionVersion.question_id == Question.id)
+        .where(QuestionVersion.id == item.question_version_id, Question.tenant_id == job.tenant_id)
+    ):
+        raise GenerationServiceError("variant_source_not_found")
+    if not item.incorrect_count:
+        raise GenerationServiceError("variant_source_not_eligible")
+    if (
+        item.question_type not in {"M1", "M2", "E1", "E4"}
+        or any(plan.question_type != item.question_type for plan in items)
+        or item.question_type not in SUBJECT_QUESTION_TYPES.get(assignment.subject, ())
+        or revision.objective.subject.strip().casefold() != assignment.subject
+    ):
+        raise GenerationServiceError("variant_source_incompatible")
+    prompt = item.prompt.strip()
+    if not prompt or len(prompt) > _AVOID_PROMPT_MAX_LENGTH:
+        raise GenerationServiceError("variant_source_unsafe")
+    try:
+        assert_deidentified_text(prompt)
+    except ProcessorPolicyError as exc:
+        raise GenerationServiceError("variant_source_unsafe") from exc
+    return prompt
+
+
 def _provider_request(
     session: Session, job: GenerationJob, *, teacher_constraint: str | None
 ) -> GenerationRequest:
@@ -438,6 +529,18 @@ def _provider_request(
     revision = session.get(CurriculumObjectiveRevision, job.curriculum_objective_revision_id)
     if revision is None:
         raise GenerationServiceError("generation job objective revision was not found")
+    source = job_variant_source(job)
+    if source is None:
+        avoid_prompts = _recent_pending_avoid_prompts(session, job=job)
+    else:
+        prompt = _eligible_variant_prompt(
+            session, job=job, source=source, revision=revision, items=items
+        )
+        try:
+            teacher_constraint = variant_constraint(items[0].question_type, teacher_constraint)
+        except ValueError as exc:
+            raise GenerationServiceError("variant_source_incompatible") from exc
+        avoid_prompts = _recent_pending_avoid_prompts(session, job=job, source_prompt=prompt)
     return GenerationRequest(
         objective_revision_id=job.curriculum_objective_revision_id,
         objective_text=revision.text,
@@ -451,12 +554,15 @@ def _provider_request(
         policy_version=job.policy_version or "unknown",
         prompt_version=job.prompt_version or "unknown",
         teacher_constraint=teacher_constraint,
-        avoid_prompts=_recent_pending_avoid_prompts(session, job=job),
+        avoid_prompts=avoid_prompts,
+        variant=source is not None,
     )
 
 
-def _recent_pending_avoid_prompts(session: Session, *, job: GenerationJob) -> list[str]:
-    current_revision_candidates = session.scalars(
+def _recent_pending_avoid_prompts(
+    session: Session, *, job: GenerationJob, source_prompt: str | None = None
+) -> list[str]:
+    query = (
         select(GeneratedQuestionDraftRevision.candidate_json)
         .join(
             GeneratedQuestionDraft,
@@ -475,7 +581,11 @@ def _recent_pending_avoid_prompts(session: Session, *, job: GenerationJob) -> li
     )
     avoid_prompts: list[str] = []
     seen_hashes: set[str] = set()
-    for candidate_json in current_revision_candidates:
+    if source_prompt:
+        query = query.where(GenerationJob.teacher_user_id == job.teacher_user_id)
+        avoid_prompts.append(source_prompt)
+        seen_hashes.add(fingerprint_prompt(source_prompt).normalized_hash)
+    for candidate_json in session.scalars(query):
         prompt = candidate_json.get("prompt") if isinstance(candidate_json, dict) else None
         if not isinstance(prompt, str):
             continue
@@ -522,10 +632,12 @@ def _persist_valid_candidates(
     job: GenerationJob,
     attempt: GenerationAttempt,
     candidates: list[GeneratedCandidate],
+    source_prompt: str | None = None,
 ) -> tuple[int, list[dict[str, int | str]]]:
     valid_count = 0
     candidate_rejections: list[dict[str, int | str]] = []
     plan_items = _generation_plan_items(job)
+    source_hash = fingerprint_prompt(source_prompt).normalized_hash if source_prompt else None
     for ordinal, candidate in enumerate(candidates, start=1):
         candidate = _canonicalize_generated_e1_candidate(candidate)
         plan_item = plan_items[ordinal - 1] if ordinal <= len(plan_items) else None
@@ -534,6 +646,8 @@ def _persist_valid_candidates(
             plan_item=plan_item,
             job=job,
         )
+        if source_hash and fingerprint_prompt(candidate.prompt).normalized_hash == source_hash:
+            rejection_code = "variant_source_duplicate"
         if rejection_code is not None:
             rejection: dict[str, int | str] = {"ordinal": ordinal, "code": rejection_code}
             if rejection_code == "policy_rule_invalid":
@@ -648,6 +762,9 @@ def _policy_error_keyword(message: str) -> str:
 
 def _request_digest(request: GenerationJobRequest) -> str:
     content = request.model_dump(mode="json", exclude={"idempotency_key"})
+    # Preserve legacy digests, including the explicit null teacher_constraint.
+    if request.variant_source is None:
+        content.pop("variant_source")
     return _content_hash(content)
 
 

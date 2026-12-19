@@ -10,6 +10,7 @@ import {
   type TeacherAiValidationRun,
 } from '../../lib/teacher-ai-review'
 import { reviewPresentation } from '../../lib/teacher-ai-review-presentation'
+import type { VariantSource } from '../../lib/teacher-ai-variant'
 import TeacherAiReviewDecision from './TeacherAiReviewDecision.vue'
 
 const props = withDefaults(defineProps<{
@@ -17,6 +18,7 @@ const props = withDefaults(defineProps<{
   validation?: TeacherAiValidationRun | null
   busy?: boolean
   acceptedQuestionVersionId?: string | null
+  variantSource?: VariantSource | null
   hasNextReviewCandidate?: boolean
 }>(), {
   validation: null,
@@ -34,6 +36,17 @@ const emit = defineEmits<{
 }>()
 
 const candidate = reactive(structuredClone(toRaw(props.draft.candidate)))
+const draftLink = computed(() => ({
+  path: '/teacher',
+  query: {
+    draft: props.acceptedQuestionVersionId,
+    ...(props.variantSource && {
+      assignment: props.variantSource.assignment_id,
+      item: props.variantSource.assignment_item_id,
+    }),
+  },
+  hash: '#questions',
+}))
 const warningConfirmed = ref(false)
 const rejectReason = ref<TeacherAiRejectReason>('incorrect_answer')
 const rejectDetail = ref('')
@@ -133,7 +146,7 @@ function regenerateCandidate() {
       <p v-if="acceptedQuestionVersionId">
         草稿编号 <code data-testid="accepted-question-version-id">{{ acceptedQuestionVersionId }}</code>
       </p>
-      <NuxtLink v-if="acceptedQuestionVersionId" class="button primary" :to="{ path: '/teacher', query: { draft: acceptedQuestionVersionId }, hash: '#questions' }">核对这道草稿题</NuxtLink>
+      <NuxtLink v-if="acceptedQuestionVersionId" class="button primary" :to="draftLink">核对这道草稿题</NuxtLink>
       <a data-testid="question-bank-link" href="/teacher#questions">前往题库工作台</a>
     </div>
     <p v-else-if="draft.teacher_state === 'rejected'" data-testid="rejected-notice" role="status">该候选题已拒绝。</p>
@@ -249,6 +262,7 @@ function regenerateCandidate() {
 
 <style scoped>
 .ai-candidate-review { display: grid; gap: 18px; }
+.ai-candidate-review [data-testid='accepted-notice'] {display:grid;gap:10px;justify-items:start;overflow-wrap:anywhere}
 .ai-candidate-review__preview, .ai-candidate-review__advanced, .ai-candidate-review__editor { padding: 20px; border: 1px solid #e1e7f0; border-radius: 16px; background: #fff; }
 .ai-candidate-review h2 { margin: 0; font-size: 1.45rem; line-height: 1.4; }
 .ai-candidate-review h3 { margin: 18px 0 8px; font-size: 1rem; }

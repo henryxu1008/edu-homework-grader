@@ -21,6 +21,7 @@ import { fetchCurrentPrincipal } from '../../lib/student-api'
 import { reviewPresentation } from '../../lib/teacher-ai-review-presentation'
 import TeacherAiCandidateReview from './TeacherAiCandidateReview.vue'
 import TeacherAiJobList from './TeacherAiJobList.vue'
+import { variantRejection } from '../../lib/teacher-ai-variant'
 
 const route = useRoute()
 const jobs = ref<TeacherAiGenerationJob[]>([])
@@ -65,6 +66,7 @@ let routeLoadGeneration = 0
 let selectionRefreshGeneration = 0
 
 const selectedJobId = computed(() => queryValue(route.query.job))
+const selectedVariantSource = computed(() => jobs.value.find(job => job.id === selectedJobId.value)?.variant_source)
 const selectedDraftId = computed(() => queryValue(route.query.draft))
 const selectedDraft = computed(() => drafts.value.find((draft) => draft.id === selectedDraftId.value) ?? null)
 const nextPendingDraft = computed(() => {
@@ -79,7 +81,7 @@ const selectedValidation = computed(() => {
 })
 const selectedAcceptedQuestionVersionId = computed(() => {
   const draft = selectedDraft.value
-  return draft ? acceptedQuestionVersionIds.value[validationKey(draft)] ?? null : null
+  return draft ? acceptedQuestionVersionIds.value[validationKey(draft)] ?? draft.accepted_question_version_id ?? null : null
 })
 const currentBatchSelected = computed(() => {
   const draftId = selectedDraftId.value
@@ -801,6 +803,8 @@ function isRevisionConflict(error: unknown): boolean {
 
 function publicErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof MissingCsrfTokenError) return '登录会话已过期，请重新登录。'
+  const variantError = variantRejection(error)
+  if (variantError) return variantError.message
   if (errorCode(error) === 'rejection_detail_required') return '选择“其他”时，请填写拒绝详情。'
   const status = errorStatus(error)
   if (status === 401 || status === 403) return '登录会话已过期，请重新登录。'
@@ -898,6 +902,7 @@ watch(selectedJobId, (jobId, previousJobId) => {
           :validation="selectedValidation"
           :busy="writeControlsDisabled"
           :accepted-question-version-id="selectedAcceptedQuestionVersionId"
+          :variant-source="selectedVariantSource"
           :has-next-review-candidate="nextPendingDraft !== null"
           @save-revision="saveRevision"
           @reject="rejectCandidate"

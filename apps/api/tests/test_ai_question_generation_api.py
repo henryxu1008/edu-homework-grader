@@ -253,6 +253,13 @@ def teacher_and_objective(session: Session) -> tuple[User, CurriculumObjectiveRe
         display_name="Teacher",
         work_email="teacher@example.test",
     )
+    revision = active_math_revision()
+    session.add_all([teacher, revision])
+    session.commit()
+    return teacher, revision
+
+
+def active_math_revision() -> CurriculumObjectiveRevision:
     profile = CurriculumProfile(
         code="pilot-math-2026",
         name="Pilot Mathematics",
@@ -280,7 +287,7 @@ def teacher_and_objective(session: Session) -> tuple[User, CurriculumObjectiveRe
         domain="number",
         status=CurriculumProfileStatus.ACTIVE,
     )
-    revision = CurriculumObjectiveRevision(
+    return CurriculumObjectiveRevision(
         objective=objective,
         revision_number=1,
         text="Use whole numbers under 100.",
@@ -291,9 +298,6 @@ def teacher_and_objective(session: Session) -> tuple[User, CurriculumObjectiveRe
         activity_type=CurriculumActivityType.SCORED_QUESTION,
         status=CurriculumRevisionStatus.ACTIVE,
     )
-    session.add_all([teacher, revision])
-    session.commit()
-    return teacher, revision
 
 
 def teacher_and_e4_objective(session: Session) -> tuple[User, CurriculumObjectiveRevision]:
@@ -1918,6 +1922,8 @@ def test_accept_api_requires_current_validation_and_replays_accepted_version(
     assert replay.json() == first.json()
     assert first.json()["action"] == "accept"
     assert first.json()["accepted_question_version_id"]
+    refreshed = fetch_only_draft(client, headers, accepted_job["id"])
+    assert refreshed["accepted_question_version_id"] == first.json()["accepted_question_version_id"]
     assert first.json()["validation_run"]["status"] == "passed"
     assert conflict.status_code == 409
     assert conflict.json()["detail"]["code"] == "idempotency_key_conflict"

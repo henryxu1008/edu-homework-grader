@@ -1,3 +1,5 @@
+import type { VariantSource } from './teacher-ai-variant'
+
 type Request = <T>(url: string, options?: {
   method?: 'POST'
   headers?: Record<string, string>
@@ -16,6 +18,7 @@ export type TeacherAiRejectReason =
 
 export interface TeacherAiGenerationJob {
   id: string
+  variant_source?: VariantSource | null
   subject?: string | null
   status: string
   requested_count?: number
@@ -70,6 +73,7 @@ export interface TeacherAiValidationRun {
 
 export interface TeacherAiDraft {
   id: string
+  accepted_question_version_id?: string | null
   ordinal: number
   teacher_state: string
   candidate: TeacherAiCandidate

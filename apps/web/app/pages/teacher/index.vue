@@ -26,6 +26,15 @@
     />
 
     <TeacherQuestionWorkspace v-if="activeModule === 'questions'">
+    <section v-if="publishedVariant" id="variant-practice" class="card wide" aria-label="变式训练">
+      <span class="tag good">变式题已发布</span>
+      <h2>{{ publishedVariant.version.title }}</h2>
+      <p>{{ publishedVariant.version.prompt }}</p>
+      <div class="actions">
+        <button class="button primary" type="button" :disabled="saving" @click="composeVariant">用此题组卷</button>
+        <NuxtLink class="button secondary" :to="variantResultsLink(publishedVariant.source)">查看原班成绩</NuxtLink>
+      </div>
+    </section>
     <section class="card wide" aria-labelledby="create-question-heading">
       <span class="tag">题库</span>
       <h2 id="create-question-heading">创建草稿题目</h2>
@@ -242,10 +251,11 @@
 </template>
 
 <script setup lang="ts">
+import { parseVariantQuery, variantResultsLink } from '../../lib/teacher-ai-variant'
 import { fetchClassResults, questionsForCopy } from '../../lib/class-results'
 import { fetchCurrentPrincipal } from '../../lib/student-api'
 import { fetchTeacherReviewTasks, createAssignment, createQuestion, createTeacherRosterClass, createTeacherRosterStudent, createTestCase, deleteAssignment, downloadTeacherActivationCodes, fetchQuestionPolicyCatalog, fetchQuestionTestCaseTemplates, fetchTeacherAssignment, fetchTeacherRosterClasses, fetchTeacherRosterStudents, fetchTeacherWorkspace, importTeacherRoster, previewQuestionTestCase, publishAssignment, publishQuestionVersion, removeTeacherRosterStudent, runQuestionTests, updateAssignment, updateTeacherRosterStudent, voidAssignment, type CreateQuestionInput, type QuestionPolicyCatalogEntry, type QuestionTestCaseTemplate, type QuestionTestRun, type TeacherAssignment, type TeacherQuestionVersion, type TeacherRosterClass, type TeacherRosterStudent } from '../../lib/teacher-api'
-import { addQuestionToComposition, availableQuestionsForSubject, compositionSummary, moveQuestion, removeQuestion, type AssignmentSubject } from '../../lib/assignment-composition'
+import { addQuestionToComposition, availableQuestionsForSubject, compositionSummary, moveQuestion, removeQuestion, variantPracticeDraft, type AssignmentSubject } from '../../lib/assignment-composition'
 import { buildEnglishQuestionRule, defaultEnglishDraft, fieldForPolicyError, type EnglishQuestionType } from '../../lib/english-question-authoring'
 import { isCurrentTestCasePreview, isTestCasePreviewSnapshotCurrent, normalizeTestCaseCategory, testAnswerDraftFromAnswer, testAnswerFingerprint, testAnswerFromDraft } from '../../lib/test-case-authoring'
 import { teacherModules, type TeacherModule } from '../../lib/teacher-workbench'
@@ -314,6 +324,12 @@ const testCase = reactive({
 const assignmentForm = reactive({ title: '', classId: '', subject: 'mathematics' as AssignmentSubject, dueAt: '', allowLate: false })
 const selectedAssignmentQuestions = ref<TeacherQuestionVersion[]>([])
 const selectedVersion = computed(() => workspace.value.questionVersions.find((version) => version.id === selectedVersionId.value))
+const publishedVariant = computed(() => {
+  const source = parseVariantQuery(route.query)
+  if (!source || source === 'invalid') return null
+  const version = workspace.value.questionVersions.find(v => v.id === route.query.draft && v.status === 'published')
+  return version ? { version, source } : null
+})
 const filteredQuestionVersions = computed(() => workspace.value.questionVersions.filter((version) => {
   const query = questionFilter.query.toLocaleLowerCase()
   return (!query || `${version.title} ${version.prompt}`.toLocaleLowerCase().includes(query)) && (!questionFilter.type || version.question_type === questionFilter.type)
@@ -649,6 +665,10 @@ async function publishSelectedVersion() {
     selectedVersionId.value = null
     message.value = '题目版本已发布'
     await loadWorkspace()
+    if (publishedVariant.value) {
+      await nextTick()
+      document.getElementById('variant-practice')?.scrollIntoView({ block: 'center' })
+    }
   } catch (error: unknown) {
     if ((error as { statusCode?: number })?.statusCode === 409) {
       latestTestRun.value = null
@@ -738,6 +758,36 @@ async function copyAssignment(id: string, practice: boolean) {
     document.getElementById('assignment-editor')?.scrollIntoView({ block: 'start' })
   } catch (error) {
     message.value = error instanceof Error ? error.message : '暂时无法复用这份作业。'
+  } finally { saving.value = false }
+}
+
+async function composeVariant() {
+  const variant = publishedVariant.value
+  if (!variant || saving.value) return
+  if ((pendingAssignmentId.value || assignmentForm.title || assignmentForm.classId || assignmentForm.dueAt ||
+      selectedAssignmentQuestions.value.length) && !window.confirm('用这道变式题替换编辑区的内容吗？已保存的草稿会保留。')) return
+  saving.value = true
+  try {
+    const [assignment, results] = await Promise.all([
+      fetchTeacherAssignment($fetch, variant.source.assignment_id),
+      fetchClassResults($fetch, variant.source.assignment_id),
+    ])
+    if (variant !== publishedVariant.value || activeModule.value !== 'questions') return
+    const source = results.items.find(item => item.assignment_item_id === variant.source.assignment_item_id)
+    const form = variantPracticeDraft(assignment, source, variant.version)
+    if (!workspace.value.classes.some(item => item.id === form.classId)) {
+      message.value = '原班级已不可用，请到作业页手动选班。'
+      return
+    }
+    resetAssignmentDraft()
+    Object.assign(assignmentForm, form)
+    selectedAssignmentQuestions.value = [variant.version]
+    await selectModule('assignments')
+    message.value = '已带入变式题和原班级，请核对题目并设置新的截止时间。'
+    await nextTick()
+    document.querySelector<HTMLInputElement>('#assignment-editor input[type=datetime-local]')?.focus()
+  } catch {
+    message.value = '暂时无法组卷，请检查原题的复核情况和班级权限。'
   } finally { saving.value = false }
 }
 

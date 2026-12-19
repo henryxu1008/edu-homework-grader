@@ -28,16 +28,21 @@ class FakeGenerationProvider:
 
     def generate(self, request: GenerationRequest) -> GeneratedCandidateEnvelope:
         candidates = []
+        source = request.avoid_prompts[0] if request.variant else None
         for ordinal, item in enumerate(request.items, start=1):
             question_type = item.question_type
-            stable_value = self._stable_value(request, ordinal)
+            stable_value = self._stable_value(request, ordinal, source)
             rule_json = _rule_for(question_type, stable_value)
             candidates.append(
                 {
                     "objective_revision_id": str(request.objective_revision_id),
                     "question_type": question_type,
                     "policy_version": _default_policy_version_for(question_type),
-                    "prompt": f"{request.subject} {question_type} practice item {stable_value}.",
+                    "prompt": (
+                        f"A shelf held {stable_value + 7} books. Seven were borrowed. How many remain?"
+                        if source and question_type == "M1"
+                        else f"{request.subject} {question_type} practice item {stable_value}."
+                    ),
                     "rule_json": rule_json,
                     "explanation": (
                         f"Generated for {request.grade} using objective practice. "
@@ -64,8 +69,12 @@ class FakeGenerationProvider:
             }
         )
 
-    def _stable_value(self, request: GenerationRequest, ordinal: int) -> int:
+    def _stable_value(
+        self, request: GenerationRequest, ordinal: int, source: str | None
+    ) -> int:
         material = f"{self.seed}:{request.objective_revision_id}:{ordinal}".encode()
+        if source:
+            material += source.encode()
         return int.from_bytes(sha256(material).digest()[:2], "big") % 100 + 1
 
 

@@ -58,6 +58,15 @@ class OpenAIResponsesProvider:
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
 
+    def _create_client(self):
+        from openai import OpenAI
+
+        return OpenAI(
+            api_key=self.api_key,
+            base_url=self.base_url,
+            timeout=self.timeout_seconds,
+        )
+
     def generate(self, request: GenerationRequest) -> GeneratedCandidateEnvelope:
         try:
             template = resolve_prompt_template(
@@ -70,7 +79,10 @@ class OpenAIResponsesProvider:
             ) from exc
         try:
             request = GenerationRequest.model_validate(
-                request.model_dump(mode="python", warnings="none")
+                {
+                    **request.model_dump(mode="python", warnings="none"),
+                    "variant": request.variant,
+                }
             )
         except (ValidationError, ValueError) as exc:
             raise ProviderFailure(
@@ -78,7 +90,6 @@ class OpenAIResponsesProvider:
             ) from exc
         request_input = json.dumps(request.model_dump(mode="json"), ensure_ascii=True)
         try:
-            from openai import OpenAI
             from openai.lib._pydantic import to_strict_json_schema
         except ImportError as exc:
             raise ProviderFailure(
@@ -86,15 +97,9 @@ class OpenAIResponsesProvider:
             ) from exc
 
         try:
-            client = OpenAI(
-                api_key=self.api_key,
-                base_url=self.base_url,
-                timeout=self.timeout_seconds,
-            )
+            client = self._create_client()
             schema = to_strict_json_schema(ProviderCandidatePayload)
-            schema["$defs"]["GeneratedCandidate"]["properties"]["rule_json"] = {
-                "type": "string"
-            }
+            _configure_rule_schema(schema, request)
             response = client.responses.create(
                 model=self.model_version,
                 instructions=template.system_instructions,
@@ -133,6 +138,37 @@ class OpenAIResponsesProvider:
             model_version=self.model_version,
             candidates=payload.candidates,
         )
+
+
+def _configure_rule_schema(schema: dict, request: GenerationRequest) -> None:
+    """Constrain M2 variants to the Grader's MathJSON representation at generation time."""
+    properties = schema["$defs"]["GeneratedCandidate"]["properties"]
+    if not request.variant or request.items[0].question_type != "M2":
+        properties["rule_json"] = {"type": "string"}
+        return
+    term = {"$ref": "#/$defs/MathJsonTerm"}
+    schema["$defs"]["MathJsonTerm"] = {
+        "anyOf": [
+            {"type": "number"},
+            {"type": "string"},
+            {"type": "array", "minItems": 2, "items": term},
+        ]
+    }
+    properties["policy_version"] = {"type": "string", "enum": ["2"]}
+    properties["question_type"] = {"type": "string", "enum": ["M2"]}
+    properties["rule_json"] = {
+        "type": "object",
+        "description": (
+            "expected must be the fully simplified FINAL ANSWER, never the input problem. "
+            "Every array starts with an operator name, including explicit Multiply."
+        ),
+        "additionalProperties": False,
+        "properties": {
+            "expected": term,
+            "variables": {"type": "array", "items": {"type": "string"}, "maxItems": 10},
+        },
+        "required": ["expected", "variables"],
+    }
 
 
 def _classify_openai_error(error: Exception) -> ProviderFailure:

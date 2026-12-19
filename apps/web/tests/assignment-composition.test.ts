@@ -6,6 +6,7 @@ import {
   compositionSummary,
   moveQuestion,
   removeQuestion,
+  variantPracticeDraft,
 } from '../app/lib/assignment-composition'
 import type { TeacherQuestionVersion } from '../app/lib/teacher-api'
 
@@ -40,5 +41,28 @@ describe('assignment composition', () => {
       totalScore: 3,
       types: { M1: 1, M2: 1 },
     })
+  })
+})
+
+describe('variant practice', () => {
+  const source = {
+    assignment_item_id: 'item', question_version_id: 'original', position: 1, question_type: 'M1',
+    prompt: 'Calculate 3 + 5', graded_count: 2, incorrect_count: 1,
+  }
+  const assignment = { title: '计算练习', subject: 'mathematics', class_id: 'A', status: 'published' }
+  it('takes the source class and leaves the deadline to the teacher', () => {
+    expect(variantPracticeDraft(assignment, source, m1)).toEqual({
+      title: '计算练习 · 变式训练', classId: 'A', subject: 'mathematics', dueAt: '', allowLate: false,
+    })
+  })
+
+  it('requires the current weak item and a different published version of its type', () => {
+    expect(() => variantPracticeDraft(assignment, undefined, m1)).toThrow()
+    expect(() => variantPracticeDraft(assignment, { ...source, incorrect_count: 0 }, m1)).toThrow()
+    expect(() => variantPracticeDraft({ ...assignment, status: 'void' }, source, m1)).toThrow()
+    expect(() => variantPracticeDraft({ ...assignment, subject: 'english' }, source, m1)).toThrow()
+    for (const version of [m2, draftM1, { ...m1, id: 'original' }]) {
+      expect(() => variantPracticeDraft(assignment, source, version)).toThrow()
+    }
   })
 })
