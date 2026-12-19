@@ -5,11 +5,12 @@ import operator
 import re
 from fractions import Fraction
 
+from edu_generator.numeric_forms import FULLWIDTH_ASCII, compact, numeric_shape
+
 # Only closed, bounded problem forms are eligible. No dynamic execution, no
 # extraction of the last equation in the explanation as an answer oracle.
 # Fold only full-width ASCII. Compatibility normalization changes exponents,
 # subscripts and circled numbers into adjacent decimal digits (2² -> 22).
-_FULLWIDTH_ASCII = str.maketrans({code: code - 0xFEE0 for code in range(0xFF01, 0xFF5F)})
 _VALUE = r"[0-9]{1,7}(?:\.[0-9]{1,5})?"
 _NUMBER = rf"(-?{_VALUE})"
 _POSITIVE = rf"({_VALUE})"
@@ -50,11 +51,104 @@ def _arithmetic(expression: str) -> Fraction:
     return value(tree.body)
 
 
+def _word_problem(op: str, numbers: tuple[str, ...], *, temperature: bool) -> Fraction:
+    """Solve quantities extracted from the visible question. Never trust model metadata."""
+    values = tuple(map(Fraction, numbers))
+    a, b, *rest = values
+    if op == "change":
+        if b <= a:
+            raise ValueError
+        return b - a
+    if op in {"rise", "fall", "moves", "journey"}:
+        if min(values[1:]) <= 0:
+            raise ValueError
+        delta = b - (rest[0] if rest else 0)
+        return a + delta if op in {"rise", "moves"} else a - delta
+    if op == "recover":
+        if min(a, b) <= 0:
+            raise ValueError
+        return rest[0] - b + a
+    if not (op == "mean" and temperature) and min(values) <= 0:
+        raise ValueError
+    if op == "mean":
+        return sum(values, Fraction()) / len(values)
+    if op == "part":
+        divisor = rest[0]
+        if not all(n.denominator == 1 for n in values) or b >= divisor or a % divisor:
+            raise ValueError
+        return a * b / divisor
+    if op in {"discount", "percent", "reduction", "discount_qty", "double_discount"}:
+        if op in {"percent", "reduction"}:
+            rate = (b if op == "percent" else 100 - b) / 100
+        else:
+            rate = b / 10
+        if not 0 < rate < 1:
+            raise ValueError
+        price = a * rate
+        if op == "discount_qty":
+            if rest[0].denominator != 1:
+                raise ValueError
+            price *= rest[0]
+        if op == "double_discount":
+            if rest[0] >= 10:
+                raise ValueError
+            price *= rest[0] / 10
+        if (price * 100).denominator != 1:
+            raise ValueError
+        return price
+    if op == "distance":
+        return a * b
+    if op == "speed":
+        return b / a
+    if op == "time":
+        return a / b
+    if op == "remaining":
+        if a <= b * rest[0]:
+            raise ValueError
+        return a - b * rest[0]
+    if op == "proportional":
+        return b * rest[0] / a
+    match op:
+        case "perimeter":
+            length, width = a, b
+        case "width":
+            length, width = b, a / 2 - b
+        case "length":
+            length, width = a / 2 - b, b
+        case "difference":
+            length, width = a, a - b
+        case "ratio":
+            length, width = a * b, a
+        case _:
+            raise ValueError
+    if not 0 < width <= length:
+        raise ValueError
+    if op in {"width", "length"}:
+        return width if op == "width" else length
+    return 2 * (length + width)
+
+
+_HOURS = rf"({_VALUE}|[一二三四五六七八九]分之[一二三四五六七八九])"
+
+
+def _hours(text: str) -> Fraction:
+    if "分之" not in text:
+        return Fraction(text)
+    digits = "零一二三四五六七八九"
+    denominator, numerator = (digits.index(part) for part in text.split("分之"))
+    if numerator >= denominator:
+        raise ValueError
+    return Fraction(numerator, denominator)
+
+
 def _solve(text: str, *, rounding: bool) -> tuple[str, Fraction]:
     """Return the operation actually asked for and its exact result."""
     if re.search(r"[0-9]\s+[0-9]", text):
         raise ValueError
-    text = re.sub(r"\s+", "", text.replace("−", "-")).rstrip("。?！!.")
+    text = compact(text)
+    if shape := numeric_shape(text):
+        topic, operation, numbers = shape
+        return _TOPIC_FORMS[topic], _word_problem(operation, numbers, temperature="气温" in text)
     if m := re.fullmatch(
         r"(?:计算|求值|Calculate|Evaluate|Whatis):?([0-9.()+×÷*/-]+)=?", text, re.I
     ):
@@ -96,18 +190,22 @@ def _solve(text: str, *, rounding: bool) -> tuple[str, Fraction]:
             raise ValueError
         return "perimeter", 2 * (length + width)
     if m := re.fullmatch(
-        rf"[\u4e00-\u9fff]{{1,12}}匀速行驶{_POSITIVE}小时,(?:共|一共)?(?:行驶|行|走)(?:了)?"
+        rf"[\u4e00-\u9fff]{{1,12}}匀速行驶{_HOURS}小时,(?:共|一共)?(?:行驶|行|走)(?:了)?"
         rf"{_POSITIVE}千米,(?:它的|平均)?速度(?:是|为)?多少千米(?:每小时|/小时)",
         text,
     ):
-        hours, distance = map(Fraction, m.groups())
+        hours, distance = _hours(m[1]), Fraction(m[2])
+        if min(hours, distance) <= 0:
+            raise ValueError
         return "motion", distance / hours
     if m := re.fullmatch(
         rf"[\u4e00-\u9fff]{{1,12}}(?:以)?每小时(?:行驶|行|走)?{_POSITIVE}千米(?:的速度)?"
-        rf"[,，]?匀速行驶{_POSITIVE}小时,(?:一共|共)?(?:行驶|行|走)(?:了)?多少千米",
+        rf"[,，]?匀速行驶{_HOURS}小时,(?:一共|共)?(?:行驶|行|走)(?:了)?多少千米",
         text,
     ):
-        speed, hours = map(Fraction, m.groups())
+        speed, hours = Fraction(m[1]), _hours(m[2])
+        if min(hours, speed) <= 0:
+            raise ValueError
         return "motion", speed * hours
     raise ValueError
 
@@ -127,7 +225,7 @@ def verify_numeric(candidate: dict) -> str | None:
     prompt = candidate.get("prompt")
     if not isinstance(prompt, str) or not 0 < len(prompt) <= 512:
         return _UNKNOWN
-    text = prompt.translate(_FULLWIDTH_ASCII).strip()
+    text = prompt.translate(FULLWIDTH_ASCII).strip()
     places = None
     rounding = re.search(r"[,(。]?(?:结果)?四舍五入保留([0-5])位小数\)?[。?]?$", text)
     if rounding:

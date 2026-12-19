@@ -1,7 +1,8 @@
-"""Exact, deliberately narrow checks for integer M2 variants.
+"""Exact integer-polynomial checks for M2 variants, independent of generated answers.
 
-Read the problem without seeing the proposed answer. Use integer coefficients and
-strict linear inequalities only. Never pass source text to an algebra engine.
+Each term is keyed by its sorted variables with multiplicity: "" for a constant,
+"xxy" for x²y. The input language is bounded before expansion. No source text
+is executed or passed to an algebra engine.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from .verification_capacity import _bounded_json_size
 
 _INCORRECT = "variant_math_incorrect"
 _UNVERIFIED = "variant_math_unverified"
-_PUNCTUATION = str.maketrans("（）：，、−－×·＋", "():,,--**+")
+_PUNCTUATION = str.maketrans("（）：，、−－×·＋÷", "():,,--**+/")
 _LETTER = re.compile("[a-zA-Z]")
 _SHAPES = {
     "三角形": 3,
@@ -33,8 +34,10 @@ _SIDE_COUNTS = "〇一二三四五六七八"
 _PERIMETER = re.compile(
     rf"(?:一个|某|已知一个)?(?P<shape>{'|'.join(_SHAPES)})(?:的)?"
     r"(?P<count>[三四五六七八3-8])?(?:条|各)?边(?:长)?(?:的代数式)?分别(?:是|为):?"
-    r"(?P<sides>[a-zA-Z0-9, +*()-]+?)[。,] *"
-    rf"(?:请)?(?:用最简整式表示|求)(?:这个|该|此)?(?P<target>{'|'.join(_SHAPES)})?"
+    r"(?P<sides>[a-zA-Z0-9, +*/^()-]+?)"
+    r"(?:, *其中 *(?P<condition>[a-zA-Z0-9 >,=且+-]+))?[。,] *"
+    rf"(?:请)?(?:用(?:只含 *(?P<only>[a-zA-Z]) *的)?最简整式表示|求)"
+    rf"(?:这个|该|此)?(?P<target>{'|'.join(_SHAPES)})?"
     r"(?:的)?周长(?:的最简整式)?"
 )
 _SIMPLIFY = re.compile(
@@ -44,9 +47,8 @@ _SIMPLIFY = re.compile(
     r"(?:请)?(?:化简(?:下列(?:整)?式|下式|并合并同类项)?|"
     r"(?:用乘法分配律)?展开并合并同类项|合并同类项|"
     r"将下式化为最简形式(?:\(只用正整数指数\))?)"
-    r" *:? *(?P<expr>[a-zA-Z0-9^*() +\-]+)"
+    r" *:? *(?P<expr>[a-zA-Z0-9^*/() +\-]+)"
 )
-# "" denotes the constant; x and x^n denote distinct monomials.
 _Terms = Counter[str]
 
 
@@ -62,109 +64,180 @@ def _integer(value: object) -> int:
     raise ValueError
 
 
-def _linear(node: ast.expr) -> _Terms:
+def _scale(terms: _Terms, factor: int) -> _Terms:
+    return Counter({name: _integer(factor * coefficient) for name, coefficient in terms.items()})
+
+
+def _product(a: _Terms, b: _Terms) -> _Terms:
+    result = Counter()
+    for x, i in a.items():
+        for y, j in b.items():
+            key = "".join(sorted(x + y))
+            if any(key.count(name) > 10 for name in set(key)):
+                raise ValueError
+            result[key] = _integer(result[key] + _integer(i * j))
+            if len(result) > 16:
+                raise ValueError
+    return result
+
+
+def _polynomial(node: ast.expr) -> _Terms:
     match node:
         case ast.Constant(value=n):
             return Counter({"": _integer(n)})
         case ast.Name(id=symbol) if _LETTER.fullmatch(symbol):
             return Counter({symbol: 1})
         case ast.UnaryOp(op=ast.USub(), operand=child):
-            return _scale(_linear(child), -1)
+            return _scale(_polynomial(child), -1)
         case ast.BinOp(left=left, op=(ast.Add() | ast.Sub()) as op, right=right):
-            terms = _linear(left)
-            other = _linear(right)
+            terms = _polynomial(left)
+            other = _polynomial(right)
             if isinstance(op, ast.Add):
                 terms.update(other)
             else:
                 terms.subtract(other)
-            return terms
+            if len(terms) > 16:
+                raise ValueError
+            return _scale(terms, 1)
         case ast.BinOp(left=left, op=ast.Mult(), right=right):
-            a, b = _linear(left), _linear(right)
-            if set(a) == {""}:
-                return _scale(b, a[""])
-            if set(b) == {""}:
-                return _scale(a, b[""])
+            return _product(_polynomial(left), _polynomial(right))
+        case ast.BinOp(left=left, op=ast.Div(), right=right):
+            match right:
+                case ast.Constant(value=n):
+                    divisor = _integer(n)
+                case ast.UnaryOp(op=ast.USub(), operand=ast.Constant(value=n)):
+                    divisor = -_integer(n)
+                case _:
+                    raise ValueError
+            terms = _polynomial(left)
+            if not divisor or any(c % divisor for c in terms.values()):
+                raise ValueError
+            return Counter({k: c // divisor for k, c in terms.items()})
+        case ast.BinOp(left=left, op=ast.Pow(), right=ast.Constant(value=n)):
+            if not 1 <= _integer(n) <= 10:
+                raise ValueError
+            base = _polynomial(left)
+            result = base
+            for _ in range(n - 1):
+                result = _product(result, base)
+            return result
     raise ValueError
 
 
-def _scale(terms: _Terms, factor: int) -> _Terms:
-    return Counter({name: _integer(factor * coefficient) for name, coefficient in terms.items()})
-
-
-def _parse_linear(text: str) -> _Terms:
-    if not re.fullmatch(r"[a-zA-Z0-9()+* \-]{1,160}", text) or "**" in text:
+def _parse(text: str) -> _Terms:
+    if not re.fullmatch(r"[a-zA-Z0-9()+*/^ \-]{1,160}", text) or "**" in text:
         raise ValueError
-    # Only allow integer coefficients, never Python calls, attributes or literals
-    # in other bases. The standard parser supplies parentheses and precedence.
-    if re.search(r"[0-9]{7}|[a-zA-Z][a-zA-Z0-9]|[0-9][eE][+-][0-9]", text):
+    # Require an unambiguous literal denominator. Reject e.g. 6x/2y, where
+    # implicit multiplication could change what is in the denominator.
+    if re.search(r"[0-9]{7}|[a-zA-Z][a-zA-Z0-9]|[0-9][eE][+-][0-9]|[+-] *[+-]", text):
+        raise ValueError
+    if re.search(r"/(?! *(?:-?[0-9]{1,6}|\( *-?[0-9]{1,6} *\)) *(?:$|[)+*/-]))", text):
         raise ValueError
     text = re.sub(r"(?<=[0-9]) *(?=[(a-zA-Z])", "*", text.strip())
-    tree = ast.parse(text)
-    if len(tree.body) != 1 or not isinstance(tree.body[0], ast.Expr):
-        raise ValueError
+    tree = ast.parse(text.replace("^", "**"), mode="eval")
     if sum(1 for _ in ast.walk(tree)) > 80:
         raise ValueError
-    return _linear(tree.body[0].value)
+    return _polynomial(tree.body)
 
 
-def _power_product(text: str) -> _Terms:
-    factors = text.split("*")
-    if len(factors) > 10:
-        raise ValueError
-    coefficient, degree, base = 1, 0, None
-    for factor in factors:
-        match = re.fullmatch(
-            r"(-?)([0-9]{0,5}) *([a-zA-Z])(?: *\^ *([1-9][0-9]?))?", factor.strip()
-        )
-        if not match:
-            coefficient = _integer(coefficient * _integer(factor.strip()))
-            continue
-        sign, scalar, name, exponent = match.groups()
-        if base is not None and name != base:
+def _check_feasible(inequalities: list[_Terms], variable: str) -> None:
+    """Without explicit parameter bounds, all strict linear inequalities must
+    hold at a common point. The feasible set is open if nonempty.
+    """
+    low, high = None, None
+    for inequality in inequalities:
+        if set(inequality) - {variable, ""}:
             raise ValueError
-        base = name
-        coefficient = _integer(coefficient * int((sign or "") + (scalar or "1")))
-        degree += int(exponent or "1")
-    if not base or not degree or not coefficient:
+        k, c = inequality[variable], inequality[""]
+        if k == 0:
+            if c <= 0:
+                raise _Incorrect
+            continue
+        bound = Fraction(-c, k)
+        if k > 0:
+            low = bound if low is None else max(low, bound)
+        else:
+            high = bound if high is None else min(high, bound)
+    if low is not None and high is not None and low >= high:
+        raise _Incorrect
+
+
+def _check_positive(terms: _Terms, x: str, lower: int, y: str | None) -> None:
+    """Prove strict positivity over x > lower or x > y > lower."""
+    if y:
+        # x = lower + u + v, y = lower + v, with independent u,v > 0.
+        if set(terms) - {x, y, ""}:
+            raise ValueError
+        a, b = terms[x], terms[x] + terms[y]
+        c = terms[""] + lower * b
+        if min(a, b, c) < 0 or a == b == c == 0:
+            raise _Incorrect
+        return
+    if set(terms) - {x, x * 2, ""}:
         raise ValueError
-    return Counter({base if degree == 1 else f"{base}^{degree}": coefficient})
+    # Shift to u = x - lower > 0. A zero at the excluded endpoint is OK,
+    # but the minimum at any interior vertex must be strictly positive.
+    a = terms[x * 2]
+    b = terms[x] + 2 * a * lower
+    c = terms[""] + lower * (terms[x] + a * lower)
+    if a < 0 or c < 0 or a == b == c == 0 or (b < 0 and 4 * a * c <= b * b):
+        raise _Incorrect
 
 
 def _perimeter(match: re.Match[str]) -> _Terms:
     shape, count = match["shape"], match["count"]
     if match["target"] not in {None, shape}:
         raise _Incorrect
-    sides = [_parse_linear(side) for side in match["sides"].split(",")]
+    names = set(_LETTER.findall(match["sides"]))
+    if not 1 <= len(names) <= 2:
+        raise ValueError
+    sides = [_parse(side) for side in match["sides"].split(",")]
     n = _SHAPES[shape]
     if len(sides) != n or count not in {None, str(n), _SIDE_COUNTS[n]}:
         raise _Incorrect
+    condition = match["condition"]
+    if condition:
+        if shape == "梯形" or re.search(r"[0-9] +[0-9]", condition):
+            raise ValueError
+        bounds = re.fullmatch(
+            r"([a-zA-Z])>(?:([a-zA-Z])>)?(-?[0-9]{1,6})"
+            r"(?:,?且([a-zA-Z])=([a-zA-Z])([+-][0-9]{1,6}))?",
+            condition.replace(" ", ""),
+        )
+        if not bounds:
+            raise ValueError
+        x, y, lower, dependent, base, offset = bounds.groups()
+        if dependent:
+            if y or dependent == x or base != x or names != {x, dependent}:
+                raise ValueError
+            # Only affine sides are supported for the substitution b = a + k.
+            for side in sides:
+                if set(side) - {x, dependent, ""}:
+                    raise ValueError
+                factor = side.pop(dependent, 0)
+                side[x] = _integer(side[x] + factor)
+                side[""] = _integer(side[""] + factor * int(offset))
+        elif y == x or names != ({x, y} if y else {x}):
+            raise ValueError
     total = Counter()
     for side in sides:
         total.update(side)
-    names = set(total) - {""}
-    if len(names) != 1:
-        raise ValueError
-    variable = names.pop()
-
+    if match["only"] and any(set(k) - {match["only"]} and v for k, v in total.items()):
+        raise _Incorrect
     # A nondegenerate polygon exists exactly when every side length s
-    # satisfies s > 0 and perimeter - 2s > 0 for a common value of the variable.
-    low, high = None, None
+    # satisfies s > 0 and perimeter - 2s > 0.
+    inequalities = list(sides)
     for side in sides:
         slack = total.copy()
         slack.subtract(_scale(side, 2))
-        for inequality in (side, slack):
-            k, c = inequality[variable], inequality[""]
-            if k == 0:
-                if c <= 0:
-                    raise _Incorrect
-                continue
-            bound = Fraction(-c, k)
-            if k > 0:
-                low = bound if low is None else max(low, bound)
-            else:
-                high = bound if high is None else min(high, bound)
-    if low is not None and high is not None and low >= high:
-        raise _Incorrect
+        inequalities.append(slack)
+    if condition:
+        for inequality in inequalities:
+            _check_positive(inequality, x, int(lower), y)
+    else:
+        if len(names) != 1:
+            raise ValueError
+        _check_feasible(inequalities, names.pop())
     if shape == "梯形":
         # Take the opposite pair with the larger length difference as bases.
         # Identical absolute differences leave no strictly feasible pair.
@@ -188,23 +261,34 @@ def _solve(prompt: str) -> _Terms:
     expr = match["expr"]
     if not 1 <= len(set(_LETTER.findall(expr))) <= 2:
         raise ValueError
-    return _power_product(expr) if "^" in expr else _parse_linear(expr)
+    return _parse(expr)
 
 
 def _text_answer(text: str) -> _Terms:
     if not isinstance(text, str) or not 1 <= len(text) <= 96:
         raise ValueError
     text = text.translate(_PUNCTUATION).strip()
-    if re.search(r"[0-9] +[0-9]|[+-] *[+-]", text):
+    if re.search(r"[0-9] +[0-9]|[+-] *[+-]|[+-]$", text):
         raise ValueError
     terms = Counter()
     for part in re.split(r"(?=[+-])", text.replace(" ", "")):
         if not part:
             continue
         part = part.removeprefix("+")
-        m = re.fullmatch(r"(-?)(?:([0-9]{1,6})\*?)?([a-zA-Z](?:\^[1-9][0-9]?)?)", part)
+        m = re.fullmatch(
+            r"(-?)(?:([0-9]{1,6})\*?)?([a-zA-Z](?:\^(?:[2-9]|10))?)"
+            r"(?:\*?([a-zA-Z](?:\^(?:[2-9]|10))?))?",
+            part,
+        )
         if m:
-            key, value = m[3], int(m[1] + (m[2] or "1"))
+            if m[2] and (m[2].startswith("0") or m[2] == "1"):
+                raise _Incorrect
+            key, value = "", int(m[1] + (m[2] or "1"))
+            for factor in filter(None, m.groups()[2:]):
+                if factor[0] in key:
+                    raise _Incorrect
+                key += factor[0] * int(factor[2:] or "1")
+            key = "".join(sorted(key))
         else:
             key, value = "", _integer(part)
         if key in terms or (not value and text != "0"):
@@ -215,36 +299,43 @@ def _text_answer(text: str) -> _Terms:
     return terms
 
 
-def _monomial(node: dict, *, allow_product: bool = True) -> tuple[str, int]:
-    """Permit the sign on a coefficient, the symbol, or the whole term."""
-    if node["type"] == "neg":
-        node = node["arg"]
-        sign = -1
-    else:
-        sign = 1
-    match node:
-        case {"type": "number", "value": value}:
-            return "", sign * _integer(value)
-        case {"type": "symbol", "name": str(name)} if _LETTER.fullmatch(name):
-            return name, sign
-        case {
-            "type": "pow",
-            "base": {"type": "symbol", "name": str(name)},
-            "exponent": {"type": "number", "value": degree},
-        }:
-            power = _integer(degree)
-            if not _LETTER.fullmatch(name) or not 2 <= power <= 10:
-                raise ValueError
-            return f"{name}^{power}", sign
-        case {"type": "mul", "args": [left, right]} if allow_product:
-            a, x = _monomial(left, allow_product=False)
-            b, y = _monomial(right, allow_product=False)
-            if bool(a) == bool(b):
+def _monomial(node: dict) -> tuple[str, int]:
+    """Permit one coefficient, each variable once, and signs on any factor."""
+    key, value, has_number = "", 1, False
+    stack = [node]
+    while stack:
+        item = stack.pop()
+        match item:
+            case {"type": "neg", "arg": child}:
+                stack.append(child)
+                value *= -1
+            case {"type": "number", "value": number}:
+                if has_number:
+                    raise _Incorrect
+                has_number = True
+                value *= _integer(number)
+            case {"type": "symbol", "name": str(name)} if _LETTER.fullmatch(name):
+                if name in key:
+                    raise _Incorrect
+                key += name
+            case {
+                "type": "pow",
+                "base": {"type": "symbol", "name": str(name)},
+                "exponent": {"type": "number", "value": degree},
+            }:
+                power = _integer(degree)
+                if not _LETTER.fullmatch(name) or not 2 <= power <= 10:
+                    raise ValueError
+                if name in key:
+                    raise _Incorrect
+                key += name * power
+            case {"type": "mul", "args": list(args)} if 2 <= len(args) <= 3:
+                stack.extend(args)
+            case {"type": "mul" | "add"}:
                 raise _Incorrect
-            return a or b, sign * x * y
-        case {"type": "mul" | "add"}:
-            raise _Incorrect
-    raise ValueError
+            case _:
+                raise ValueError
+    return "".join(sorted(key)), value
 
 
 def _normalized_terms(tree: dict) -> _Terms:
@@ -252,16 +343,16 @@ def _normalized_terms(tree: dict) -> _Terms:
     terms = Counter()
     if not isinstance(nodes, list) or not 1 <= len(nodes) <= 3:
         raise ValueError
-    # Two letters and a constant can be encoded with one n-ary Add or two
+    # Three terms can be encoded with one n-ary Add or two
     # binary Adds. Preserve each term so duplicate powers still fail below.
     nodes = [part for node in nodes for part in (node["args"] if node["type"] == "add" else [node])]
-    if len(nodes) > 3:
-        raise _Incorrect
     for item in nodes:
         key, value = _monomial(item)
         if key in terms or (not value and (key or len(nodes) > 1)):
             raise _Incorrect
         terms[key] = value
+    if len(terms) > 3:
+        raise ValueError
     return terms
 
 

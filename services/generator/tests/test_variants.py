@@ -208,3 +208,87 @@ def test_variant_schema_does_not_widen_production_model_policy():
             allowed_hosts=frozenset({"api.openai.com"}),
         )
     assert err.value.code == "provider_model_not_pinned"
+
+
+@pytest.mark.parametrize(
+    "topic",
+    [
+        "有理数加减",
+        "求一个数的几分之几",
+        "百分数折扣",
+        "算术平均数",
+        "匀速运动",
+        "长方形周长",
+    ],
+)
+def test_numeric_plan_has_distinct_verified_frames_and_skips_references(topic):
+    from edu_generator.numeric_forms import (
+        FORMS,
+        compact,
+        numeric_shape,
+        numeric_prompt_format,
+    )
+
+    bands = ["foundation", "standard", "standard", "standard", "stretch"]
+    source = FORMS[topic][1].example
+    guide = numeric_prompt_format(topic, bands, [source])
+    assert source not in guide
+    lines = guide.splitlines()[1:]
+    assert len(lines) == len(set(lines)) == 5
+    shapes = set()
+    for i, line in enumerate(lines, 1):
+        assert line.startswith(f"{i}. ")
+        shape = numeric_shape(compact(line.split(". ", 1)[1]))
+        assert shape and shape[0] == topic
+        shapes.add(shape[1])
+    if topic in {"百分数折扣", "长方形周长", "匀速运动"}:
+        assert len(shapes) >= 3
+    assert numeric_prompt_format(topic, bands, [source]) == guide
+
+
+@pytest.mark.parametrize("count", range(1, 21))
+def test_every_planned_position_is_numbered_without_injecting_reference_data(count):
+    from edu_generator.numeric_forms import numeric_prompt_format
+
+    guide = numeric_prompt_format(
+        "匀速运动",
+        ["stretch", "foundation", "standard"][:count]
+        + ["standard"] * max(0, count - 3),
+        ["SECRET_REFERENCE"],
+    )
+    assert "SECRET_REFERENCE" not in guide
+    assert len({line.split(". ", 1)[1] for line in guide.splitlines()[1:]}) == count
+    assert len(guide) < 1600
+    assert [int(x.partition(".")[0]) for x in guide.splitlines()[1:]] == list(
+        range(1, count + 1)
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "topic", "marker"),
+    [
+        ("M1", "匀速运动", "1. "),
+        ("M2", "同底数幂的乘法", "整除"),
+        ("E1", "Third person singular", "Use the simple present"),
+        ("E4", "Change over time", "证据"),
+    ],
+)
+def test_variant_guidance_reaches_provider_schema_only_for_variants(
+    kind, topic, marker
+):
+    from openai.lib._pydantic import to_strict_json_schema
+    from edu_generator.contracts import ProviderCandidatePayload
+    from edu_generator.openai_provider import _configure_rule_schema
+
+    req = _request(
+        items=[
+            dict(question_type=kind, difficulty_band="standard", target_difficulty=0.5)
+        ],
+        teacher_constraint=variant_constraint(kind, None),
+        knowledge_point=topic,
+    )
+    for variant in (True, False):
+        schema = to_strict_json_schema(ProviderCandidatePayload)
+        _configure_rule_schema(schema, req.model_copy(update={"variant": variant}))
+        prompt = schema["$defs"]["GeneratedCandidate"]["properties"]["prompt"]
+        assert (marker in prompt.get("description", "")) is variant
