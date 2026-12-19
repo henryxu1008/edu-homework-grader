@@ -27,7 +27,9 @@ _SEQUENCE_NAME = re.compile(r"\b(?:before|after)\s+([A-Z][a-z]+)\b")
 _PRONOUN = re.compile(r"^(?:he|she|they|it|we|i|you) ")
 _SENTENCE = re.compile(r"[;!?。]|\.(?!\d|\w\.)(?<![ap]\.m\.)")
 _JOIN = re.compile(
-    r"[,—–]|\b(?:and|while|whilst|whereas|but|yet|though|before|after|when|once|until|then)\b"
+    r"[,—–]|\b(?:and|or|nor|while|whilst|whereas|but|yet|although|though|even if|"
+    r"before|after|when|whenever|once|until|then|meanwhile|as soon as|"
+    r"because|since|as|so|therefore|thus|hence|consequently|however|instead)\b"
 )
 
 
