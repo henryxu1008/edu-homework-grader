@@ -187,6 +187,10 @@ Grader 和 LanguageTool 使用 18010、18011。首次运行需要构建模型和
 3. 检查候选的题干、答案、解析和验证结果。采纳后点击「核对这道草稿题」，补充测试用例，测试通过后发布题目。用「用此题组卷」带入原班级和新题，重新选择截止时间，核对后手动发布。原作业和原成绩保留。
 4. 学生在「我的作业」中收到独立练习。教师可以打开新作业的成绩页继续复核，阅读简答仍须人工确认。
 
+变式候选在采纳前执行专项校验。M1 从题干独立计算，支持四则运算和指定句式的分数、平均数、折扣、匀速运动与长方形周长。M2 支持限定形式的整式化简、同底数幂相乘和周长。遇到“无法独立验算”时，请核对条件并改写为支持的形式。仅修改参考答案无法解决题干歧义。
+E1 词形题应明确给出目标时态或词形。E4 每个得分点使用一条独立的原文短语，比较题要拆分两点。解析末行以 `Final answer: ` 开头，写出含所有证据的完整示范答案。系统会试判完整答案和单点答案，教师仍需检查同义表达。
+旧版待采纳的变式题需重新验证，其他来源的题目和已发布的评分规则不受影响。
+
 生成请求只需在普通出题计划里附加 `variant_source`，其中 `assignment_id` 与 `assignment_item_id` 仅用于站内核验与回溯。
 服务端会重查任课权限和最新复核结果。模型接收课程数据、题干、出题要求及用于避免重复的参考题干，
 不附带班级名单、答案记录或分数。题干最多 1,200 字符，补充要求最多 500 字符。
@@ -202,13 +206,14 @@ Grader 和 LanguageTool 使用 18010、18011。首次运行需要构建模型和
 ```powershell
 pwsh -NoProfile -File .\scripts\set-acceptance-key.ps1
 .\.venv\Scripts\python.exe -I scripts/verify_openai_windows.py
-.\.venv\Scripts\python.exe -I scripts/verify_openai_windows.py --variants M1 M2 E1 E4
+.\.venv\Scripts\python.exe -I scripts/verify_openai_windows.py --model gpt-6.2-sol --variants M1 M2 E1 E4
 ```
 
 密钥通过 Windows 数据保护 API 加密存放于 `%LOCALAPPDATA%\edu-homework-grader\openai-acceptance.dpapi`。
-验收脚本将合成样题发往 `https://api.openai.com/v1/responses`，使用固定版本 `gpt-5.4-mini-2026-03-17`，
+验收脚本将合成样题发往 `https://api.openai.com/v1/responses`，默认使用 `gpt-5.4-mini-2026-03-17`，
 禁止重定向，并请求 `store=false`。脚本不会修改生产配置或读取当前网关凭据。
-第一轮只验证四类候选题的接口契约。变式验收逐类检查新旧题干差异、规则、参考答案评分及 E4 人工复核。
+上述最后一条命令用 `--model` 为本次验收指定模型，允许的版本见 `scripts/verify_openai_windows.py`。
+不带 `--variants` 时只验证四类候选题的接口契约。变式验收逐类检查新旧题干差异、规则、参考答案评分及 E4 人工复核。
 这两项检查不代表完成了生产部署或正式上线评估。验收结束后可以在 OpenAI 控制台撤销专用密钥并删除本地加密文件。
 
 上线验证仍按[试点上线检查表](docs/pilot-checklist.md)执行。演示和回归测试请使用虚构学生资料。
