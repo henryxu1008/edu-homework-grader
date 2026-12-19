@@ -119,3 +119,34 @@ def test_english_variant_checks_run_in_workflow(session, kind, topic, prompt, ru
     draft.job.curriculum_objective_revision.objective.knowledge_point = topic
     run = verify_current_revision(session, draft=draft, grader_client=PassingGrader())
     assert code in finding_codes(run)
+
+
+@pytest.mark.parametrize("batch", [True, False])
+def test_paired_reading_variant_requires_fresh_grounding_before_acceptance(session, batch):
+    from test_variant_reading import _linked
+
+    candidate = _linked()
+    draft = generation_draft(session, candidate_json=candidate, allowed_question_types=["E4"])
+    mark_variant(draft)
+    draft.job.curriculum_objective_revision.objective.knowledge_point = "Compare two details"
+    run = verify_current_revision(session, draft=draft, grader_client=PassingGrader())
+    assert run.feature_summary_json["variant_check"] == "variant-reading-pairs-v1"
+    run.feature_summary_json = {"variant_check": VARIANT_CHECK_VERSION}
+    run.status = ValidationRunStatus.PASSED
+    session.flush()
+    with pytest.raises(ReviewStateError, match="validation_stale"):
+        if batch:
+            accept_review_batch(
+                session,
+                job=draft.job,
+                actor=draft.job.teacher,
+                items=[
+                    BatchAcceptanceItemInput(
+                        draft=draft, expected_revision_number=1, confirm_warnings=True
+                    )
+                ],
+                idempotency_key="reading-stale-batch",
+                request_digest="b" * 64,
+            )
+        else:
+            accept_review_draft(session, draft, draft.job.teacher, 1, True)

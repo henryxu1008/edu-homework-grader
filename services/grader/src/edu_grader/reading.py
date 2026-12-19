@@ -198,19 +198,25 @@ def _content(text: str) -> list[str]:
     return [word for word in expanded.split() if word not in _FILLER]
 
 
-def _match(answer: str, phrase: str, similarity: float) -> str | None:
-    """Similarity can relax syntax only when the factual words remain in order."""
+def _compatible(answer: str, phrase: str) -> bool:
     actual = answer.split()
     expected = phrase.split()
     if _NEGATION.findall(answer) != _NEGATION.findall(phrase):
-        return None
+        return False
     if _numbers(actual) != _numbers(expected):
-        return None
+        return False
     if any(
         (a in expected and b in actual and b not in expected)
         or (b in expected and a in actual and a not in expected)
         for a, b in _DIRECTIONS
     ):
+        return False
+    return True
+
+
+def _match(answer: str, phrase: str, similarity: float) -> str | None:
+    """Similarity can relax syntax only when the factual words remain in order."""
+    if not _compatible(answer, phrase):
         return None
     if _contains(answer, phrase):
         return "phrase"
@@ -235,15 +241,15 @@ def _match(answer: str, phrase: str, similarity: float) -> str | None:
     return None
 
 
-def _assess_point(
-    point: _Point, points: list[_Point], clauses: list[_Clause], similarity: SemanticSimilarity
-) -> tuple[str, int | None, float | None]:
+def _owned_fact(
+    point: _Point, points: list[_Point], clauses: list[_Clause]
+) -> tuple[str, str | None]:
     subject = _words(point.subject)
     owned = [clause for clause in clauses if clause.mentions(subject)]
     if not owned:
-        return ("missing_subject" if subject else "missing_evidence"), None, None
+        return "", ("missing_subject" if subject else "missing_evidence")
     if len(owned) > 1:
-        return "ambiguous_clauses", None, None
+        return "", "ambiguous_clauses"
     clause = owned[0]
     for other in points:
         if other is point:
@@ -252,15 +258,24 @@ def _assess_point(
         if clause.mentions(other_subject) or (
             len(other_subject) > 1 and _contains(clause.text, other_subject)
         ):
-            return "ambiguous_subject", None, None
+            return "", "ambiguous_subject"
         if any(_contains(clause.text, phrase) for phrase in other.phrases):
-            return "other_fact", None, None
+            return "", "other_fact"
 
     fact = clause.text
     if subject and clause.label is None:
         fact = (" " + fact + " ").replace(f" {subject} ", " ", 1).strip()
     if not fact:
-        return "missing_evidence", None, None
+        return "", "missing_evidence"
+    return fact, None
+
+
+def _assess_point(
+    point: _Point, points: list[_Point], clauses: list[_Clause], similarity: SemanticSimilarity
+) -> tuple[str, int | None, float | None]:
+    fact, error = _owned_fact(point, points, clauses)
+    if error:
+        return error, None, None
 
     phrases = point.phrases
     scores = similarity.score_many(fact, phrases)

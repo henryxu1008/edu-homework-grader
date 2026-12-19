@@ -25,6 +25,8 @@ _COMPARISON = re.compile(
 )
 _SEQUENCE_NAME = re.compile(r"\b(?:before|after)\s+([A-Z][a-z]+)\b")
 _PRONOUN = re.compile(r"^(?:he|she|they|it|we|i|you) ")
+_SENTENCE = re.compile(r"[;!?。]|\.(?!\d|\w\.)(?<![ap]\.m\.)")
+_JOIN = re.compile(r"[,—–]|\b(?:and|while|whilst|whereas|but|yet|though)\b")
 
 
 def _normalized(text: str) -> str:
@@ -163,6 +165,37 @@ def _contains(text: str, phrase: str) -> bool:
     return bool(re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", text))
 
 
+def _grounded_pairs(passage: str, subjects: list[str], phrases: list[str]) -> bool:
+    """Require independent support in the passage even if rubric and example agree."""
+    expected = {frozenset(pair) for pair in zip(subjects, phrases, strict=True)}
+    terms = "|".join(re.escape(value) for value in subjects + phrases)
+    anchors = re.compile(r"(?<!\w)(?:" + terms + r")(?!\w)")
+    found = set()
+    for sentence in _SENTENCE.split(passage):
+        hits = list(anchors.finditer(sentence))
+        words = [hit.group() for hit in hits]
+        if not set(subjects).intersection(words) or not set(phrases).intersection(words):
+            # Context alone cannot prove either pairing. Never link across sentences.
+            continue
+        if (
+            len(words) == 4
+            and re.search(r"\brespectively\b", sentence)
+            and set(words[:2]) in (set(subjects), set(phrases))
+        ):
+            # Two lists joined by "respectively" pair by position.
+            pairs = [frozenset((words[0], words[2])), frozenset((words[1], words[3]))]
+        elif len(words) == 4 and _JOIN.search(sentence, hits[1].end(), hits[2].start()):
+            # Each side of a conjunction must stand on its own. The evidence can
+            # precede its owner, including a time label at the end of a clause.
+            pairs = [frozenset(words[:2]), frozenset(words[2:])]
+        else:
+            pairs = [frozenset(words)]
+        if not expected.issuperset(pairs):
+            return False
+        found.update(pairs)
+    return found == expected
+
+
 def _verify_linked_facts(
     grader: GraderClient, rule: dict, answer: str, question: str, passage: str, topic: str
 ) -> str | None:
@@ -207,6 +240,8 @@ def _verify_linked_facts(
         phrases.append(phrase)
         paraphrases.append(choices)
     if any(_contains(fact, label) for fact in known for label in subjects if label):
+        return _INCONSISTENT
+    if count == 2 and not _grounded_pairs(passage, subjects, phrases):
         return _INCONSISTENT
 
     def sentence(index: int, fact: str) -> str:
