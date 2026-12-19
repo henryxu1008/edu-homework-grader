@@ -29,9 +29,9 @@ test('reading assistance is opt-in, flags uncertainty and keeps the teacher deci
     expect(route.request().postDataJSON()).toEqual({ version: 4 })
     return route.fulfill({ json: {
       task_id: task.id, version: 4, requires_review: true, model: 'cross-encoder/nli-deberta-v3-small',
-      max_score: 1, suggested_score: null, points: [
-        { code: 'a', subject: 'Mia', evidence: 'Mia borrowed two books', reason: 'supported_paraphrase', risks: [], score: 0.5, max_score: 0.5 },
-        { code: 'b', subject: 'Leo', evidence: 'Leo borrowed five', reason: 'needs_check', risks: ['quantity'], score: null, max_score: 0.5 },
+      points: [
+        { code: 'a', subject: 'Mia', evidence: 'Mia borrowed two books', reason: 'supported_paraphrase', risks: [] },
+        { code: 'b', subject: 'Leo', evidence: 'Leo borrowed five', reason: 'needs_check', risks: ['quantity'] },
       ],
     } })
   })
@@ -40,15 +40,18 @@ test('reading assistance is opt-in, flags uncertainty and keeps the teacher deci
   await open.click()
   await page.getByLabel('处理方式').selectOption('adjust_score')
   await page.getByLabel('最终分数').fill('0.5')
-  await page.getByLabel('处理理由').fill('第一处数量正确，第二处与原文不符。')
+  await page.getByLabel('处理理由').fill('我核对了两人各自借书的数量。')
   expect(analyses).toBe(0)
   await page.getByRole('button', { name: '分析阅读答案' }).click()
   const assist = page.getByRole('region', { name: '阅读复核辅助' })
   await expect(assist).toContainText('核对数量和单位')
-  await expect(assist).toContainText('暂不建议分数')
+  await expect(assist).toContainText('找到相近表达，请逐项核实')
+  await expect(assist).toContainText('时间条件和事实归属')
+  await expect(assist).not.toContainText(/分|建议|正确|一致|符合|[0-9] *\//)
+  await expect(page.locator('#review-detail .evidence')).toContainText('系统暂分')
   await expect(page.getByLabel('处理方式')).toHaveValue('adjust_score')
   await expect(page.getByLabel('最终分数')).toHaveValue('0.5')
-  await expect(page.getByLabel('处理理由')).toHaveValue('第一处数量正确，第二处与原文不符。')
+  await expect(page.getByLabel('处理理由')).toHaveValue('我核对了两人各自借书的数量。')
   await page.setViewportSize({ width: 390, height: 844 })
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 

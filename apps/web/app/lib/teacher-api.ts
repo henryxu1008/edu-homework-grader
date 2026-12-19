@@ -52,16 +52,12 @@ export interface ReadingAssistancePoint {
   evidence: string
   reason: string
   risks: string[]
-  score: number | null
-  max_score: number
 }
 
 export interface ReadingAssistance {
   task_id: string
   version: number
   model: 'cross-encoder/nli-deberta-v3-small'
-  suggested_score: number | null
-  max_score: 1
   requires_review: true
   points: ReadingAssistancePoint[]
 }

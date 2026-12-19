@@ -49,26 +49,12 @@ ANSWER = {
     "format": "text-v1",
     "text": "Mia packed a crimson parasol. Noah packed a green umbrella.",
 }
-SUPPORTED = {
-    "code": "p1",
-    "reason": "supported_entailment",
-    "score": 0.5,
-    "max_score": 0.5,
-    "risks": [],
-}
-WITHHELD = {
-    "code": "p2",
-    "reason": "needs_check",
-    "score": None,
-    "max_score": 0.5,
-    "risks": ["entity"],
-}
-ADVICE = {
+MATCH = {"code": "p1", "reason": "supported_entailment", "risks": []}
+CHECK = {"code": "p2", "reason": "needs_check", "risks": ["entity"]}
+EVIDENCE = {
     "model": "cross-encoder/nli-deberta-v3-small",
-    "suggested_score": None,
-    "max_score": 1,
     "requires_review": True,
-    "points": [WITHHELD, SUPPORTED],
+    "points": [CHECK, MATCH],
 }
 
 
@@ -120,7 +106,7 @@ def task(session, monkeypatch):
 def upstream(monkeypatch):
     post = Mock(
         return_value=httpx.Response(
-            200, json=ADVICE, request=httpx.Request("POST", "http://localhost/")
+            200, json=EVIDENCE, request=httpx.Request("POST", "http://localhost/")
         )
     )
     monkeypatch.setattr(httpx, "post", post)
@@ -161,12 +147,12 @@ def test_snapshot_only_facts_bound_by_code_no_grade_or_audit_writes(
     response = _assist(client, task)
     assert response.status_code == 200
     assert response.headers["cache-control"] == "private, no-store"
-    assert response.json() == ADVICE | {
+    assert response.json() == EVIDENCE | {
         "task_id": str(task.id),
         "version": 0,
         "points": [
-            SUPPORTED | {"subject": "Mia", "evidence": "red umbrella"},
-            WITHHELD | {"subject": "Noah", "evidence": "blue umbrella"},
+            MATCH | {"subject": "Mia", "evidence": "red umbrella"},
+            CHECK | {"subject": "Noah", "evidence": "blue umbrella"},
         ],
     }
     upstream.assert_called_once_with(
@@ -181,21 +167,24 @@ def test_snapshot_only_facts_bound_by_code_no_grade_or_audit_writes(
     assert session.scalars(select(GradingRun)).all() == [task.grading_run]
 
 
-def test_supported_total_still_needs_review(client, task, upstream):
+def test_no_risks_still_requires_teacher_review_and_never_returns_scores(client, task, upstream):
     upstream.return_value = httpx.Response(
         200,
-        json=ADVICE
-        | {
-            "points": [SUPPORTED, SUPPORTED | {"code": "p2", "reason": "phrase"}],
-            "suggested_score": 1,
-        },
+        json=EVIDENCE | {"points": [MATCH, MATCH | {"code": "p2", "reason": "phrase"}]},
         request=httpx.Request("POST", "http://localhost/"),
     )
+    before = _detail(client, task)
     response = _assist(client, task)
     assert response.status_code == 200
-    assert response.json()["requires_review"] is True
-    assert response.json()["suggested_score"] == 1
-    assert _detail(client, task)["status"] == "open"
+    data = response.json()
+    assert set(data) == {"task_id", "version", "model", "requires_review", "points"}
+    assert data["requires_review"] is True
+    assert len(data["points"]) == 2
+    for point in data["points"]:
+        assert set(point) == {"code", "reason", "risks", "subject", "evidence"}
+        assert point["risks"] == []
+    assert before["status"] == "open"
+    assert _detail(client, task) == before
 
 
 def test_scoped_to_assigned_teacher_and_same_tenant(client, session, task, upstream):
@@ -285,27 +274,31 @@ def test_do_not_send_identity_or_use_untrusted_host(
     [
         {"requires_review": False},
         {"requires_review": 1},
+        {"suggested_score": None},
         {"suggested_score": 1},
+        {"max_score": 1},
+        {"confidence": 0.997},
         {"model": "unknown"},
-        {"max_score": True},
         {"answer": "private"},
-        {"points": [SUPPORTED, SUPPORTED]},
-        {"points": [SUPPORTED]},
-        {"points": [SUPPORTED, WITHHELD | {"code": "unexpected"}]},
-        {"points": [SUPPORTED, WITHHELD | {"score": 0.5}]},
-        {"points": [SUPPORTED, WITHHELD | {"risks": []}]},
-        {"points": [SUPPORTED, WITHHELD | {"risks": ["private"]}]},
-        {"points": [SUPPORTED, WITHHELD | {"evidence": "private"}]},
-        {"points": [SUPPORTED | {"reason": "private"}, WITHHELD]},
-        {"points": [SUPPORTED | {"max_score": 1}, WITHHELD]},
-        {"points": [SUPPORTED | {"score": True}, WITHHELD]},
-        {"points": [SUPPORTED | {"score": 0}, WITHHELD]},
-        {"points": [SUPPORTED | {"risks": ["entity"]}, WITHHELD]},
+        {"points": [MATCH, MATCH]},
+        {"points": [MATCH]},
+        {"points": [MATCH, CHECK | {"code": "unexpected"}]},
+        {"points": [MATCH, CHECK | {"score": None}]},
+        {"points": [MATCH, CHECK | {"risks": []}]},
+        {"points": [MATCH, CHECK | {"risks": ["private"]}]},
+        {"points": [MATCH, CHECK | {"risks": ["entity", "entity"]}]},
+        {"points": [MATCH, CHECK | {"evidence": "private"}]},
+        {"points": [MATCH, CHECK | {"subject": "private"}]},
+        {"points": [MATCH | {"reason": "private"}, CHECK]},
+        {"points": [MATCH | {"max_score": 0.5}, CHECK]},
+        {"points": [MATCH | {"score": 0.5}, CHECK]},
+        {"points": [MATCH | {"confidence": 0.997}, CHECK]},
+        {"points": [MATCH | {"risks": ["entity"]}, CHECK]},
     ],
 )
-def test_invalid_processor_advice_is_sanitized(client, task, upstream, changes):
+def test_invalid_processor_evidence_is_sanitized(client, task, upstream, changes):
     upstream.return_value = httpx.Response(
-        200, json=ADVICE | changes, request=httpx.Request("POST", "http://localhost/")
+        200, json=EVIDENCE | changes, request=httpx.Request("POST", "http://localhost/")
     )
     response = _assist(client, task)
     assert response.status_code == 503
@@ -321,7 +314,7 @@ def test_timeout_keeps_manual_review_available(client, task, upstream):
 
 
 @pytest.mark.parametrize("change", ["version", "consent"])
-def test_revoke_stale_advice_after_inference(client, session, task, upstream, change):
+def test_revoke_stale_evidence_after_inference(client, session, task, upstream, change):
     def changed(*args, **kwargs):
         assert not session.in_transaction()
         if change == "version":

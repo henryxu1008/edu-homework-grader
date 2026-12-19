@@ -35,7 +35,7 @@ from .math_ast import (
 from .mathjson import MathJsonValidationError, normalize_mathjson
 from .models import GradingResult
 from .nli_model import LocalClassifier
-from .reading_assistance import AssistanceRequest, ReadingSuggestion, assist_reading
+from .reading_assistance import AssistanceRequest, ReadingEvidence, assist_reading
 
 
 def _embedding_dependency_version() -> dict[str, str]:
@@ -191,7 +191,7 @@ def english_grade(request: EnglishGradeRequest) -> GradingResult:
 
 
 @app.post("/v1/assist/reading", tags=["internal"])
-def reading_assistance(request: AssistanceRequest, response: Response) -> ReadingSuggestion:
+def reading_assistance(request: AssistanceRequest, response: Response) -> ReadingEvidence:
     response.headers["Cache-Control"] = "private, no-store"
     try:
         assert_deidentified_payload(request.model_dump())

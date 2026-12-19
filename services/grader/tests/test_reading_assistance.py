@@ -71,9 +71,9 @@ class Certain:
 )
 def test_certain_inference_cannot_override_a_conflict(rule, answer, risk):
     suggestion = assist_reading(rule, answer, SIMILAR, Certain())
-    assert suggestion.requires_review and suggestion.suggested_score is None
+    assert suggestion.requires_review and "score" not in suggestion.model_dump_json()
     point = suggestion.points[0]
-    assert risk in point.risks and point.score is None and point.reason == "needs_check"
+    assert risk in point.risks and point.reason == "needs_check"
     assert "entailment_threshold" not in suggestion.model_dump_json()
 
 
@@ -86,7 +86,7 @@ def test_certain_inference_cannot_override_a_conflict(rule, answer, risk):
 )
 def test_previous_false_positives_reproduced_without_changing_the_baseline(rule, answer):
     assert grade_trial(rule, answer, SIMILAR, Certain()).score == 1
-    assert assist_reading(rule, answer, SIMILAR, Certain()).suggested_score is None
+    assert assist_reading(rule, answer, SIMILAR, Certain()).points[0].risks
     assert grade_reading(rule, answer, SIMILAR).score == 0
 
 
@@ -111,15 +111,15 @@ def test_previous_false_positives_reproduced_without_changing_the_baseline(rule,
 )
 def test_valid_rewording_and_inverse_aliases(rule, answer, reason):
     suggestion = assist_reading(rule, answer, SIMILAR, Certain())
-    assert suggestion.requires_review and suggestion.suggested_score == 1
+    assert suggestion.requires_review and "score" not in suggestion.model_dump_json()
     point = suggestion.points[0]
-    assert point.reason == reason and not point.risks and point.score == 1
+    assert point.reason == reason and not point.risks
 
 
 def test_do_not_assume_zero_for_a_missing_point():
     result = assist_reading(PAIR, "Maya was beside the gate.", SIMILAR, Certain())
-    assert result.suggested_score is None
-    assert [p.score for p in result.points] == [0.5, None]
+    assert "score" not in result.model_dump_json()
+    assert result.points[0].reason == "phrase"
     assert result.points[1].risks == ["ownership"]
 
 
@@ -161,15 +161,13 @@ def test_internal_service_returns_only_per_point_advice(client):
     assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
     assert response.json() == dict(
         model="cross-encoder/nli-deberta-v3-small",
-        max_score=1,
         requires_review=True,
-        suggested_score=1,
-        points=[dict(code="0", score=1, max_score=1, risks=[], reason="supported_entailment")],
+        points=[dict(code="0", risks=[], reason="supported_entailment")],
     )
     assert ANSWER not in response.text
     main.app.state.semantic_similarity = StaticSimilarity(0.1)
     response = client.post(PATH, json=BODY)
-    assert response.json()["suggested_score"] is None
+    assert "score" not in response.text
     assert response.json()["points"][0]["risks"] == ["insufficient"]
 
 
@@ -208,6 +206,19 @@ def test_long_paraphrase_retaining_the_object_is_not_a_single_slot_change():
     answer = (
         "A truck making deliveries had caused a split in one of the beams holding up the bridge."
     )
-    assert assist_reading(rule, answer, SIMILAR, Certain()).suggested_score == 1
+    assert not assist_reading(rule, answer, SIMILAR, Certain()).points[0].risks
     wrong = "A delivery truck had cracked one of the bridge's handrails."
     assert assist_reading(rule, wrong, SIMILAR, Certain()).points[0].risks == ["entity"]
+
+
+@pytest.mark.parametrize(
+    "answer", ["The bell rope had snapped.", ANSWER, "The bell rope had not snapped."]
+)
+def test_neither_literal_nor_semantic_evidence_can_suggest_marks(client, answer):
+    main.app.state.reading_nli = Certain()
+    response = client.post(PATH, json=BODY | {"text": answer})
+    assert response.status_code == 200
+    data = response.json()
+    assert set(data) == {"model", "requires_review", "points"}
+    assert data["requires_review"] and len(data["points"]) == 1
+    assert set(data["points"][0]) == {"code", "reason", "risks"}

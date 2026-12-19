@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { AlertTriangle, BookOpenCheck } from '@lucide/vue'
-import { fetchCurrentPrincipal, formatPoints } from '../../lib/student-api'
-import { fetchReadingAssistance, type ReadingAssistance, type ReadingAssistancePoint } from '../../lib/teacher-api'
+import { onBeforeUnmount, ref, watch } from 'vue'
+import { AlertTriangle, BookOpenText } from '@lucide/vue'
+import { fetchCurrentPrincipal } from '../../lib/student-api'
+import { fetchReadingAssistance, type ReadingAssistancePoint } from '../../lib/teacher-api'
 
 const props = defineProps<{ taskId: string; version: number; disabled: boolean }>()
-const result = ref<ReadingAssistance | null>(null)
+const points = ref<ReadingAssistancePoint[]>([])
 const state = ref<'idle' | 'loading' | 'error' | 'stale'>('idle')
 let pending: AbortController | undefined
 
@@ -18,29 +18,18 @@ const risks: Record<string, string> = {
   uncertain: '表述存在歧义，请结合上下文判断',
   insufficient: '证据不足，请人工判断',
 }
-const support: Record<string, string> = {
-  phrase: '与原文证据一致',
-  alternative: '符合预设的同义表达',
-  supported_paraphrase: '措辞有变化，关键信息一致',
-  cause_phrase: '原因与原文证据一致',
-  supported_entailment: '模型认为含义相近，请核对细节',
+const hints: Record<string, string> = {
+  phrase: '原文短语出现在作答中，请核对上下文',
+  alternative: '作答中出现了备选表达，请核对具体含义',
+  supported_paraphrase: '找到相近表达，请逐项核实',
+  cause_phrase: '作答中出现了原因短语，请核对因果关系',
+  supported_entailment: '模型找到相近表达，请核对含义和条件',
 }
-
-function needsCheck(point: ReadingAssistancePoint) {
-  return point.risks.length > 0 || !Object.hasOwn(support, point.reason) || point.score === null
-}
-
-const suggestion = computed(() => {
-  const data = result.value
-  if (!data || data.suggested_score === null || data.points.some(needsCheck)) return null
-  const sum = data.points.reduce((n, p) => n + (p.score ?? 0), 0)
-  return data.suggested_score === sum && sum <= data.max_score ? sum : null
-})
 
 function reset() {
   pending?.abort()
   pending = undefined
-  result.value = null
+  points.value = []
   state.value = 'idle'
 }
 watch(() => [props.taskId, props.version], reset)
@@ -63,13 +52,13 @@ async function analyse() {
       return
     }
     if (data.requires_review !== true || data.model !== 'cross-encoder/nli-deberta-v3-small'
-      || data.max_score !== 1 || !Array.isArray(data.points) || ![1, 2].includes(data.points.length)
-      || data.points.some(p => !Array.isArray(p.risks) || typeof p.evidence !== 'string'
-        || typeof p.subject !== 'string' || p.max_score !== 1 / data.points.length
-        || (p.score !== null && p.score !== p.max_score))) {
+      || !Array.isArray(data.points) || ![1, 2].includes(data.points.length)
+      || data.points.some(p => typeof p.code !== 'string' || typeof p.reason !== 'string'
+        || typeof p.subject !== 'string' || typeof p.evidence !== 'string'
+        || !Array.isArray(p.risks) || p.risks.some(r => typeof r !== 'string'))) {
       throw new Error('Invalid reading evidence')
     }
-    result.value = data
+    points.value = data.points.map(({ code, subject, evidence, reason, risks }) => ({ code, subject, evidence, reason, risks }))
     state.value = 'idle'
   } catch (error) {
     if (controller.signal.aborted) return
@@ -85,31 +74,27 @@ async function analyse() {
 <template>
   <section class="assist" aria-label="阅读复核辅助" :aria-busy="state === 'loading'">
     <div class="heading">
-      <h3><BookOpenCheck :size="18" aria-hidden="true" />阅读复核辅助</h3>
+      <h3><BookOpenText :size="18" aria-hidden="true" />阅读复核辅助</h3>
       <button
-        v-if="!result && state !== 'stale'" class="button secondary compact" type="button"
+        v-if="!points.length && state !== 'stale'" class="button secondary compact" type="button"
         :disabled="disabled || state === 'loading'" @click="analyse"
       >{{ state === 'loading' ? '分析中…' : state === 'error' ? '重试分析' : '分析阅读答案' }}</button>
-      <strong v-if="suggestion !== null" class="score">建议 {{ formatPoints(suggestion) }} / 1 分</strong>
-      <span v-else-if="result" class="tag warn">需核对，暂不建议分数</span>
+      <span v-if="points.length" class="tag">仅供核对</span>
     </div>
     <p v-if="state === 'error'" role="status" class="alert">暂时无法分析。可直接对照原文和评分规则人工复核。</p>
     <p v-else-if="state === 'stale'" role="status" class="alert">任务已更新，请重新打开「查看证据」核对最新答案。</p>
-    <ol v-else-if="result" aria-live="polite">
-      <li v-for="(point, index) in result.points" :key="point.code">
-        <div class="heading">
-          <strong>得分点 {{ index + 1 }}<template v-if="point.subject"> · {{ point.subject }}</template></strong>
-          <span v-if="!needsCheck(point) && point.score !== null">{{ formatPoints(point.score) }} / {{ formatPoints(point.max_score) }} 分</span>
-        </div>
+    <ol v-else-if="points.length" aria-live="polite">
+      <li v-for="(point, index) in points" :key="point.code">
+        <strong>核对点 {{ index + 1 }}<template v-if="point.subject"> · {{ point.subject }}</template></strong>
         <p class="quote">{{ point.evidence }}</p>
-        <p v-if="needsCheck(point)" class="alert">
+        <p v-if="point.risks.length" class="alert">
           <AlertTriangle :size="15" aria-hidden="true" />
-          {{ point.risks.length ? point.risks.map(r => Object.hasOwn(risks, r) ? risks[r] : '请对照原文核实').join('。') : '请对照原文核实' }}
+          {{ point.risks.map(r => Object.hasOwn(risks, r) ? risks[r] : '请对照原文核实').join('。') }}
         </p>
-        <p v-else class="reason">{{ support[point.reason] }}</p>
+        <p v-else class="reason">{{ Object.hasOwn(hints, point.reason) ? hints[point.reason] : '请对照原文核实' }}</p>
       </li>
     </ol>
-    <p class="note">DeBERTa 仅辅助核对得分点，不自动改分。请根据原文和学生答案作出复核决定。</p>
+    <p class="note">DeBERTa 仅提供核对线索。即使没有风险提示，也请对照题干和原文，逐项核实时间条件和事实归属。</p>
   </section>
 </template>
 
@@ -123,6 +108,6 @@ li { padding: 12px 0; border-top: 1px solid #dde3f0; font-size: 14px; }
 li:last-child { padding-bottom: 4px; }
 .quote { margin: 7px 0; color: var(--ink); padding-left: 10px; border-left: 3px solid #c3c9ec; white-space: pre-wrap; }
 .alert { color: #91450a; font-weight: 600; margin-top: 6px; }
-.reason, .score { color: #115f52; }
+.reason { color: #455681; }
 .note { font-size: 13px; color: #556680; margin-top: 8px; }
 </style>

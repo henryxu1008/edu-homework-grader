@@ -1,4 +1,4 @@
-"""Read-only, per-fact suggestions. Never a grading policy or an approval."""
+"""Read-only, per-fact evidence. Never a grading policy or an approval."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ Risk = Literal[
 ]
 
 
-class PointSuggestion(BaseModel):
+class ReadingPointEvidence(BaseModel):
     code: str
     reason: Literal[
         "phrase",
@@ -48,16 +48,12 @@ class PointSuggestion(BaseModel):
         "needs_check",
     ]
     risks: list[Risk]
-    score: float | None
-    max_score: float
 
 
-class ReadingSuggestion(BaseModel):
+class ReadingEvidence(BaseModel):
     model: str = SNAPSHOTS["deberta"][0]
     requires_review: Literal[True] = True
-    suggested_score: float | None
-    max_score: float = 1
-    points: list[PointSuggestion]
+    points: list[ReadingPointEvidence]
 
 
 # Compare with the closest *whole* reference. Taking the union of words from
@@ -207,11 +203,11 @@ def _fact_risks(fact: str, phrases: list[str]) -> list[Risk]:
 
 def assist_reading(
     rule: ReadingRule, answer: str, similarity: SemanticSimilarity, model: Entailment
-) -> ReadingSuggestion:
+) -> ReadingEvidence:
     return review_candidate(rule, answer, grade_trial(rule, answer, similarity, model))
 
 
-def review_candidate(rule: ReadingRule, answer: str, trial: GradingResult) -> ReadingSuggestion:
+def review_candidate(rule: ReadingRule, answer: str, trial: GradingResult) -> ReadingEvidence:
     """Use the identical candidate in both arms of an offline paired comparison."""
     if not trial.requires_review or trial.decision != "needs_review":
         raise ValueError("Expected a provisional reading candidate")
@@ -219,7 +215,7 @@ def review_candidate(rule: ReadingRule, answer: str, trial: GradingResult) -> Re
     subjects = [_words(p.subject) for p in points]
     clauses = _clauses(answer, subjects)
     shared = len(points) == 2 and any(c.text in subjects and c.label is None for c in clauses)
-    suggestions = []
+    evidence = []
     for point, signal, criterion in zip(points, trial.signals, trial.criteria, strict=True):
         if signal.get("nli_unavailable"):
             raise EnglishDependencyError("Reading assistance unavailable")
@@ -234,16 +230,13 @@ def review_candidate(rule: ReadingRule, answer: str, trial: GradingResult) -> Re
             risks = _fact_risks(fact, point.phrases)
         if not risks and not criterion.passed:
             risks.append("insufficient")
-        suggestions.append(
-            PointSuggestion(
+        evidence.append(
+            ReadingPointEvidence(
                 code=point.id,
                 reason="needs_check" if risks else signal["reason"],
                 risks=risks,
-                score=None if risks else point.score,
-                max_score=point.score,
             )
         )
-    return ReadingSuggestion(
-        points=suggestions,
-        suggested_score=None if any(p.risks for p in suggestions) else rule.max_score,
-    )
+    # Even an exact match may contradict a time or role in the question.
+    # No amount of lexical or semantic similarity authorizes a score.
+    return ReadingEvidence(points=evidence)

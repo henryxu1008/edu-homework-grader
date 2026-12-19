@@ -68,10 +68,13 @@ def evaluate(questions, similarity, models):
             )
             if "deberta" in models:
                 review = review_candidate(rule, text, results["deberta"])
-                # Preserve abstentions as null. Only the paired metric uses a fallback.
+                # Experimental scores belong only to this offline comparison.
+                # The HTTP evidence contract contains neither points nor totals in marks.
+                hypothetical = None if any(p.risks for p in review.points) else rule.max_score
                 rows[-1]["assistance"] = review.model_dump()
+                rows[-1]["hypothetical_score"] = hypothetical
                 rows[-1]["scores"]["assisted"] = (
-                    base.score if review.suggested_score is None else review.suggested_score
+                    base.score if hypothetical is None else hypothetical
                 )
     return rows
 
@@ -108,7 +111,7 @@ def main():
     }
     args.output.write_text(json.dumps(result, indent=2), encoding="utf-8")
     print("Answers", len(rows))
-    print("Withheld", sum(r["assistance"]["suggested_score"] is None for r in rows))
+    print("Withheld", sum(r["hypothetical_score"] is None for r in rows))
     print(
         "New over-credit",
         sum(r["scores"]["assisted"] > max(r["scores"]["current"], r["expected"]) for r in rows),

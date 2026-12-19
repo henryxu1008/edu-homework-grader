@@ -7,8 +7,8 @@ import type { ReadingAssistance } from '../app/lib/teacher-api'
 
 const analysis: ReadingAssistance = {
   task_id: 'task/one', version: 3, model: 'cross-encoder/nli-deberta-v3-small',
-  requires_review: true, suggested_score: 1, max_score: 1,
-  points: [{ code: 'a', subject: 'Lucy', evidence: 'Lucy read a book.', reason: 'phrase', score: 1, max_score: 1, risks: [] }],
+  requires_review: true,
+  points: [{ code: 'a', subject: 'Lucy', evidence: 'Lucy read a book.', reason: 'phrase', risks: [] }],
 }
 
 function subject() {
@@ -21,7 +21,7 @@ function subject() {
 describe('teacher reading assistance', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('only requests a read-only suggestion on demand with the current version and CSRF token', async () => {
+  it('only requests reading evidence on demand with the current version and CSRF token', async () => {
     const { request, wrapper } = subject()
     expect(request).not.toHaveBeenCalled()
     request.mockResolvedValueOnce(analysis)
@@ -33,7 +33,10 @@ describe('teacher reading assistance', () => {
       method: 'POST', cache: 'no-store', retry: 0, signal: expect.any(AbortSignal),
       headers: { 'X-CSRF-Token': 'token' }, body: { version: 3 },
     })
-    expect(wrapper.text()).toContain('建议 1 / 1 分')
+    expect(wrapper.text()).toContain('原文短语出现在作答中')
+    expect(wrapper.text()).toContain('即使没有风险提示，也请对照题干和原文')
+    expect(wrapper.text()).toContain('时间条件和事实归属')
+    expect(wrapper.text()).not.toMatch(/分|建议|正确|一致|符合|[0-9] *\//)
     expect(wrapper.text()).toContain('Lucy read a book.')
     expect(wrapper.find('input,textarea,select,button').exists()).toBe(false)
     await wrapper.setProps({ version: 4 })
@@ -41,14 +44,35 @@ describe('teacher reading assistance', () => {
     wrapper.unmount()
   })
 
-  it('withholds an inconsistent total and point score if the evidence has any risk', async () => {
+  it('shows the risks and never copies a hidden score from a legacy response', async () => {
     const { request, wrapper } = subject()
-    request.mockResolvedValueOnce({ ...analysis, points: [{ ...analysis.points[0], risks: ['quantity', 'unknown'] }] })
+    request.mockResolvedValueOnce({
+      ...analysis, suggested_score: 1, max_score: 1,
+      points: [{ ...analysis.points[0], score: 1, max_score: 1, risks: ['quantity', 'unknown'] }],
+    })
     await wrapper.get('button').trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('暂不建议分数')
+    expect(wrapper.text()).not.toMatch(/分|建议|正确|一致|符合/)
     expect(wrapper.text()).toContain('核对数量和单位')
     expect(wrapper.text()).not.toContain('1 / 1')
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['supported_entailment', '模型找到相近表达'],
+    ['supported_paraphrase', '找到相近表达'],
+    ['cause_phrase', '请核对因果关系'],
+    ['alternative', '请核对具体含义'],
+    ['needs_check', '请对照原文核实'],
+    ['unknown', '请对照原文核实'],
+  ])('keeps %s neutral even without a flagged risk', async (reason, hint) => {
+    const { request, wrapper } = subject()
+    request.mockResolvedValueOnce({ ...analysis, points: [{ ...analysis.points[0], reason }] })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain(hint)
+    expect(wrapper.text()).toContain('即使没有风险提示')
+    expect(wrapper.text()).not.toMatch(/分|建议|正确|一致|符合|[0-9] *\//)
     wrapper.unmount()
   })
 
