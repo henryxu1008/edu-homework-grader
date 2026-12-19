@@ -148,6 +148,7 @@ def _contains(text: str, phrase: str) -> bool:
 class _Clause:
     text: str
     label: str | None
+    original: str
 
     def mentions(self, subject: str) -> bool:
         if self.label is not None:
@@ -158,15 +159,19 @@ class _Clause:
 def _clause(sentence: str) -> _Clause:
     label, marker, fact = sentence.partition(":")
     if marker and _words(label) and not (label[-1:].isdigit() and fact[:1].isdigit()):
-        return _Clause(_words(fact), _words(label))
-    return _Clause(_words(sentence), None)
+        return _Clause(_words(fact), _words(label), sentence.strip())
+    return _Clause(_words(sentence), None, sentence.strip())
 
 
 def _clauses(answer: str, subjects: list[str]) -> list[_Clause]:
     """Keep introductory commas and compound objects within their own fact."""
     clauses = []
     for sentence in _CLAUSE.split(answer):
-        clause = _clause(sentence) if len(subjects) == 2 else _Clause(_words(sentence), None)
+        clause = (
+            _clause(sentence)
+            if len(subjects) == 2
+            else _Clause(_words(sentence), None, sentence.strip())
+        )
         if not clause.text:
             continue
         if len(subjects) == 2:

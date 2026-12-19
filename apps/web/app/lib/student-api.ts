@@ -20,6 +20,8 @@ export interface PracticeLocation {
 }
 
 export interface KnowledgeMastery {
+  model_version: string
+  evidence_level: 'limited' | 'moderate' | 'strong'
   class_name: string
   subject: 'mathematics' | 'english'
   knowledge_point: string

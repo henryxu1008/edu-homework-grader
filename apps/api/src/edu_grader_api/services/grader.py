@@ -107,23 +107,12 @@ class HttpGraderClient:
             grader_version=data["grader_version"],
         )
 
-    def reading_assistance(self, rule: dict, answer: dict) -> object:
+    def reading_assistance(
+        self, rule: dict, answer: dict, *, prompt: str, reading_material: str
+    ) -> object:
         """Transmit only bounded E4@3 snapshots, never task or student metadata."""
-        text = _text_answer(answer)
-        if not text.strip() or len(text) > 4000 or validate_policy("E4", "3", rule):
-            raise ValueError("Invalid reading snapshot")
-        assert_deidentified_text(text)
-        for point in rule["scoring_points"]:
-            for value in (
-                point["id"],
-                point["subject"],
-                *point["evidence_phrases"],
-                *point["alternatives"],
-            ):
-                assert_deidentified_text(value)
-        return self._post(
-            "/v1/assist/reading", {"rule": rule, "text": text}, operation="reading_assistance"
-        ).json()
+        payload = reading_assistance_payload(rule, answer, prompt, reading_material)
+        return self._post("/v1/assist/reading", payload, operation="reading_assistance").json()
 
     def normalize_math_answer(self, answer_json: dict[str, object]) -> dict[str, object]:
         mathjson = answer_json.get("mathjson")
@@ -248,6 +237,34 @@ class HttpGraderClient:
                 "tolerance": str(tolerance),
             },
         )
+
+
+def reading_assistance_payload(
+    rule: dict, answer: dict, prompt: str, reading_material: str
+) -> dict[str, object]:
+    """Keep exact Unicode offsets. Check whitespace without modifying the text."""
+    text = _text_answer(answer)
+    for value, limit in ((text, 4000), (prompt, 10_000), (reading_material, 20_000)):
+        if not isinstance(value, str) or len(value) > limit or not value.strip():
+            raise ValueError("Invalid reading snapshot")
+        assert_deidentified_text(value)
+    if validate_policy("E4", "3", rule):
+        raise ValueError("Invalid reading rule")
+    for point in rule["scoring_points"]:
+        for value in (
+            point["id"],
+            point["subject"],
+            *point["evidence_phrases"],
+            *point["alternatives"],
+        ):
+            assert_deidentified_text(value)
+    return {
+        "schema_version": "reading-evidence-v2",
+        "rule": rule,
+        "text": text,
+        "prompt": prompt,
+        "reading_material": reading_material,
+    }
 
 
 def _english_request(

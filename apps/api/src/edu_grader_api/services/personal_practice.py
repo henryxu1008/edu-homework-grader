@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import asdict
+from datetime import datetime
 from math import isfinite
 from typing import NamedTuple
 from uuid import UUID
@@ -10,6 +11,7 @@ from sqlalchemy import Row, and_, func, select
 from sqlalchemy.orm import Session, load_only
 
 from ..models import (
+    ACTIVE_PRIVACY_REQUEST_STATUSES,
     Assignment,
     AssignmentItem,
     AssignmentStatus,
@@ -26,19 +28,24 @@ from ..models import (
     GenerationJob,
     GradePublication,
     GradingPolicy,
+    GuardianConsentStatus,
+    PrivacyRequest,
     Question,
     QuestionVersion,
     ReviewAction,
+    ReviewDecision,
     Role,
     StudentAttempt,
+    StudentGuardianConsent,
     User,
     VersionStatus,
     utc_now,
 )
-from .assignment_results import current_review_tasks, final_score, fully_reviewed
+from .assignment_results import current_review_tasks, final_decision, fully_reviewed
 from .assignments import SUBJECT_QUESTION_TYPES
 from .generation import GenerationServiceError, job_variant_source
-from .practice_mastery import Mastery, estimate
+from .practice_events import PracticeEvent, as_utc
+from .practice_mastery import Mastery, replay_mastery
 
 
 class _Objective(NamedTuple):
@@ -86,10 +93,15 @@ def _visible_items(session: Session, tenant_id: UUID, student_id: UUID) -> list[
                 StudentAttempt.attempt_number,
                 completed_at.label("submitted_at"),
                 GradePublication.id.label("publication_id"),
+                GradePublication.published_at.label("published_at"),
             )
             .select_from(Assignment)
             .join(Classroom, Classroom.id == Assignment.class_id)
             .join(Enrollment, Enrollment.class_id == Classroom.id)
+            .join(User, User.id == Enrollment.student_id)
+            .join(
+                StudentGuardianConsent, StudentGuardianConsent.student_id == Enrollment.student_id
+            )
             .join(AssignmentItem, AssignmentItem.assignment_id == Assignment.id)
             .join(
                 QuestionVersion,
@@ -113,6 +125,18 @@ def _visible_items(session: Session, tenant_id: UUID, student_id: UUID) -> list[
                 Assignment.status == AssignmentStatus.PUBLISHED,
                 Classroom.tenant_id == tenant_id,
                 Enrollment.student_id == student_id,
+                # Authorize the source snapshot itself, including direct service callers.
+                User.tenant_id == tenant_id,
+                User.role == Role.STUDENT,
+                StudentGuardianConsent.status.in_(
+                    (GuardianConsentStatus.GRANTED, GuardianConsentStatus.NOT_REQUIRED)
+                ),
+                ~select(PrivacyRequest.id)
+                .where(
+                    PrivacyRequest.student_id == student_id,
+                    PrivacyRequest.status.in_(ACTIVE_PRIVACY_REQUEST_STATUSES),
+                )
+                .exists(),
                 Question.tenant_id == tenant_id,
                 QuestionVersion.status == VersionStatus.PUBLISHED,
             )
@@ -222,35 +246,53 @@ def _location(item: Row) -> dict:
     }
 
 
-def _published_outcomes(session: Session, items: list[Row]) -> dict[UUID, float]:
+class _Outcome(NamedTuple):
+    answer_id: UUID
+    decision: ReviewDecision
+    ratio: float
+
+
+def _published_outcomes(
+    session: Session, items: list[Row], *, now: datetime
+) -> dict[UUID, _Outcome]:
     """A missing entry means this item is not eligible for student feedback."""
+    by_id = {item.item_id: item for item in items}
     item_ids = defaultdict(set)
     for item in items:
-        if item.publication_id and item.status == AttemptStatus.SUBMITTED:
+        if (
+            item.publication_id
+            and item.status == AttemptStatus.SUBMITTED
+            and as_utc(item.published_at) <= now
+            and as_utc(item.submitted_at) <= now
+        ):
             item_ids[item.attempt_id].add(item.item_id)
     tasks = defaultdict(list)
     for task in current_review_tasks(session, attempt_ids=list(item_ids)):
         tasks[task.attempt_answer.attempt_id].append(task)
-    scores = {}
+    outcomes = {}
     for attempt_id, ids in item_ids.items():
         if not fully_reviewed(tasks[attempt_id], ids):
             continue
         for task in tasks[attempt_id]:
+            item = by_id[task.attempt_answer.assignment_item_id]
             run = task.grading_run
+            decision = final_decision(task)
             if (
                 run.grader_version == "grader-unavailable"
-                or not task.decisions
-                or any(
-                    decision.action not in (ReviewAction.CONFIRM, ReviewAction.ADJUST_SCORE)
-                    or decision.final_score is None
-                    for decision in task.decisions
-                )
+                or run.attempt_answer_id != task.attempt_answer_id
+                or run.question_version_id != item.version_id
+                or decision is None
+                or decision.action not in (ReviewAction.CONFIRM, ReviewAction.ADJUST_SCORE)
+                or decision.final_score is None
+                or as_utc(decision.created_at) > now
             ):
                 continue
-            score = final_score(task)
+            score = decision.final_score
             if isfinite(run.max_score) and run.max_score > 0 and 0 <= score <= run.max_score:
-                scores[task.attempt_answer.assignment_item_id] = score / run.max_score
-    return scores
+                outcomes[item.item_id] = _Outcome(
+                    task.attempt_answer_id, decision, score / run.max_score
+                )
+    return outcomes
 
 
 def _can_submit(item: Row) -> bool:
@@ -274,20 +316,47 @@ def _supports_self_check(question_type: str, policy_version: str | None) -> bool
 
 
 def _mastery(
-    items: list[Row], scores: dict[UUID, float], objectives: dict[UUID, _Objective]
+    items: list[Row],
+    outcomes: dict[UUID, _Outcome],
+    objectives: dict[UUID, _Objective],
+    *,
+    tenant_id: UUID,
+    student_id: UUID,
+    now: datetime,
 ) -> dict[_Objective, Mastery]:
-    # _visible_items is chronological. Repeating a version replaces its earlier
-    # evidence, including across assignments, without increasing sample size.
-    evidence = defaultdict(dict)
+    snapshot = []
     for item in items:
         objective = objectives.get(item.item_id)
-        if objective and item.item_id in scores:
-            evidence[objective][item.version_id] = (
-                item.submitted_at,
-                scores[item.item_id],
+        outcome = outcomes.get(item.item_id)
+        if objective is None or outcome is None:
+            continue
+        review = outcome.decision
+        snapshot.append(
+            PracticeEvent(
+                tenant_id=tenant_id,
+                student_id=student_id,
+                class_id=item.class_id,
+                subject=item.subject,
+                objective_revision_id=objective.revision_id,
+                question_version_id=item.version_id,
+                assignment_item_id=item.item_id,
+                publication_id=item.publication_id,
+                attempt_answer_id=outcome.answer_id,
+                attempt_number=item.attempt_number,
+                decision_id=review.id,
+                decision_version=review.task_version,
+                decision=review.action.value,
+                submitted_at=item.submitted_at,
+                published_at=item.published_at,
+                reviewed_at=review.created_at,
+                event_type="correction_published" if item.attempt_number > 1 else "grade_published",
+                score_ratio=outcome.ratio,
             )
-    now = utc_now()
-    return {key: estimate(rows.values(), now=now) for key, rows in evidence.items()}
+        )
+
+    states = replay_mastery(snapshot, tenant_id=tenant_id, student_id=student_id, as_of=now)
+    labels = {(o.class_id, o.subject, o.revision_id): o for o in objectives.values()}
+    return {labels[key]: state for key, state in states.items()}
 
 
 def _key(item: Row) -> tuple[UUID, str, UUID]:
@@ -427,11 +496,15 @@ def _recommendations(
 
 def get_practice(session: Session, *, tenant_id: UUID, student_id: UUID) -> dict[str, list[dict]]:
     items = _visible_items(session, tenant_id, student_id)
-    scores = _published_outcomes(session, items)
-    if not scores:
+    now = utc_now()
+    outcomes = _published_outcomes(session, items, now=now)
+    if not outcomes:
         return {"items": [], "mastery": []}
     objectives, sources = _accepted_links(session, tenant_id, items)
-    mastery = _mastery(items, scores, objectives)
+    mastery = _mastery(
+        items, outcomes, objectives, tenant_id=tenant_id, student_id=student_id, now=now
+    )
+    scores = {key: outcome.ratio for key, outcome in outcomes.items()}
     return {
         "items": _recommendations(session, items, scores, objectives, sources, mastery),
         "mastery": [

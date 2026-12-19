@@ -20,9 +20,11 @@ from edu_grader_api.models import (
     ReviewTaskStatus,
     StudentGuardianConsent,
     User,
+    VersionStatus,
 )
 from edu_grader_api.services import reading_assistance
 from edu_grader_api.services.assignments import get_student_assignment, save_answer, submit_attempt
+from edu_grader_api.services.grader import reading_assistance_payload
 from edu_grader_api.services.questions import GradeResult
 from edu_grader_api.settings import settings
 from test_assignments import authorize, published_e4_assignment_for_student
@@ -52,9 +54,64 @@ ANSWER = {
     "format": "text-v1",
     "text": "Mia packed a crimson parasol. Noah packed a green umbrella.",
 }
-MATCH = {"code": "p1", "reason": "supported_entailment", "risks": []}
-CHECK = {"code": "p2", "reason": "needs_check", "risks": ["entity"]}
+PROMPT = "   What did each child pack?  "
+RED = 'At 9 a.m. Mia packed a "RED  umbrella" because it was raining.'
+BLUE = "Mr. Noah packed a blue umbrella."
+MATERIAL = f"   \U0001f327  {RED}\r\n{BLUE}   "
+SCHEMA = "reading-evidence-v2"
+PAYLOAD = {
+    "schema_version": SCHEMA,
+    "rule": RULE,
+    "text": ANSWER["text"],
+    "prompt": PROMPT,
+    "reading_material": MATERIAL,
+}
+EMPTY_CONTEXT = {
+    "focus": "detail",
+    "source": None,
+    "anchor": None,
+    "subject": None,
+    "action": None,
+    "object": None,
+    "time": None,
+    "condition": None,
+    "cause": None,
+}
+RED_TEXT = EMPTY_CONTEXT | {
+    "source": RED,
+    "anchor": "RED  umbrella",
+    "subject": "Mia",
+    "action": "packed",
+    "object": 'a "RED  umbrella"',
+    "time": "At 9 a.m.",
+    "cause": "because it was raining",
+}
+BLUE_TEXT = EMPTY_CONTEXT | {
+    "source": BLUE,
+    "anchor": "blue umbrella",
+    "subject": "Mr. Noah",
+    "action": "packed",
+    "object": "a blue umbrella",
+}
+
+
+def _span(value, start=0):
+    position = MATERIAL.index(value, start)
+    return {"start": position, "end": position + len(value)}
+
+
+def _offsets(context):
+    start = MATERIAL.index(context["source"])
+    return {
+        key: (_span(value, start) if value and key != "focus" else value)
+        for key, value in context.items()
+    }
+
+
+MATCH = {"code": "p1", "reason": "supported_entailment", "risks": [], "context": _offsets(RED_TEXT)}
+CHECK = {"code": "p2", "reason": "needs_check", "risks": ["entity"], "context": _offsets(BLUE_TEXT)}
 EVIDENCE = {
+    "schema_version": SCHEMA,
     "model": "cross-encoder/nli-deberta-v3-small",
     "requires_review": True,
     "points": [CHECK, MATCH],
@@ -77,6 +134,8 @@ def task(session, monkeypatch):
     student, _, assignment, item, version = published_e4_assignment_for_student(session)
     version.grading_policy.policy_version = "3"
     version.rule_json = RULE
+    version.prompt = PROMPT
+    version.reading_material = MATERIAL
     ids = dict(tenant_id=student.tenant_id, student_id=student.id)
     _, attempt = get_student_assignment(session, **ids, assignment_id=assignment.id)
     save_answer(
@@ -142,6 +201,7 @@ def test_snapshot_only_facts_bound_by_code_no_grade_or_audit_writes(
     session.commit()
     before = _detail(client, task)
     assert before["reading_assist_available"] is True
+    assert before["prompt"] == PROMPT and before["reading_material"] == MATERIAL
     assert before["answer"] == ANSWER
     assert before["grading"]["score"] == 0
     upstream.assert_not_called()
@@ -154,13 +214,13 @@ def test_snapshot_only_facts_bound_by_code_no_grade_or_audit_writes(
         "task_id": str(task.id),
         "version": 0,
         "points": [
-            MATCH | {"subject": "Mia", "evidence": "red umbrella"},
-            CHECK | {"subject": "Noah", "evidence": "blue umbrella"},
+            MATCH | {"subject": "Mia", "evidence": "red umbrella", "context": RED_TEXT},
+            CHECK | {"subject": "Noah", "evidence": "blue umbrella", "context": BLUE_TEXT},
         ],
     }
     upstream.assert_called_once_with(
         f"{settings.grader_base_url.rstrip('/')}/v1/assist/reading",
-        json={"rule": RULE, "text": ANSWER["text"]},
+        json=PAYLOAD,
         timeout=settings.grader_request_timeout_seconds,
     )
     assert _detail(client, task) == before
@@ -173,18 +233,25 @@ def test_snapshot_only_facts_bound_by_code_no_grade_or_audit_writes(
 def test_no_risks_still_requires_teacher_review_and_never_returns_scores(client, task, upstream):
     upstream.return_value = httpx.Response(
         200,
-        json=EVIDENCE | {"points": [MATCH, MATCH | {"code": "p2", "reason": "phrase"}]},
+        json=EVIDENCE | {"points": [MATCH, CHECK | {"reason": "phrase", "risks": []}]},
         request=httpx.Request("POST", "http://localhost/"),
     )
     before = _detail(client, task)
     response = _assist(client, task)
     assert response.status_code == 200
     data = response.json()
-    assert set(data) == {"task_id", "version", "model", "requires_review", "points"}
+    assert set(data) == {
+        "task_id",
+        "version",
+        "model",
+        "requires_review",
+        "points",
+        "schema_version",
+    }
     assert data["requires_review"] is True
     assert len(data["points"]) == 2
     for point in data["points"]:
-        assert set(point) == {"code", "reason", "risks", "subject", "evidence"}
+        assert set(point) == {"code", "reason", "risks", "subject", "evidence", "context"}
         assert point["risks"] == []
     assert before["status"] == "open"
     assert _detail(client, task) == before
@@ -231,12 +298,14 @@ def test_disabled_and_version_conflict_do_not_invoke_grader(client, task, upstre
     upstream.assert_not_called()
 
 
-@pytest.mark.parametrize("case", ["legacy", "closed", "superseded", "other_type"])
+@pytest.mark.parametrize("case", ["legacy", "closed", "superseded", "other_type", "draft"])
 def test_only_current_open_e4_v3_tasks_are_eligible(client, session, task, upstream, case):
     if case == "legacy":
         task.grading_run.policy_version = "2"
     elif case == "closed":
         task.status = ReviewTaskStatus.RESOLVED
+    elif case == "draft":
+        task.grading_run.question_version.status = VersionStatus.DRAFT
     elif case == "other_type":
         task.grading_run.question_version.question_type = "E1"
     else:
@@ -249,7 +318,15 @@ def test_only_current_open_e4_v3_tasks_are_eligible(client, session, task, upstr
 
 @pytest.mark.parametrize(
     "body",
-    [{}, {"version": True}, {"version": "0"}, {"version": 0, "text": "changed"}, {"version": -1}],
+    [
+        {},
+        {"version": True},
+        {"version": "0"},
+        {"version": 0, "text": "changed"},
+        {"version": 0, "prompt": "changed"},
+        {"version": 0, "reading_material": "changed"},
+        {"version": -1},
+    ],
 )
 def test_only_an_integer_version_is_accepted(client, task, upstream, body):
     assert _assist(client, task, body=body).status_code == 422
@@ -275,6 +352,7 @@ def test_do_not_send_identity_or_use_untrusted_host(
 @pytest.mark.parametrize(
     "changes",
     [
+        {"schema_version": "reading-evidence-v1"},
         {"requires_review": False},
         {"requires_review": 1},
         {"suggested_score": None},
@@ -293,6 +371,16 @@ def test_do_not_send_identity_or_use_untrusted_host(
         {"points": [MATCH, CHECK | {"evidence": "private"}]},
         {"points": [MATCH, CHECK | {"subject": "private"}]},
         {"points": [MATCH | {"reason": "private"}, CHECK]},
+        {"points": [MATCH | {"context": EMPTY_CONTEXT}, CHECK]},
+        {"points": [MATCH, CHECK | {"risks": ["source"]}]},
+        {"points": [MATCH, CHECK | {"context": EMPTY_CONTEXT}]},
+        {
+            "points": [
+                MATCH,
+                CHECK
+                | {"risks": ["source"], "context": EMPTY_CONTEXT | {"time": _span("At 9 a.m.")}},
+            ]
+        },
         {"points": [MATCH | {"max_score": 0.5}, CHECK]},
         {"points": [MATCH | {"score": 0.5}, CHECK]},
         {"points": [MATCH | {"confidence": 0.997}, CHECK]},
@@ -316,12 +404,20 @@ def test_timeout_keeps_manual_review_available(client, task, upstream):
     assert _detail(client, task)["status"] == "open"
 
 
-@pytest.mark.parametrize("change", ["version", "consent"])
+@pytest.mark.parametrize("change", ["version", "consent", "material", "prompt", "rule", "answer"])
 def test_revoke_stale_evidence_after_inference(client, session, task, upstream, change):
     def changed(*args, **kwargs):
         assert not session.in_transaction()
         if change == "version":
             task.version += 1
+        elif change == "material":
+            task.grading_run.question_version.reading_material = "Changed material."
+        elif change == "prompt":
+            task.grading_run.question_version.prompt = "Changed question?"
+        elif change == "rule":
+            task.grading_run.rule_snapshot_json = {}
+        elif change == "answer":
+            task.grading_run.answer_snapshot_json = {}
         else:
             session.delete(
                 session.get(StudentGuardianConsent, task.attempt_answer.attempt.student_id)
@@ -330,7 +426,7 @@ def test_revoke_stale_evidence_after_inference(client, session, task, upstream, 
         return upstream.return_value
 
     upstream.side_effect = changed
-    assert _assist(client, task).status_code == (409 if change == "version" else 403)
+    assert _assist(client, task).status_code == (403 if change == "consent" else 409)
 
 
 def _source(task, **overrides):
@@ -387,7 +483,7 @@ def test_valid_source_rights_do_not_disclose_license_details(
     assert _detail(client, task)["reading_assist_available"] is True
     response = _assist(client, task)
     assert response.status_code == 200 and "provider terms" not in response.text
-    assert upstream.call_args.kwargs["json"] == {"rule": RULE, "text": ANSWER["text"]}
+    assert upstream.call_args.kwargs["json"] == PAYLOAD
 
 
 @pytest.mark.parametrize("change", ["expired", "revoked"])
@@ -411,3 +507,131 @@ def test_source_rechecked_after_inference(session, client, task, upstream, monke
     assert _assist(client, task).status_code == 403
     upstream.assert_called_once()
     assert _detail(client, task)["reading_assist_available"] is False
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("prompt", "  \t"),
+        ("prompt", "Q" * 10001),
+        ("prompt", "Student id: A28234"),
+        ("reading_material", None),
+        ("reading_material", "\n"),
+        ("reading_material", "x" * 20001),
+        ("reading_material", "Contact Jane at jane@example.org."),
+    ],
+)
+def test_unusable_version_text_is_not_sent_or_advertised(
+    client, session, task, upstream, field, value
+):
+    setattr(task.grading_run.question_version, field, value)
+    session.commit()
+    assert _detail(client, task)["reading_assist_available"] is False
+    response = _assist(client, task)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "reading assistance unavailable"}
+    upstream.assert_not_called()
+
+
+def test_maximum_length_input_preserves_whitespace_and_unicode():
+    answer = ANSWER | {"text": "  \U0001f327".ljust(4000)}
+    prompt, material = PROMPT.ljust(10000), MATERIAL.ljust(20000)
+    assert reading_assistance_payload(RULE, answer, prompt, material) == PAYLOAD | {
+        "prompt": prompt,
+        "reading_material": material,
+        "text": answer["text"],
+    }
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"focus": "unsupported"},
+        {"source": None},
+        {"source": {"start": False, "end": 10}},
+        {"source": {"start": -1, "end": 10}},
+        {"source": {"start": 0, "end": len(MATERIAL) + 1}},
+        {"source": _span(RED + "\r\n" + BLUE)},
+        {"source": _span(RED[1:])},
+        {"anchor": None},
+        {"anchor": _span("Mia")},
+        {"anchor": _span("blue umbrella")},
+        {"anchor": _span("RED  umbrella") | {"confidence": 0.99}},
+        {"action": "packed"},
+        {"action": _span("packed") | {"start": "7"}},
+        {"condition": _span("Mr. Noah")},
+        {"cause": _span("packed") | {"start": _span("packed")["end"]}},
+        {"object": _span("umbrell")},
+        {"time": _span("  ", MATERIAL.index("RED"))},
+        {"subject": _span("Mia") | {"start": _span("Mia")["end"] + 1}},
+        {"score": 1},
+    ],
+)
+def test_only_proven_source_excerpts_reach_the_teacher(client, task, upstream, changes):
+    point = MATCH | {"context": MATCH["context"] | changes}
+    upstream.return_value = httpx.Response(
+        200,
+        json=EVIDENCE | {"points": [point, CHECK]},
+        request=httpx.Request("POST", "http://localhost/"),
+    )
+    response = _assist(client, task)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "reading assistance unavailable"}
+
+
+@pytest.mark.parametrize("missing", ["schema_version", "context", "condition"])
+def test_processor_must_send_complete_v2_contract(client, task, upstream, missing):
+    data = EVIDENCE | {"points": [MATCH | {"context": MATCH["context"].copy()}, CHECK]}
+    target = {
+        "schema_version": data,
+        "context": data["points"][0],
+        "condition": data["points"][0]["context"],
+    }
+    del target[missing][missing]
+    upstream.return_value = httpx.Response(
+        200, json=data, request=httpx.Request("POST", "http://localhost/")
+    )
+    assert _assist(client, task).status_code == 503
+
+
+def test_duplicate_anchor_requires_unlocated_source_and_no_excerpts(
+    client, session, task, upstream
+):
+    task.grading_run.question_version.reading_material = MATERIAL + "Another Red\tUmbrella."
+    session.commit()
+    assert _assist(client, task).status_code == 503
+    unknown = MATCH | {"reason": "needs_check", "risks": ["source"], "context": EMPTY_CONTEXT}
+    flagged = CHECK | {"risks": ["role", "context"]}
+    upstream.return_value = httpx.Response(
+        200,
+        json=EVIDENCE | {"points": [unknown, flagged]},
+        request=httpx.Request("POST", "http://localhost/"),
+    )
+    response = _assist(client, task)
+    assert response.status_code == 200
+    first, second = response.json()["points"]
+    assert first["context"] == EMPTY_CONTEXT and first["risks"] == ["source"]
+    assert second["context"] == BLUE_TEXT and second["risks"] == ["role", "context"]
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        ". Another statement.",
+        '!" She left.',
+        "? Next question.",
+        "。 He left.",
+        "？ She left.",
+        "！ He left.",
+        " " + "x" * 2000,
+    ],
+)
+def test_context_cannot_quote_multiple_sentences_or_excessive_text(tail):
+    material = "red umbrella" + tail
+    context = EMPTY_CONTEXT | {
+        "source": {"start": 0, "end": len(material)},
+        "anchor": {"start": 0, "end": len("red umbrella")},
+    }
+    point = reading_assistance._ProcessorPoint.model_validate(MATCH | {"context": context})
+    with pytest.raises(ValueError):
+        point.excerpts(material, "red umbrella")

@@ -13,6 +13,7 @@ const item: PracticeItem = {
 }
 
 const record: KnowledgeMastery = {
+  model_version: 'practice-mastery-v2', evidence_level: 'moderate',
   class_name: '甲班', subject: 'mathematics', knowledge_point: '加法', review_due: true,
   level: 'weak', mastery_percent: 36, attempt_count: 3, days_since_last: 2
 }
@@ -46,6 +47,9 @@ describe('student practice', () => {
     expect(card.get('a').attributes('href')).toBe('/student/assignments/next?item=x%2Fy')
     expect(wrapper.get('li').text()).toContain('优先巩固')
     expect(wrapper.get('li').text()).toContain('36%')
+    expect(wrapper.get('li').text()).toContain('证据适中')
+    expect(wrapper.get('details').text()).toContain('数学记录每过 45 天、英语记录每过 30 天')
+    expect(wrapper.get('details').text()).toContain('试做不计入')
     request.mockRejectedValueOnce(new Error('Private error'))
     await wrapper.get('button[aria-label="刷新错题"]').trigger('click')
     await flushPromises()
@@ -58,21 +62,35 @@ describe('student practice', () => {
     const { wrapper } = await practice([], [
       { ...record, attempt_count: 2 },
       { ...record, knowledge_point: '减法', level: 'insufficient', mastery_percent: null },
-      { ...record, knowledge_point: '乘法', level: 'secure', mastery_percent: 92, review_due: false },
+      { ...record, knowledge_point: '乘法', level: 'secure', evidence_level: 'strong', attempt_count: 12, mastery_percent: 92, review_due: false },
       { ...record, knowledge_point: '除法', level: 'developing', mastery_percent: 73 }
     ])
     expect(wrapper.find('article').exists()).toBe(false)
     const rows = wrapper.findAll('li')
     expect(rows).toHaveLength(3)
     for (const row of rows.slice(0, 2)) {
-      expect(row.text()).toContain('记录较少')
+      expect(row.text()).toContain('证据有限')
       expect(row.text()).not.toContain('%')
       expect(row.text()).not.toContain('该复习了')
     }
     expect(rows[2].text()).toContain('92%')
+    expect(rows[2].text()).toContain('证据较充分')
     await wrapper.get('button[aria-expanded="false"]').trigger('click')
     expect(wrapper.findAll('li')).toHaveLength(4)
     expect(wrapper.text()).toContain('73%')
+    wrapper.unmount()
+  })
+
+  it('withholds percentages and review alerts for old records, limited evidence or unsupported models', async () => {
+    const { wrapper } = await practice([], [
+      { ...record, attempt_count: 7, evidence_level: 'limited', days_since_last: 130 },
+      { ...record, attempt_count: 8, model_version: 'practice-mastery-v1' },
+    ])
+    for (const row of wrapper.findAll('li')) {
+      expect(row.text()).not.toContain('%')
+      expect(row.text()).not.toContain('该复习了')
+      expect(row.text()).toContain('暂不估算')
+    }
     wrapper.unmount()
   })
 

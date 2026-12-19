@@ -25,6 +25,10 @@ from edu_grader_api.models import (
     CurriculumRevisionStatus,
     Enrollment,
     GradingPolicy,
+    GuardianConsentStatus,
+    PrivacyRequest,
+    PrivacyRequestStatus,
+    PrivacyRequestType,
     ReviewAction,
     ReviewTaskStatus,
     Role,
@@ -34,6 +38,7 @@ from edu_grader_api.models import (
     VersionStatus,
     utc_now,
 )
+from edu_grader_api.services import personal_practice
 from edu_grader_api.services.ai_question_review import accept_review_draft
 from edu_grader_api.services.appeals import create_student_appeal, decide_appeal
 from edu_grader_api.services.assignment_results import current_review_tasks
@@ -172,11 +177,23 @@ def test_same_version_across_classes_and_pending_results_cannot_be_tried(session
 
 
 @pytest.mark.parametrize("full", [True, False])
-def test_correction_draft_blocks_trial_and_latest_published_result_wins(session, full):
+def test_correction_draft_blocks_trial_and_latest_published_result_wins(session, full, monkeypatch):
+    observed = []
+    replay = personal_practice.replay_mastery
+
+    def capture(events, **kwargs):
+        observed.append(events)
+        return replay(events, **kwargs)
+
+    monkeypatch.setattr(personal_practice, "replay_mastery", capture)
     student, _, assignment, _, _ = published_assignment_for_student(session)
     (version,) = _accepted_versions(session, assignment, 1)
     assignment = _assign(session, assignment, version).assignment
     (task,) = _grade(session, student, assignment)
+    assert _practice(session, student)["mastery"][0]["attempt_count"] == 1
+    assert observed[-1][0].event_type == "grade_published"
+    assert observed[-1][0].decision == "adjust_score"
+    assert observed[-1][0].score_ratio == 0
     appeal = create_student_appeal(
         session,
         tenant_id=student.tenant_id,
@@ -217,6 +234,10 @@ def test_correction_draft_blocks_trial_and_latest_published_result_wins(session,
     )
     assert [row["miss_count"] for row in _list(session, student)] == ([] if full else [1])
     assert _practice(session, student)["mastery"][0]["attempt_count"] == 1
+    (current_event,) = observed[-1]
+    assert current_event.event_type == "correction_published"
+    assert current_event.score_ratio == int(full)
+    assert current_event.event_key != observed[0][0].event_key
 
 
 def test_missing_consent_cannot_read_practice(client, session):
@@ -367,7 +388,7 @@ def test_mastery_thresholds_and_review_clock(scores, level, percent, interval):
     now = utc_now()
     for days in (interval - 1, interval) if interval else (0, 100):
         when = (now - timedelta(days=days)).replace(tzinfo=None)
-        state = estimate([(when, score) for score in scores], now=now)
+        state = estimate([(when, score) for score in scores], now=now, subject="mathematics")
         assert (state.level, state.mastery_percent) == (level, percent)
         assert state.review_due is (days == interval)
         assert state.days_since_last == days
@@ -384,6 +405,8 @@ def test_mastery_counts_distinct_latest_reviews_even_without_mistakes(client, se
             "subject": "mathematics",
             "knowledge_point": "Addition",
             "attempt_count": 2,
+            "model_version": "practice-mastery-v2",
+            "evidence_level": "limited",
             "mastery_percent": None,
             "level": "insufficient",
             "review_due": False,
@@ -517,3 +540,67 @@ def test_legacy_read_only_mistake_cannot_displace_actionable_practice(session):
     )
     _grade(session, student, _assign(session, assignment, version).assignment)
     assert [row["can_check"] for row in _list(session, student)] == [True, False]
+
+
+@pytest.mark.parametrize("restriction", ["withdrawn", "requested", "legal_hold", "approved"])
+def test_restriction_blocks_source_projection_even_when_called_without_router(
+    session, client, restriction, monkeypatch
+):
+    student, _, assignment, _, _ = published_assignment_for_student(session)
+    (version,) = _accepted_versions(session, assignment, 1)
+    _grade(session, student, _assign(session, assignment, version).assignment)
+    assert _practice(session, student)["mastery"]
+    if restriction == "withdrawn":
+        consent = session.get(StudentGuardianConsent, student.id)
+        consent.requires_guardian_consent = True
+        consent.status = GuardianConsentStatus.WITHDRAWN
+    else:
+        session.add(
+            PrivacyRequest(
+                tenant_id=student.tenant_id,
+                student_id=student.id,
+                request_type=PrivacyRequestType.ERASURE,
+                status=PrivacyRequestStatus(restriction),
+                reason="Privacy request",
+                requested_by_user_id=student.id,
+            )
+        )
+    session.commit()
+
+    def blocked(*args, **kwargs):
+        pytest.fail("Restricted student reached replay")
+
+    monkeypatch.setattr(personal_practice, "replay_mastery", blocked)
+    assert _practice(session, student) == {"mastery": [], "items": []}
+    assert client.get("/v1/student/practice", headers=authorize(client, student)).status_code == 403
+
+
+def test_projection_discards_future_publication_and_mismatched_grader_source(session):
+    student, _, assignment, _, _ = published_assignment_for_student(session)
+    a, b = _accepted_versions(session, assignment, 2)
+    (future,) = _grade(session, student, _assign(session, assignment, a).assignment)
+    (mismatch,) = _grade(session, student, _assign(session, assignment, b).assignment)
+    future.attempt_answer.attempt.grade_publication.published_at = utc_now() + timedelta(days=7)
+    mismatch.grading_run.question_version_id = a.id
+    session.flush()
+    session.expire_all()
+    assert _practice(session, student) == {"mastery": [], "items": []}
+
+
+def test_student_receives_summary_only_and_stale_work_has_no_weak_label(client, session):
+    student, _, assignment, _, _ = published_assignment_for_student(session)
+    ids = []
+    for version in _accepted_versions(session, assignment, 5):
+        (task,) = _grade(session, student, _assign(session, assignment, version).assignment)
+        task.attempt_answer.attempt.submitted_at = utc_now() - timedelta(days=90)
+        ids.extend([task.decisions[0].id, task.attempt_answer_id, version.id])
+    session.commit()
+    res = client.get("/v1/student/practice", headers=authorize(client, student))
+    assert res.status_code == 200
+    body = res.json()
+    (state,) = body["mastery"]
+    assert state["model_version"] == "practice-mastery-v2"
+    assert state["attempt_count"] == 5 and state["evidence_level"] == "limited"
+    assert state["level"] == "insufficient" and state["mastery_percent"] is None
+    assert not any(row["review_due"] for row in body["items"])
+    assert not any(str(identity) in res.text for identity in [*ids, student.id, student.tenant_id])

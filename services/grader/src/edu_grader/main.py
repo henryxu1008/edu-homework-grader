@@ -35,7 +35,8 @@ from .math_ast import (
 from .mathjson import MathJsonValidationError, normalize_mathjson
 from .models import GradingResult
 from .nli_model import LocalClassifier
-from .reading_assistance import AssistanceRequest, ReadingEvidence, assist_reading
+from .reading_assistance import AssistanceRequest
+from .contextual_reading import ContextParser, JointEvidence, joint_review
 
 
 def _embedding_dependency_version() -> dict[str, str]:
@@ -78,15 +79,18 @@ async def lifespan(application: FastAPI):
         application.state.embedding_dependency_version
     )
     application.state.reading_nli = None
+    application.state.reading_parser = None
     application.state.reading_lock = Lock()
     if directory := os.environ.get("READING_NLI_MODEL_DIRECTORY"):
         try:
             application.state.reading_nli = LocalClassifier(Path(directory), "deberta")
+            application.state.reading_parser = ContextParser()
         except Exception:
             # A broken optional snapshot must not block normal grading.
             application.state.reading_nli = None
     yield
     application.state.reading_nli = None
+    application.state.reading_parser = None
 
 
 app = FastAPI(
@@ -191,20 +195,26 @@ def english_grade(request: EnglishGradeRequest) -> GradingResult:
 
 
 @app.post("/v1/assist/reading", tags=["internal"])
-def reading_assistance(request: AssistanceRequest, response: Response) -> ReadingEvidence:
+def reading_assistance(request: AssistanceRequest, response: Response) -> JointEvidence:
     response.headers["Cache-Control"] = "private, no-store"
     try:
         assert_deidentified_payload(request.model_dump())
         assert_deidentified_text(request.text)
+        assert_deidentified_text(request.prompt)
+        assert_deidentified_text(request.reading_material)
         assert_deidentified_text(request.rule.model_dump_json())
     except ProcessorPolicyError:
         raise HTTPException(422, "invalid reading input") from None
     model = app.state.reading_nli
     # Bound inference separately so optional reviews cannot queue up all workers.
-    if model is None or not app.state.reading_lock.acquire(blocking=False):
+    if (
+        model is None
+        or app.state.reading_parser is None
+        or not app.state.reading_lock.acquire(blocking=False)
+    ):
         raise HTTPException(503, "reading assistance is unavailable")
     try:
-        return assist_reading(request.rule, request.text, app.state.semantic_similarity, model)
+        return joint_review(request, app.state.semantic_similarity, model, app.state.reading_parser)
     except Exception:
         raise HTTPException(503, "reading assistance is unavailable") from None
     finally:

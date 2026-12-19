@@ -7,7 +7,7 @@ from collections import Counter
 from difflib import SequenceMatcher
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .english_dependencies import EnglishDependencyError, SemanticSimilarity
 from .models import GradingResult
@@ -27,13 +27,32 @@ from .reading_nli import Entailment, _cause, _DENIAL, _UNCERTAIN, grade_trial
 
 
 class AssistanceRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    model_config = ConfigDict(extra="forbid", strict=True)
+    schema_version: Literal["reading-evidence-v2"]
+    prompt: str = Field(min_length=1, max_length=10000)
+    reading_material: str = Field(min_length=1, max_length=20000)
     rule: ReadingRule
     text: str = Field(min_length=1, max_length=4000)
 
+    @field_validator("text", "prompt", "reading_material")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Blank reading input")
+        return value  # Offsets always refer to the original, untrimmed passage.
+
 
 Risk = Literal[
-    "entity", "relation", "quantity", "negation", "ownership", "uncertain", "insufficient"
+    "entity",
+    "relation",
+    "quantity",
+    "negation",
+    "ownership",
+    "uncertain",
+    "insufficient",
+    "role",
+    "source",
+    "context",
 ]
 
 
