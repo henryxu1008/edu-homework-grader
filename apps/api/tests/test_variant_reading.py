@@ -280,3 +280,88 @@ def test_probes_are_bounded_even_if_the_candidate_tries_to_add_more_points():
     points.append(_point("item 7", score=1 / 7))
     assert verify_reading(candidate, grader) == "variant_reading_incomplete"
     assert len(grader.calls) == 7
+
+
+def _linked():
+    value = _comparison()
+    value["policy_version"] = "3"
+    for point, subject, name in zip(
+        value["rule_json"]["scoring_points"], ("Mia", "Noah"), ("red", "blue"), strict=True
+    ):
+        point.update(subject=subject, alternatives=[f"{name} parasol"])
+    return value
+
+
+def test_linked_comparison_requires_separate_roles_and_rejects_swapped_facts():
+    from edu_grader_api.policies import validate_policy
+    from edu_grader_api.services.questions import _e4_evidence_text
+
+    candidate = _linked()
+    rule = candidate["rule_json"]
+    assert not validate_policy("E4", "3", rule)
+    assert validate_policy("E4", "2", rule)
+    assert validate_policy("E4", "3", _comparison()["rule_json"])
+    grader = LocalGrader()
+    assert verify_reading(candidate, grader) is None
+    scores = {text: score for text, _, score in grader.calls}
+    assert scores["Mia: red umbrella."] == 0.5
+    assert scores["Noah: blue parasol."] == 0.5
+    assert scores["Mia: blue umbrella. Noah: red umbrella."] == 0
+    assert scores["Mia: not red umbrella. Noah: not blue umbrella."] == 0
+    assert scores[candidate["prompt"]] == 0
+    assert all(decision == "needs_review" for _, decision, _ in grader.calls)
+    example = _e4_evidence_text(rule)
+    assert (
+        grader.grade("E4", rule, {"format": "text-v1", "text": example}, policy_version="3").score
+        == 1
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("subject", "Noah"),
+        ("subject", "Mila"),
+        ("subject", ""),
+        ("subject", "ia"),
+        ("alternatives", ["blue parasol"]),
+        ("alternatives", ["Red umbrella!"]),
+        ("alternatives", ["Mia wore red"]),
+        ("alternatives", [" "]),
+        ("alternatives", []),
+        ("score", 0.6),
+    ],
+)
+def test_malformed_linked_points_never_reach_grader(field, value):
+    candidate = _linked()
+    candidate["rule_json"]["scoring_points"][0][field] = value
+    grader = LocalGrader()
+    assert verify_reading(candidate, grader) is not None
+    assert not grader.calls
+
+
+def test_linked_example_cannot_assign_a_real_phrase_to_the_wrong_person():
+    candidate = _linked()
+    candidate["explanation"] = (
+        "Final answer: Mia packed a blue umbrella. Noah packed a red umbrella."
+    )
+    assert verify_reading(candidate, LocalGrader()) == "variant_reading_inconsistent"
+
+
+def test_linked_legacy_substring_grader_cannot_approve_new_comparisons():
+    candidate = _linked()
+
+    class SwappedGrader(LocalGrader):
+        def grade(self, question_type, rule_json, answer_json, *, policy_version=None):
+            if answer_json["text"] == "Mia: blue umbrella. Noah: red umbrella.":
+                return GradeResult(
+                    decision="needs_review",
+                    score=1.0,
+                    evidence={"requires_review": True},
+                    grader_version="old",
+                )
+            return super().grade(
+                question_type, rule_json, answer_json, policy_version=policy_version
+            )
+
+    assert verify_reading(candidate, SwappedGrader()) == "variant_reading_inconsistent"

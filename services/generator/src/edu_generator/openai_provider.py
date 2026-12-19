@@ -16,7 +16,7 @@ from .contracts import (
 )
 from .model_snapshots import validate_immutable_openai_model_id
 from .prompt_templates import resolve_prompt_template
-from .english_variants import english_prompt_format
+from .english_variants import english_prompt_format, reading_point_count
 from .numeric_forms import numeric_prompt_format
 from .variants import VARIANT_POLICIES
 
@@ -219,21 +219,36 @@ def _configure_rule_schema(schema: dict, request: GenerationRequest) -> None:
         )
         return
     if kind == "E4":
+        count = reading_point_count(request.knowledge_point)
+        subject = {"type": "string", "maxLength": 60}
+        if count == 1:
+            subject["enum"] = [""]
+        elif count == 2:
+            subject["minLength"] = 1
+        scores = [0.5, 1] if count is None else [1 / count]
+        phrase = {"type": "string", "minLength": 1, "maxLength": 180}
         point = _closed_object(
             id={"type": "string", "minLength": 1, "maxLength": 40},
-            score={"type": "number", "enum": [0.5, 1]},
+            score={"type": "number", "enum": scores},
             evidence_phrases={
                 "type": "array",
                 "minItems": 1,
                 "maxItems": 1,
-                "items": {"type": "string", "minLength": 1},
+                "items": phrase,
+            },
+            subject=subject,
+            alternatives={
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 2,
+                "items": phrase,
             },
         )
         properties["rule_json"] = _closed_object(
             scoring_points={
                 "type": "array",
-                "minItems": 1,
-                "maxItems": 2,
+                "minItems": count or 1,
+                "maxItems": count or 2,
                 "items": point,
             }
         )

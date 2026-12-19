@@ -9,6 +9,8 @@ from .contracts import (
     GenerationRequest,
     ProviderFailure,
 )
+from .english_variants import reading_target
+from .variants import VARIANT_POLICIES
 
 
 class GenerationProvider(Protocol):
@@ -33,6 +35,11 @@ class FakeGenerationProvider:
             question_type = item.question_type
             stable_value = self._stable_value(request, ordinal, source)
             rule_json = _rule_for(question_type, stable_value)
+            reading_material = (
+                "The student gave a complete response about the practice item."
+                if question_type == "E4"
+                else None
+            )
             prompt = f"{request.subject} {question_type} practice item {stable_value}."
             explanation = f"Generated for {request.grade} using objective practice. Final answer: {stable_value}"
             if source and question_type == "M1":
@@ -41,13 +48,19 @@ class FakeGenerationProvider:
                 prompt = f"化简：3x+{stable_value}-3x"
                 rule_json = {"expected": stable_value, "variables": ["x"]}
             if source and question_type == "E4":
-                prompt = f"What did the student give in exercise {stable_value}?"
-                explanation = "See the passage. Final answer: A complete response."
+                prompt, reading_material, answer, rule_json = _reading_variant(
+                    request.knowledge_point, stable_value
+                )
+                explanation = f"See the passage.\nFinal answer: {answer}"
             candidates.append(
                 {
                     "objective_revision_id": str(request.objective_revision_id),
                     "question_type": question_type,
-                    "policy_version": _default_policy_version_for(question_type),
+                    "policy_version": (
+                        VARIANT_POLICIES[question_type]
+                        if request.variant
+                        else _default_policy_version_for(question_type)
+                    ),
                     "prompt": prompt,
                     "rule_json": rule_json,
                     "explanation": explanation,
@@ -57,11 +70,7 @@ class FakeGenerationProvider:
                     "verification_assertions": _verification_assertions(
                         question_type, rule_json, stable_value
                     ),
-                    "reading_material": (
-                        "The student gave a complete response about the practice item."
-                        if question_type == "E4"
-                        else None
-                    ),
+                    "reading_material": reading_material,
                 }
             )
         return GeneratedCandidateEnvelope.from_provider_payload(
@@ -79,6 +88,77 @@ class FakeGenerationProvider:
         if source:
             material += source.encode()
         return int.from_bytes(sha256(material).digest()[:2], "big") % 100 + 1
+
+
+def _reading_variant(
+    knowledge_point: str | None, number: int
+) -> tuple[str, str, str, dict[str, object]]:
+    target = reading_target(knowledge_point)
+    setting = f"At garden {number},"
+    if target == "change":
+        question = f"{setting} how did the pond look before and after the rain?"
+        answer = (
+            "Before the rain, the pond was clear. After the rain, the pond was muddy."
+        )
+        passage = f"Garden {number} had a pond. {answer}"
+        facts = [
+            ("Before the rain", "was clear", "looked clear"),
+            ("After the rain", "was muddy", "looked muddy"),
+        ]
+    elif target == "compare":
+        question = f"{setting} what did Maya and Leo each plant?"
+        answer = "Maya planted roses. Leo planted beans."
+        passage = f"Two friends visited garden {number}. {answer}"
+        facts = [
+            ("Maya", "planted roses", "put roses in the soil"),
+            ("Leo", "planted beans", "put beans in the soil"),
+        ]
+    else:
+        passage = (
+            f"{setting} Maya watered the flowers beside the pond because the soil was dry. "
+            "Next she filled a bucket to wash her tools. Then she walked home."
+        )
+        choices = {
+            "cause": (
+                "why did Maya water the flowers?",
+                "Maya watered the flowers because",
+                "the soil was dry",
+                "the ground was dry",
+            ),
+            "sequence": (
+                "what did Maya do immediately after watering the flowers?",
+                "Maya",
+                "filled a bucket",
+                "filled up a bucket",
+            ),
+            "purpose": (
+                "why did Maya fill a bucket?",
+                "Maya filled a bucket",
+                "to wash her tools",
+                "to clean her tools",
+            ),
+            "location": (
+                "where did Maya water the flowers?",
+                "Maya watered the flowers",
+                "beside the pond",
+                "next to the pond",
+            ),
+        }
+        prompt, prefix, evidence, alternative = choices.get(target, choices["location"])
+        question = f"{setting} {prompt}"
+        answer = f"{prefix} {evidence}."
+        facts = [("", evidence, alternative)]
+    points = [
+        {
+            "id": f"p{index}",
+            "score": 1 / len(facts),
+            "subject": subject,
+            "evidence_phrases": [evidence],
+            "alternatives": [alternative],
+        }
+        for index, (subject, evidence, alternative) in enumerate(facts, 1)
+    ]
+    return question, passage, answer, {"scoring_points": points}
 
 
 def _rule_for(question_type: str, stable_value: int) -> dict[str, object]:

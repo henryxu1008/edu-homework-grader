@@ -170,6 +170,54 @@ E4_POLICY_V2: dict[str, Any] = {
     },
 }
 
+
+def _reading_points(count: int) -> dict[str, Any]:
+    """Keep the original extract separate from acceptable paraphrases."""
+    phrase = {"type": "string", "minLength": 1, "maxLength": 180, "pattern": r"\S"}
+    return {
+        "type": "array",
+        "minItems": count,
+        "maxItems": count,
+        "items": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["id", "subject", "evidence_phrases", "alternatives", "score"],
+            "properties": {
+                "id": {"type": "string", "minLength": 1, "maxLength": 40, "pattern": r"\S"},
+                "subject": {"const": ""}
+                if count == 1
+                else {"type": "string", "minLength": 1, "maxLength": 60, "pattern": r"\S"},
+                "evidence_phrases": {
+                    "type": "array",
+                    "items": phrase,
+                    "minItems": 1,
+                    "maxItems": 1,
+                },
+                "alternatives": {
+                    "type": "array",
+                    "items": phrase,
+                    "minItems": 1,
+                    "maxItems": 2,
+                    "uniqueItems": True,
+                },
+                "score": {"const": 1 / count},
+            },
+        },
+    }
+
+
+E4_POLICY_V3: dict[str, Any] = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["scoring_points"],
+    "properties": {
+        "scoring_points": {"oneOf": [_reading_points(1), _reading_points(2)]},
+        "max_score": {"const": 1},
+    },
+}
+
+
 E4_POLICY_V1: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -192,6 +240,7 @@ POLICY_SCHEMAS: dict[tuple[str, str], Mapping[str, Any]] = {
     ("E3", "1"): E3_POLICY_V1,
     ("E4", "1"): E4_POLICY_V1,
     ("E4", "2"): E4_POLICY_V2,
+    ("E4", "3"): E4_POLICY_V3,
 }
 
 DEFAULT_POLICY_KEYS = frozenset(

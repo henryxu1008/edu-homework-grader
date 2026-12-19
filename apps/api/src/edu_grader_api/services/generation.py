@@ -743,6 +743,12 @@ def _candidate_rejection_code(
     )
     if difficulty_delta > Decimal(str(_TARGET_DIFFICULTY_TOLERANCE)):
         return "difficulty_out_of_tolerance"
+    if (
+        "variant_source" in job.distribution_json
+        and candidate.question_type == "E4"
+        and candidate.policy_version != "3"
+    ):
+        return "policy_rule_invalid"
     if validate_policy(candidate.question_type, candidate.policy_version, candidate.rule_json):
         return "policy_rule_invalid"
     return None
