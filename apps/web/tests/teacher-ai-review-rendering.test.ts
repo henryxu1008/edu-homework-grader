@@ -214,6 +214,62 @@ describe('teacher AI review rendering', () => {
     )
   })
 
+  it.each([
+    ['variant_math_incorrect', '参考答案与独立验算结果不一致', '重新列式'],
+    ['variant_math_unverified', '无法根据题干可靠验算', '保留位数和舍入方式'],
+    ['variant_reading_incomplete', '部分作答也能得满分', '原文依据和对应分值'],
+    ['variant_reading_unverified', '提问与评分结构', '每问需要几条证据'],
+    ['variant_reading_inconsistent', '示范答案与评分规则不一致', '证据短语、各项分值和总分'],
+    ['variant_target_mismatch', '知识点或作答方向', '要求学生回答的内容'],
+  ])('explains %s when generation rejected every variant before saving a draft', async (code, reason, advice) => {
+    mocks.fetchAiGenerationJobs.mockResolvedValueOnce([{
+      id: 'job-1', status: 'failed', failed_count: 1, failure_summary: [code],
+    }])
+    mocks.fetchAiGenerationDrafts.mockResolvedValueOnce([])
+    const wrapper = await mountWorkspace({ job: 'job-1' })
+    expect(wrapper.get('[data-testid="generation-job-job-1"]').text()).toContain(reason)
+    const feedback = wrapper.get('[aria-label="变式题校验反馈"]').text()
+    expect(feedback).toContain('不能采纳')
+    expect(feedback).toContain(reason)
+    expect(feedback).toContain(advice)
+    expect(wrapper.text()).not.toContain(code)
+    expect(wrapper.text()).not.toContain('请选择要审核的候选题')
+    expect(wrapper.find('[data-testid="accept-candidate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="bulk-accept-candidates"]').exists()).toBe(false)
+  })
+
+  it('keeps valid candidates reviewable in a batch with rejected variants', async () => {
+    mocks.fetchAiGenerationJobs.mockResolvedValueOnce([{
+      id: 'job-1', status: 'partial', succeeded_count: 1, failed_count: 2,
+      failure_summary: ['variant_reading_incomplete', 'variant_target_mismatch', 'unknown-private-code'],
+    }])
+    mocks.fetchAiValidationRuns.mockResolvedValueOnce([passedValidation])
+    const wrapper = await mountWorkspace()
+    const feedback = wrapper.get('[aria-label="变式题校验反馈"]')
+    expect(feedback.text()).toContain('其余候选题可以继续审核')
+    expect(feedback.findAll('li')).toHaveLength(2)
+    expect(wrapper.text()).not.toContain('unknown-private-code')
+    expect(wrapper.get('[data-testid="accept-candidate"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('uses the same guidance for a blocked candidate and preserves the technical finding', () => {
+    const wrapper = mount(TeacherAiCandidateReview, { props: {
+      draft: warningE4Draft,
+      validation: {
+        ...blockedValidation, findings: [{
+          code: 'variant_reading_inconsistent', severity: 'blocked', evidence: {}, remediation: 'Technical detail',
+        }],
+      },
+    } })
+    const decision = wrapper.get('[data-testid="review-decision"]').text()
+    expect(decision).toContain('不能采纳')
+    expect(decision).toContain('示范答案与评分规则不一致')
+    expect(decision).toContain('证据短语、各项分值和总分')
+    expect(decision).not.toContain('Technical detail')
+    expect(wrapper.get('[data-testid="validation-finding"]').text()).toContain('variant_reading_inconsistent')
+    expect(wrapper.find('[data-testid="accept-candidate"]').exists()).toBe(false)
+  })
+
   it('renders E4 material and blocks acceptance until warning confirmation', async () => {
     const wrapper = mount(TeacherAiCandidateReview, {
       props: { draft: warningE4Draft, validation: warningValidation, busy: false },

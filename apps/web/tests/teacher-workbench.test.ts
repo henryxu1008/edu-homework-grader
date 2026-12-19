@@ -142,7 +142,7 @@ describe('teacher workbench UI contract', () => {
     expect(teacherPage).toContain("question_type === 'E4'")
     expect(teacherPage).not.toContain('aria-label="学生答案 JSON"')
     expect(teacherPage).not.toContain('aria-label="预期证据 JSON"')
-    expect(teacherPage).toContain('<div class="actions">\n         <button class="button secondary" :disabled="saving" type="button" @click="refreshTestCasePreview()">')
+    expect(teacherPage).toMatch(/<div class="actions">\s+<button class="button secondary" :disabled="saving" type="button" @click="refreshTestCasePreview\(\)">/)
     expect(teacherPage).toContain('watch(() => selectedVersionId.value')
     expect(teacherPage).toContain('suggestedTestCases.value = []')
     expect(teacherPage).toContain('clearTestCasePreview()')
