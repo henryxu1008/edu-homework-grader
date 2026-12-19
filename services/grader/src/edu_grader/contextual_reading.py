@@ -466,7 +466,10 @@ class ContextParser:
                 claim = self.nlp(owned)
                 subject = _words(point.subject)
                 original = next(c.original for c in clauses if c.mentions(subject))
-                role_claim = self.nlp(original, disable=["ner"])
+                # Limit the comparison to the owned verbs but preserve
+                # the dependency link to any shared actor outside the span.
+                start = answer.text.index(original)
+                role_claim = answer.char_span(start, start + len(original), alignment_mode="expand")
                 role_source = self._role_reference(sentence, subjects, subject)
                 role_question = self._role_reference(question, subjects, subject)
             if (

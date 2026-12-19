@@ -269,3 +269,18 @@ def test_causal_connector_direction(parser, answer, reversed_cause):
     rule = rubric(("", "the bell rope snapping", "the bell rope snapped"))
     req = request(material, "Why did the band stop playing?", answer, rule)
     assert ("context" in parser.extract(req)[0].risks) is reversed_cause
+
+
+@pytest.mark.parametrize(
+    "answer, expected",
+    [
+        ("The coach gave Mia a red hat and gave Leo a green scarf.", [0, 1]),
+        ("Mia gave the coach a red hat and Leo gave the coach a green scarf.", []),
+        ("The coach gave Mia a red hat and Leo gave the coach a green scarf.", [0]),
+    ],
+)
+def test_coordinated_action_keeps_its_own_or_inherited_actor(parser, answer, expected):
+    material = "Mia gave the coach a red hat. Leo gave the coach a green scarf."
+    rule = rubric(("Mia", "a red hat", "a red cap"), ("Leo", "a green scarf", "a green wrap"))
+    req = request(material, "What did Mia and Leo each give their coach?", answer, rule)
+    assert [i for i, obs in enumerate(parser.extract(req)) if "role" in obs.risks] == expected
