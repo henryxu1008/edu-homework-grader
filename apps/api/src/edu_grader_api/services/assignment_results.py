@@ -70,7 +70,13 @@ def current_review_tasks(
     """Read the effective grading run and teacher decisions without loading student answers."""
     if not attempt_ids:
         return []
-    run_columns = [GradingRun.score, GradingRun.max_score, GradingRun.grader_version]
+    run_columns = [
+        GradingRun.score,
+        GradingRun.max_score,
+        GradingRun.grader_version,
+        GradingRun.attempt_answer_id,
+        GradingRun.question_version_id,
+    ]
     if include_feedback:
         run_columns.append(GradingRun.evidence_json)
     statement = (
@@ -108,12 +114,16 @@ def fully_reviewed(tasks: list[ReviewTask], item_ids: set[UUID]) -> bool:
     )
 
 
-def final_score(task: ReviewTask) -> float:
-    decision = max(
+def final_decision(task: ReviewTask) -> ReviewDecision | None:
+    return max(
         task.decisions,
         key=lambda row: (row.task_version, row.created_at, row.id),
         default=None,
     )
+
+
+def final_score(task: ReviewTask) -> float:
+    decision = final_decision(task)
     if decision is not None and decision.final_score is not None:
         return decision.final_score
     return task.grading_run.score

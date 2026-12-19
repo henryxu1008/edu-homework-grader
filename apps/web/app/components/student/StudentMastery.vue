@@ -4,22 +4,33 @@ import { studentSubject, type KnowledgeMastery } from '../../lib/student-api'
 
 defineProps<{ records: KnowledgeMastery[] }>()
 const expanded = ref(false)
-const labels = { weak: '优先巩固', developing: '巩固中', secure: '掌握较稳', insufficient: '记录较少' }
+const labels = { weak: '优先巩固', developing: '巩固中', secure: '掌握较稳', insufficient: '暂不估算' }
+
+const evidence = { limited: '证据有限', moderate: '证据适中', strong: '证据较充分' }
 
 function hasEstimate(record: KnowledgeMastery) {
-  return record.attempt_count >= 3 && record.level !== 'insufficient'
-    && record.mastery_percent !== null && record.mastery_percent >= 0 && record.mastery_percent <= 100
+  return record.model_version === 'practice-mastery-v2' && record.attempt_count >= 3
+    && (record.evidence_level === 'moderate' || record.evidence_level === 'strong')
+    && record.level !== 'insufficient'
+    && typeof record.mastery_percent === 'number' && record.mastery_percent >= 0 && record.mastery_percent <= 100
 }
 </script>
 
 <template>
   <div class="card mastery">
     <h3>知识点掌握度</h3>
-    <p>根据老师已复核并公布的作答估算。同一题只计最近一次，试做不计入。做满 3 道不同的题后显示百分比。</p>
+    <p>只统计老师已复核并公布的作答，近期记录权重更高。题量少或记录较久时暂不显示百分比。</p>
+    <details>
+      <summary>掌握度如何估算？</summary>
+      <p>同一班级和学科下，每个知识点单独估算。同一道题只计最近一次，试做不计入。</p>
+      <p>数学记录每过 45 天、英语记录每过 30 天，权重减半。做过的题少于 3 道，或旧记录的总权重低于今天做的 2 道题时，暂不估算。</p>
+      <p>近期有效记录越多、表现越稳定，证据越充分。即使证据充分，也可能需要优先巩固。</p>
+    </details>
     <ul>
       <li v-for="(record, index) in expanded ? records : records.slice(0, 3)" :key="index">
         <div>
           <strong>{{ record.knowledge_point }}</strong>
+          <span class="evidence">{{ hasEstimate(record) ? evidence[record.evidence_level] : evidence.limited }}</span>
           <p>
             {{ record.class_name }} · {{ studentSubject(record.subject) }} · {{ record.attempt_count }} 题 ·
             {{ record.days_since_last ? record.days_since_last + ' 天前' : '今天' }}作答
@@ -45,6 +56,9 @@ function hasEstimate(record: KnowledgeMastery) {
 .mastery { margin: 12px 0 20px; overflow-wrap: anywhere; }
 h3 { font-size: 16px; }
 p { font-size: 13px; line-height: 1.65; color: #52617b; margin-top: 4px; }
+details { margin-top: 8px; font-size: 13px; }
+summary { cursor: pointer; color: #4149ad; font-weight: 600; width: fit-content; }
+.evidence { display: inline-block; margin-left: 10px; font-size: 13px; color: #52617b; }
 ul { list-style: none; padding: 0; margin: 12px 0 0; }
 li, .status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 li { justify-content: space-between; padding: 12px 0; border-top: 1px solid #e5e9f3; font-size: 15px; }
