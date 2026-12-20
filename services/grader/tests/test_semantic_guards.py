@@ -91,6 +91,31 @@ def test_a_support_vote_cannot_erase_independent_conflicts(question, reference, 
         assert point.risks == ["insufficient"]
 
 
+@pytest.mark.parametrize(
+    "answer,prior_risks,object_check,supported",
+    [
+        ("They went to the movie theater.", [], "aligned", True),
+        ("They went to a movie theater.", [], "aligned", True),
+        ("They went to the movie theater.", ["entity"], "aligned", False),
+        ("They went to the movie theater.", [], "irrelevant", False),
+        ("They waited at the movie theater.", [], "aligned", False),
+    ],
+)
+def test_destination_paraphrase_needs_entailment_and_the_same_event(
+    answer, prior_risks, object_check, supported
+):
+    req, old = snapshot(
+        answer,
+        "They went to the cinema.",
+        rubric(("", "the cinema", "a cinema")),
+        "Where did they go?",
+    )
+    assert old.points[0].reason == "supported_entailment"
+    old.points[0].risks = prior_risks
+    point = reconcile(req, old, facts(finding(object=object_check))).points[0]
+    assert (not point.risks) == supported
+
+
 @pytest.mark.parametrize("swapped", [False, True])
 def test_short_group_names_keep_their_own_evidence_and_offsets(swapped):
     first, second = ("the red flag", "the green ball")

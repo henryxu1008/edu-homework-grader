@@ -276,7 +276,9 @@ def _unverified(old: JointPoint) -> list[Risk]:
     return old.risks
 
 
-def _unverified_target(prompt: str, expected: str, actual: str, phrases: list[str]) -> bool:
+def _unverified_target(
+    prompt: str, expected: str, actual: str, phrases: list[str], entailed_source: str
+) -> bool:
     # Absolute weekdays cannot be inferred from a bare relative interval.
     if (
         _DAY.search(actual)
@@ -292,7 +294,11 @@ def _unverified_target(prompt: str, expected: str, actual: str, phrases: list[st
         if target and not any(
             set(_terms(target[1])).intersection(_terms(phrase)) for phrase in phrases
         ):
-            return True
+            # A missing shared noun alone cannot overturn independent NLI
+            # support when the original event and direction are unchanged.
+            frame = actual[: target.start()].strip()
+            preposition = target[0].split()[0]
+            return not frame or entailed_source != f"{frame} {preposition} {expected}"
     return False
 
 
@@ -321,9 +327,14 @@ def remaining_risks(
         and not _contains(source, f"{direction[0]} {subject}")
     ):
         return _unverified(old)
+    entailed = (
+        not old.risks
+        and old.reason == "supported_entailment"
+        and checks.action == checks.object == checks.relation == "aligned"
+    )
     if (
         _placeholder(prompt, actual, point.phrases)
-        or _unverified_target(prompt, expected, actual, point.phrases)
+        or _unverified_target(prompt, expected, actual, point.phrases, source if entailed else "")
         or _reversed(expected, actual)
     ):
         return _unverified(old)
