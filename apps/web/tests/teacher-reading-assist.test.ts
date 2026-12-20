@@ -133,6 +133,24 @@ describe('teacher reading assistance', () => {
     wrapper.unmount()
   })
 
+  it.each([false, true])('shows omitted context literally and never guesses a repeated citation (%s)', async repeated => {
+    const { request, wrapper } = subject()
+    const original = '☔ <em>Earlier</em> that morning.\n' + passage + (repeated ? ' Lucy read a book.' : '')
+    await wrapper.setProps({ passage: original })
+    request.mockResolvedValueOnce({
+      ...revision, points: [{ ...point, semantic: { ...point.semantic, source_quotes: ['Lucy read a book.'] } }],
+    })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.passage-text').element.textContent).toBe(original)
+    expect(wrapper.find('em').exists()).toBe(false)
+    expect(wrapper.findAll('mark').map(e => e.text())).toEqual(repeated ? [] : ['Lucy read a book.'])
+    expect(wrapper.get('details').text().includes('无法唯一定位')).toBe(repeated)
+    await wrapper.setProps({ version: 4 })
+    expect(wrapper.find('details').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('presents cross-sentence excerpts separately from original risks and does not expose raw markup', async () => {
     const { request, wrapper } = subject()
     request.mockResolvedValueOnce(revision)
@@ -144,6 +162,7 @@ describe('teacher reading assistance', () => {
     expect(wrapper.get('.previous').text()).toContain('动作角色、方向与因果')
     expect(wrapper.get('.previous').text()).toContain('本轮未保留')
     expect(wrapper.get('.excerpts').text()).toContain('完整作答')
+    expect(wrapper.find('.full-passage').exists()).toBe(false)
     expect(wrapper.findAll('.citation-role').map(el => el.text())).toEqual(['关联原文', '含关键短语'])
     expect(wrapper.get('.checks').text()).toContain('主体、动作、对象、事实关系')
     expect(wrapper.get('.checks').text()).not.toContain('数量')

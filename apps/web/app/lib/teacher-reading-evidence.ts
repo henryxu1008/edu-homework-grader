@@ -29,6 +29,27 @@ function validExcerpt(text: string) {
   return typeof text === 'string' && text.trim().length > 0 && [...text].length <= 600
 }
 
+// Reconstruct only unambiguous locations from the literal excerpts in this
+// snapshot. Core sends strings, so repeated text alone cannot identify a span.
+export function passageContext(passage: string, quotes: string[]) {
+  const parts: { text: string; cited: boolean }[] = []
+  let start = 0
+  let ambiguous = false
+  for (const quote of quotes) {
+    if (!validExcerpt(quote)) return null
+    const pos = passage.indexOf(quote, start)
+    if (pos < 0) return null
+    if (passage.indexOf(quote) !== passage.lastIndexOf(quote)) ambiguous = true
+    if (pos > start) parts.push({ text: passage.slice(start, pos), cited: false })
+    parts.push({ text: quote, cited: true })
+    start = pos + quote.length
+  }
+  if (start < passage.length) parts.push({ text: passage.slice(start), cited: false })
+  const partial = parts.some(p => !p.cited && p.text.trim())
+  if (ambiguous) return { partial, ambiguous, parts: [{ text: passage, cited: false }] }
+  return { partial, ambiguous, parts }
+}
+
 // Core resolves offsets. Only display literal excerpts, in order, from the
 // same passage and answer the teacher currently has open.
 export function validSemanticPoint(point: SemanticReadingPoint, passage?: string | null, answer?: string | null) {
@@ -39,13 +60,7 @@ export function validSemanticPoint(point: SemanticReadingPoint, passage?: string
     || !keys.every(key => ['aligned', 'conflict', 'unknown', 'irrelevant'].includes(checks[key]))) return false
   if (!Array.isArray(quotes) || quotes.length > 3 || (response !== null
     && (!validExcerpt(response) || !answer.includes(response)))) return false
-  let start = 0
-  for (const quote of quotes) {
-    if (!validExcerpt(quote)) return false
-    const pos = passage.indexOf(quote, start)
-    if (pos < 0) return false
-    start = pos + quote.length
-  }
+  if (!passageContext(passage, quotes)) return false
   if (reason !== (risks.length ? 'needs_check' : 'semantic_support')) return false
   const { source, anchor } = context
   if (source === null ? anchor !== null : !source || !passage.includes(source) || !anchor || !source.includes(anchor)) return false

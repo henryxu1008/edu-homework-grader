@@ -5,12 +5,12 @@ import { fetchCurrentPrincipal } from '../../lib/student-api'
 import {
   fetchReadingAssistance, type ReadingAssistancePoint, type ReadingContext, type ReadingSemanticEvidence,
 } from '../../lib/teacher-api'
-import { checkGroups, riskLabels, validSemanticPoint } from '../../lib/teacher-reading-evidence'
+import { checkGroups, passageContext, riskLabels, validSemanticPoint } from '../../lib/teacher-reading-evidence'
 
 const props = defineProps<{
   taskId: string; version: number; disabled: boolean; passage?: string | null; answer?: string | null
 }>()
-const points = ref<Array<ReadingAssistancePoint & { warning: string; semantic?: ReadingSemanticEvidence }>>([])
+const points = ref<Array<ReadingAssistancePoint & { warning: string; semantic?: ReadingSemanticEvidence; original?: ReturnType<typeof passageContext> }>>([])
 const state = ref<'idle' | 'loading' | 'error' | 'stale'>('idle')
 let pending: AbortController | undefined
 
@@ -119,7 +119,8 @@ async function analyse() {
     points.value = data.points.map((point, index) => {
       const { code, subject, evidence, reason, risks, context } = point
       const semantic = data.schema_version === 'reading-evidence-v3' ? data.points[index].semantic : undefined
-      return { code, subject, evidence, reason, risks, context, warning: warnings(point, semantic), semantic }
+      const original = semantic && props.passage ? passageContext(props.passage, semantic.source_quotes) : null
+      return { code, subject, evidence, reason, risks, context, warning: warnings(point, semantic), semantic, original }
     })
     state.value = 'idle'
   } catch (error) {
@@ -177,6 +178,12 @@ async function analyse() {
               <p v-else class="missing">未提取相关片段，请查看完整作答。</p>
             </div>
           </div>
+          <details v-if="point.original?.partial" class="full-passage">
+            <summary>对照全文 · {{ point.semantic.source_quotes.length ? '检查引文之外的指代、时间与因果' : '查找相关原句' }}</summary>
+            <p v-if="point.original.ambiguous">原文有重复片段，无法唯一定位，请结合上下文核对。</p>
+            <p v-else-if="point.semantic.source_quotes.length">高亮处为本次引用。请核实前后句是否改变了含义。</p>
+            <p class="passage-text" lang="en"><template v-for="(part, n) in point.original.parts" :key="n"><mark v-if="part.cited">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></p>
+          </details>
         </template>
         <p v-else-if="point.context.source" class="quote"><span>原文</span>{{ point.context.source }}</p>
         <p v-if="point.context.anchor || point.evidence" class="anchor">
@@ -222,6 +229,10 @@ h3 { color: #374483; font-size: 15px; }
 .citation-role { color: #52617b; font-weight: 600; font-size: 12px; }
 .excerpts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 10px 0; }
 .excerpts > div { padding: 12px; border-radius: 8px; border: 1px solid #dfe5f3; background: white; }
+.full-passage { margin: 10px 0; color: #394879; font-size: 13px; }
+.full-passage summary { padding: 7px 0; font-weight: 600; cursor: pointer; }
+.passage-text { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; margin-top: 6px; }
+.passage-text mark { background: #ffe8ac; color: #47330b; }
 .excerpts h4, .previous, .missing { font-size: 13px; color: #536588; }
 .excerpt { color: var(--ink); white-space: pre-wrap; margin-top: 5px; }
 .excerpt + .excerpt { padding-top: 6px; border-top: 1px dashed #dfe5f3; }
