@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowRight, RefreshCw } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { studentSubject, type KnowledgeMastery, type PracticeItem, type PracticeLocation } from '../../lib/student-api'
+import { questionLink, studentSubject, type KnowledgeMastery, type PracticeItem } from '../../lib/student-api'
 import StudentMastery from './StudentMastery.vue'
 import PracticeCheck from './PracticeCheck.vue'
 
@@ -39,10 +39,6 @@ const controller = new AbortController()
 function switchList() {
   showAll.value = !showAll.value
   if (!visibleItems.value.some(item => item.item_id === active.value)) active.value = null
-}
-
-function questionLink(location: PracticeLocation) {
-  return `/student/assignments/${encodeURIComponent(location.assignment_id)}?item=${encodeURIComponent(location.item_id)}`
 }
 
 async function refresh() {

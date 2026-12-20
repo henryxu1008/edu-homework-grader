@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass
-import re
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from .contextual_reading import JointPoint, TextRange
-from .reading import _NEGATION, _clauses, _content, _owned_fact, _words
-from .reading_assistance import AssistanceRequest, Risk, _ATTRIBUTES, _RELATIONS, _terms
-from .reading_links import Links
+from .reading import _NEGATION, _clauses, _contains, _content, _owned_fact, _words
+from .reading_assistance import _ATTRIBUTES, _COLORS, _RELATIONS, AssistanceRequest, Risk, _terms
+from .reading_links import _DAY, Links
 from .reading_nli import _DENIAL
 from .reading_quantities import compare_quantities
 
 if TYPE_CHECKING:
     from .semantic_review import Checks
+
+
+class UnverifiedClaim(ValueError):
+    """A supported verdict lacks an attributable claim and needs a local downgrade."""
 
 
 @dataclass(frozen=True)
@@ -45,8 +50,40 @@ def claim_for(request: AssistanceRequest, index: int, links: Links) -> Claim:
             ):
                 aliases[next(iter(pair - labels))] = label
 
+    # A shared generic group suffix can be omitted when each proper name is
+    # unique, present in the source and distinct from all linked identities.
+    short = [
+        re.fullmatch(r"(?:[Tt]he )?([A-Z][a-z]+) (club|team|group|class|school)", p.subject)
+        for p in points
+    ]
+    if all(short) and short[0][2] == short[1][2] and short[0][1] != short[1][1]:
+        for label, match in zip(subjects, short, strict=True):
+            name = match[1]
+            if (
+                name.lower() not in links.labels
+                and len(re.findall(rf"\b{name}\b", request.reading_material)) == 1
+                and _contains(_words(request.reading_material), label.removeprefix("the "))
+                and re.search(rf"\b{name}\b(?! {match[2]}\b)", answer)
+            ):
+                aliases[name.lower()] = label
+    colors = [s.removeprefix("the ").removesuffix(" team") for s in subjects]
+    uniform = (
+        all(s.endswith(" team") for s in subjects)
+        and len(set(colors)) == 2
+        and set(colors) <= _COLORS
+        and set(colors) <= set(_words(request.reading_material).split())
+    )
+
     def normalize(value: str) -> str:
-        return " ".join(aliases.get(w, w) for w in links.normalize(value).split())
+        value = links.normalize(value)
+        if uniform:
+            for color, label in zip(colors, subjects, strict=True):
+                value = re.sub(
+                    rf"\b(?:the )?(?:runners|players|athletes|competitors|those) in {color}\b",
+                    label,
+                    value,
+                )
+        return " ".join(aliases.get(w, w) for w in value.split())
 
     clauses = _clauses(answer, subjects, normalize=normalize)
     matches = [c for c in clauses if c.mentions(subjects[index])]
@@ -141,6 +178,37 @@ def _negative_detail(prompt: str, source: str, expected: str, answer: str, check
     return bool(marker and detail and detail <= set(_content(before)))
 
 
+def _placeholder(prompt: str, claim: str, phrases: list[str]) -> bool:
+    """A generic answer slot cannot be supplied by the passage or the question."""
+    fresh = set(_terms(claim)) - set(_terms(prompt))
+    if any(_contains(claim, phrase) or fresh.intersection(_terms(phrase)) for phrase in phrases):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:something (?:happened|caused|that|made|triggered)|"
+            r"(?:a |one |some )?(?:place|position) in relation to|"
+            r"(?:a|one|some|another) (?:destination|location|direction|reason|event|person)|"
+            r"(?:something|someone|somewhere|another|somebody) (?:on|at|in|for|from|to|behind)\b)",
+            claim,
+        )
+        or not set(_content(claim))
+        - {
+            "another",
+            "other",
+            "someone",
+            "something",
+            "somewhere",
+            "somebody",
+            "else",
+            "on",
+            "in",
+            "at",
+            "from",
+            "there",
+        }
+    )
+
+
 def _unsupported_restatement(prompt: str, claim: str, phrases: list[str], source: str) -> bool:
     """Keep a prior warning for an echo with no independent detail from the anchor."""
     question = _terms(prompt)
@@ -151,8 +219,8 @@ def _unsupported_restatement(prompt: str, claim: str, phrases: list[str], source
         return False
     # A completely reworded answer can be valid. Only lock this warning for
     # a repeated sequence of question terms or a claim with no novel content.
-    pairs = set(zip(question, question[1:]))
-    return not fresh or bool(pairs.intersection(zip(words, words[1:])))
+    pairs = set(pairwise(question))
+    return not fresh or bool(pairs.intersection(pairwise(words)))
 
 
 def _reversed(reference: str, claim: str) -> bool:
@@ -160,6 +228,29 @@ def _reversed(reference: str, claim: str) -> bool:
     left, right = _content(reference), _content(claim)
     if Counter(left) == Counter(right) and left != right:
         return True
+    # Inverting a comparison requires switching its arguments too. A leading
+    # subject or introductory phrase cannot hide the unchanged comparator.
+    opposites = (
+        ({"warmer", "hotter"}, {"cooler", "colder"}),
+        ({"faster", "quicker"}, {"slower"}),
+        ({"higher"}, {"lower"}),
+        ({"more"}, {"less", "fewer"}),
+        ({"longer"}, {"shorter"}),
+        ({"deeper"}, {"shallower"}),
+    )
+    if left.count("than") == right.count("than") == 1:
+        i, j = left.index("than"), right.index("than")
+        if (
+            i
+            and j
+            and left[i + 1 :]
+            and left[i + 1 :] == right[j + 1 :]
+            and any(
+                (left[i - 1] in a and right[j - 1] in b) or (left[i - 1] in b and right[j - 1] in a)
+                for a, b in opposites
+            )
+        ):
+            return True
     if len(left) != len(right):
         return False
     changes = [(a, b) for a, b in zip(left, right) if a != b]
@@ -177,26 +268,91 @@ _DIMENSIONS: dict[Risk, tuple[str, ...]] = {
 }
 
 
+def _unverified(old: JointPoint) -> list[Risk]:
+    # Only a verified number conflict can append a new risk to a supported
+    # verdict. Missing evidence instead needs an insufficient verdict.
+    if not old.risks:
+        raise UnverifiedClaim("No verified support for this claim")
+    return old.risks
+
+
+def _unverified_target(
+    prompt: str, expected: str, actual: str, phrases: list[str], entailed_source: str
+) -> bool:
+    # Absolute weekdays cannot be inferred from a bare relative interval.
+    if (
+        _DAY.search(actual)
+        and re.search(r"\bdays? (?:before|after)\b", expected)
+        and not re.search(r"\bdays? (?:before|after|earlier|later)\b", actual)
+        and not any(_contains(actual, phrase) for phrase in phrases)
+    ):
+        return True
+    # Keep a concrete but uncorroborated destination for review. This is
+    # deliberately limited to short named targets, not descriptive clauses.
+    if prompt.startswith("where ") and re.fullmatch(r"(?:the |a |an )?\w+(?: \w+)?", expected):
+        target = re.search(r"\b(?:to|into|at) (?:the |a |an )?(\w+(?: \w+)?)$", actual)
+        if target and not any(
+            set(_terms(target[1])).intersection(_terms(phrase)) for phrase in phrases
+        ):
+            # A missing shared noun alone cannot overturn independent NLI
+            # support when the original event and direction are unchanged.
+            frame = actual[: target.start()].strip()
+            preposition = target[0].split()[0]
+            return not frame or entailed_source != f"{frame} {preposition} {expected}"
+    return False
+
+
 def remaining_risks(
     request: AssistanceRequest, index: int, old: JointPoint, checks: Checks, claim: Claim
 ) -> list[Risk]:
     """Separate demonstrable conflicts from differences requiring a relevant check."""
     actual = claim.fact
     if not actual or _words(request.text) == _words(request.prompt):
-        return old.risks
-    reference = request.rule.scoring_points[index].evidence_phrases[0]
+        return _unverified(old)
+    point = request.rule.scoring_points[index]
+    reference = point.evidence_phrases[0]
     expected = _words(reference)
     prompt = _words(request.prompt)
     span = old.context.source
     source = _words(request.reading_material[span.start : span.end]) if span else ""
+    # _owned_fact removes the rubric subject. Use the original clause to
+    # detect a direction whose reference point was changed to that subject.
+    subject = _words(point.subject)
+    direction = re.search(r"\b(north|south|east|west) of\b", expected)
+    if (
+        subject
+        and direction
+        and _contains(_words(claim.text), f"{direction[0]} {subject}")
+        and _contains(source, subject)
+        and not _contains(source, f"{direction[0]} {subject}")
+    ):
+        return _unverified(old)
+    entailed = (
+        not old.risks
+        and old.reason == "supported_entailment"
+        and checks.action == checks.object == checks.relation == "aligned"
+    )
+    if (
+        _placeholder(prompt, actual, point.phrases)
+        or _unverified_target(prompt, expected, actual, point.phrases, source if entailed else "")
+        or _reversed(expected, actual)
+    ):
+        return _unverified(old)
+    quantity = compare_quantities(reference, claim.text)
+    if quantity == "conflict":
+        return list(dict.fromkeys([*old.risks, "quantity"]))
     if ("insufficient" in old.risks or "ownership" in old.risks) and _unsupported_restatement(
-        prompt, actual, request.rule.scoring_points[index].phrases, source
+        prompt, actual, point.phrases, source
     ):
         return old.risks
     locked: set[Risk] = {"source"}
     if _polarity_locked(expected, actual, checks) and not _negative_detail(
         prompt, source, expected, actual, checks
     ):
+        if bool(_NEGATION.search(expected)) != bool(_NEGATION.search(actual)) or _DENIAL.search(
+            actual
+        ):
+            return _unverified(old)
         locked.add("negation")
     actual_words, expected_words = set(actual.split()), set(expected.split())
     if any(
@@ -205,16 +361,14 @@ def remaining_risks(
         and not (actual_words & expected_words & group)
         for group in _ATTRIBUTES
     ):
-        locked.add("entity")
+        return _unverified(old)
     if (
         "?" in request.text
         or "？" in request.text
         or len(_NEGATION.findall(actual)) > 1
         or re.search(r"\b(?:maybe|perhaps|possibly|allegedly|supposedly)\b", actual)
     ):
-        locked.add("uncertain")
-    if _reversed(expected, actual):
-        return old.risks
+        return _unverified(old)
     if "role" in old.risks and old.context.source:
         span = old.context.source
         names = set(re.findall(r"\b[A-Z][a-z]+\b", request.reading_material[span.start : span.end]))
@@ -222,11 +376,6 @@ def remaining_risks(
         if len(common - {"the", "a", "an", "in", "on", "at", "she", "he", "they", "it"}) >= 2:
             locked.add("role")
 
-    quantity = compare_quantities(reference, claim.text)
-    if quantity == "conflict":
-        # The v2 number vocabulary is incomplete. Surface a newly proven conflict
-        # even when v2 only detected a generic mismatch or had no warnings.
-        return list(dict.fromkeys([*old.risks, "quantity"]))
     if quantity == "unknown":
         locked.add("quantity")
 
@@ -236,7 +385,30 @@ def remaining_risks(
                 return checks.relation == "aligned"
             if "one" in actual_words | expected_words:
                 return checks.object == "aligned"
+        if risk == "role" and quantity == "equivalent" and " parts " in expected:
+            return checks.quantity == checks.object == checks.relation == "aligned"
         if risk == "ownership":
+            # A spatial or measured property can have a named, non-acting
+            # subject. The uniquely owned clause must independently agree.
+            if checks.object == "aligned" and _words(claim.text).startswith(subject + " "):
+                if (
+                    quantity == "equivalent"
+                    and checks.quantity == "aligned"
+                    and re.search(r"\bas (?:long|wide|high) as\b", expected)
+                    and re.search(r"\b(?:length|width|height) of\b", actual)
+                ):
+                    return True
+                directions = {"north", "south", "east", "west"}
+                if (
+                    checks.relation == "aligned"
+                    and expected_words & directions
+                    and actual_words & directions == expected_words & directions
+                    and re.match(
+                        r"^(?:(?:was|is|stood|lay|due|directly) )*(?:north|south|east|west) of \w+",
+                        actual,
+                    )
+                ):
+                    return True
             return checks.actor == "aligned" or (
                 _words(request.rule.scoring_points[index].subject)
                 in {"dawn", "daybreak", "noon", "midday"}

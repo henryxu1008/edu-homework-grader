@@ -44,13 +44,12 @@ def test_accepted_fixture_cannot_use_another_registered_baseline(runner, monkeyp
     assert runner.read_inputs(fixture, baseline)[:2] == (digest, [])
 
 
-@pytest.fixture
-def large_items():
+def toy_items(singles, pairs):
     # Independent toy passages, never the registered fixture.
     items = []
     for group in "ABC":
-        for i in range(1, 21):
-            paired = i > 12
+        for i in range(1, singles + pairs + 1):
+            paired = i > singles
             facts = [
                 {"subject": "Lee" if paired else "", "answer": "red", "alternatives": ["ruby"]}
             ]
@@ -92,6 +91,38 @@ def large_items():
     return items
 
 
+@pytest.fixture
+def large_items():
+    return toy_items(12, 8)
+
+
+@pytest.fixture
+def annotated_items():
+    items = toy_items(26, 18)
+    for item in items:
+        item["material"] += "\nArt began. They painted."
+        item["facts"][0]["lines"] = [1, 3]
+        if len(item["facts"]) == 2:
+            item["facts"][1]["lines"] = [2]
+    return items
+
+
+def unlocated_rows(items):
+    rows = []
+    for item in items:
+        points = [
+            {
+                "code": f"p{i}",
+                "context": {"focus": "detail"},
+                "risks": ["source"],
+                "reason": "needs_check",
+            }
+            for i in range(1, len(item["facts"]) + 1)
+        ]
+        rows.extend({"evidence": {"points": points}, "seconds": 1} for _ in item["responses"])
+    return rows
+
+
 def test_large_run_counts_unavailable_sources_in_every_group(
     runner, large_items, tmp_path, monkeypatch
 ):
@@ -106,21 +137,11 @@ def test_large_run_counts_unavailable_sources_in_every_group(
     monkeypatch.setattr(summary, "LARGE_SEALED", digest)
     fixture, baseline = tmp_path / "items", tmp_path / "baseline"
     fixture.write_bytes(data)
-    rows = []
-    for item in large_items:
-        points = [
-            {
-                "code": f"p{i}",
-                "context": {"focus": "detail"},
-                "risks": ["source"],
-                "reason": "needs_check",
-            }
-            for i in range(1, len(item["facts"]) + 1)
-        ]
-        rows.extend({"evidence": {"points": points}, "seconds": 1} for _ in item["responses"])
+    rows = unlocated_rows(large_items)
     baseline.write_text(json.dumps({"input_sha256": digest, "rows": rows}), encoding="utf8")
     result = summary.summarize(fixture, baseline, tmp_path, tmp_path)
     assert result["answers"] == len(result["rows"]) == 468
+    assert "citations" not in result and "required_lines" not in result["rows"][0]
     assert result["questions"] == 60 and result["zero"] == 324
     assert result["timing"]["official"] == {"median": None, "p95": None}
     assert set(result["groups"]) == set("ABC")
@@ -159,6 +180,150 @@ def test_large_design_rejects_mislabeling_and_ambiguous_anchors(runner, large_it
         last["responses"][-1]["supported_index"] = True
     with pytest.raises(ValueError):
         runner.validate_large_fixture(large_items)
+
+
+@pytest.mark.parametrize(
+    "lines", [None, 1, [], [True], [1.0], [0, 1], [1, 5], [2, 3], [1, 1], [3, 1], [1, 2, 3, 4]]
+)
+def test_annotated_fixture_requires_ordered_unique_lines_with_anchor(
+    runner, annotated_items, lines
+):
+    annotated_items[0]["facts"][0]["lines"] = lines
+    with pytest.raises(ValueError, match="required lines"):
+        runner.validate_large_fixture(annotated_items, annotated=True)
+
+
+def test_annotated_design_checks_ids_and_partial_balance_per_group(runner, annotated_items):
+    first, paired = annotated_items[0], annotated_items[26]
+    first["id"], paired["id"] = paired["id"], first["id"]
+    with pytest.raises(ValueError, match="composition"):
+        runner.validate_large_fixture(annotated_items, annotated=True)
+    first["id"], paired["id"] = paired["id"], first["id"]
+    paired["responses"][-1]["supported_index"] = 0
+    annotated_items[-1]["responses"][-1]["supported_index"] = 1
+    with pytest.raises(ValueError, match="Unbalanced"):
+        runner.validate_large_fixture(annotated_items, annotated=True)
+
+
+def test_annotated_replay_keeps_gold_out_of_input_and_counts_fallbacks(
+    runner, annotated_items, tmp_path, monkeypatch
+):
+    import summarize_reading_semantics as summary
+
+    assert (
+        runner.CITATION_SEALED == "b9e39a79231c77685ec36fdeba273d1c8a733ef195e04e8edcb26b5f1f0a86db"
+    )
+    assert runner.CITATION_SEALED in runner.REGISTERED
+    annotated_items[0]["prompt"] = "Which colour did Lee choose when art began?"
+    data = json.dumps(annotated_items).encode()
+    digest = hashlib.sha256(data).hexdigest()
+    monkeypatch.setattr(runner, "REGISTERED", {digest})
+    monkeypatch.setattr(runner, "CITATION_SEALED", digest)
+    monkeypatch.setattr(summary, "CITATION_SEALED", digest)
+    fixture, baseline = tmp_path / "items", tmp_path / "baseline"
+    fixture.write_bytes(data)
+    rows = unlocated_rows(annotated_items)
+    rows[0]["evidence"]["points"] = [
+        {
+            "code": "p1",
+            "context": {
+                "focus": "detail",
+                "source": {"start": 0, "end": 14},
+                "anchor": {"start": 10, "end": 13},
+            },
+            "risks": [],
+            "reason": "phrase",
+        }
+    ]
+    baseline.write_text(json.dumps({"input_sha256": digest, "rows": rows}), encoding="utf8")
+    with pytest.raises(ValueError, match="local-sha256"):
+        runner.read_cases(fixture, baseline, runner.LOCAL_MODEL)
+    req, old = runner.read_cases(fixture, baseline)[0]
+    content = runner.content_for(req, old)
+    wire = json.loads(content)
+    assert set(wire) == {"question", "passage", "points", "answer"}
+    # Inferred citation hints may vary by runtime. Changing only fixture
+    # annotations and answer labels must never change a single input byte.
+    annotated_items[0]["facts"][0]["lines"] = [1, 2, 4]
+    annotated_items[0]["responses"][0].update(kind="negation", score=0)
+    alternate = runner.build_cases(annotated_items, {"input_sha256": digest, "rows": rows})
+    assert runner.content_for(*alternate[0]) == content
+    checks = dict.fromkeys(("actor", "action", "object", "relation", "quantity"), "aligned")
+    findings = summary.Findings.model_validate(
+        {"points": [{"point": 1, "source_ids": [1, 3, 2], "checks": checks}]}
+    )
+    local, official = tmp_path / "local", tmp_path / "official"
+    for folder, model, sha in (
+        (local, runner.LOCAL_MODEL, "a" * 64),
+        (official, runner.MODEL, None),
+    ):
+        folder.mkdir()
+        entry = {
+            "model": model,
+            "local_sha256": sha,
+            "key": runner.prediction_key(model, content, sha),
+            "state": "invalid_citation" if sha else "ok",
+            "findings": findings.model_dump(),
+            "evidence": runner.reconcile(req, old, findings).model_dump(),
+            "seconds": 1,
+        }
+        (folder / "000.json").write_text(json.dumps(entry), encoding="utf8")
+    with pytest.raises(ValueError, match="local-sha256"):
+        summary.summarize(fixture, baseline, local, official)
+    result = summary.summarize(fixture, baseline, local, official, "a" * 64)
+    assert (result["questions"], result["answers"], result["zero"]) == (132, 1032, 714)
+    assert result["kinds"]["partial"] == 54
+    row = result["rows"][0]
+    assert row["required_lines"] == [[1, 3]]
+    assert row["official_lines"] == [[1, 2, 3]] and row["local_lines"] == [[]]
+    assert result["rows"][-1]["local_lines"] == [[], []]
+    assert result["groups"]["A"]["citations"]["official"]["combined"]["total"] == 88
+    metrics = result["citations"]["official"]
+    assert metrics["standard"] == {
+        "total": 132,
+        "complete": 1,
+        "exact": 0,
+        "accepted": 1,
+        "accepted_complete": 1,
+        "accepted_without_full": 0,
+        "missing": 131,
+        "required": 264,
+        "correct": 2,
+        "cited": 3,
+        "precision": 2 / 3,
+    }
+    assert metrics["paraphrase"]["missing"] == 132
+    assert metrics["combined"]["total"] == 264
+    fallback = result["citations"]["local"]["standard"]
+    assert fallback["missing"] == 132 and fallback["accepted_without_full"] == 1
+    assert fallback["complete"] == 0 and fallback["precision"] is None
+
+    # Even a matching cache key and internally consistent evidence cannot
+    # substitute the anchor alone for a required context line.
+    assert "1" not in wire["points"][0]["citation_options"]
+    findings.points[0].source_ids = [1]
+    path = official / "000.json"
+    altered = json.loads(path.read_bytes())
+    altered["findings"] = findings.model_dump()
+    altered["evidence"] = runner.reconcile(req, old, findings).model_dump()
+    path.write_text(json.dumps(altered), encoding="utf8")
+    with pytest.raises(ValueError, match="Invalid evidence attribution"):
+        summary.summarize(fixture, baseline, local, official, "a" * 64)
+
+
+def test_citations_cannot_borrow_another_points_lines_or_acceptance(runner):
+    from summarize_reading_semantics import citation_metrics
+
+    row = {
+        "kind": "paraphrase",
+        "required_lines": [[1, 2, 3], [2, 4]],
+        "official_lines": [[1, 3], [2, 4]],
+        "official_hybrid": [0],
+    }
+    result = citation_metrics([row], "official", "paraphrase")
+    assert result["total"] == 2 and result["exact"] == result["complete"] == 1
+    assert result["accepted_complete"] == 0 and result["accepted_without_full"] == 1
+    assert result["required"] == 5 and result["correct"] == result["cited"] == 4
 
 
 @pytest.mark.parametrize("digest", ["", "A" * 64, "f" * 63, "f" * 65, "g" * 64, "f" * 64 + "\n"])

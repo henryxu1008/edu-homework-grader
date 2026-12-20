@@ -33,6 +33,21 @@ _UNITS_BY_NAME = {
 }
 _SINGULAR = set(_UNITS.values()) | {"meter", "liter", "kilometer", "centimeter"}
 _ARTICLE = re.compile(r"\ban? (?=(?:" + "|".join(sorted(_SINGULAR)) + r")\b)")
+_DENOMINATORS = [
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+    "tenth",
+    "eleventh",
+    "twelfth",
+]
+_FRACTION = re.compile(
+    rf"\b(a|{_WORD}|\d+)[ -]({'|'.join(_DENOMINATORS)})(s?)\b(?= (?:of|as|and)\b|[.,;]|$)"
+)
 _SIGNAL = re.compile(rf"\d|[¼½¾]|\b(?:{_WORD}|once|twice|half|quarters?|dozen)\b")
 _UNSAFE = re.compile(
     r"[+−–—<>≈~%$£€]|-\s*\d|\d[:,]\d|\d\.\d+\.\d|(?<!\d)/|/(?!\d)|(?<!\d)\.\d|"
@@ -95,13 +110,30 @@ def _mixed_amount(match: re.Match[str]) -> str:
     return str(Fraction(whole) + Fraction(part)) + (f" {before}" if before else "")
 
 
+def _fraction(match: re.Match[str]) -> str:
+    numerator, name, plural = match.groups()
+    denominator = _DENOMINATORS.index(name) + 3
+    parse_number, _ = _registry()
+    value = 1 if numerator == "a" else parse_number(numerator, language="en")
+    if not value or not 0 < value < denominator or bool(plural) != (value != 1):
+        raise ValueError("Uncertain fraction")
+    return str(Fraction(value, denominator))
+
+
 def _normalize(text: str) -> str:
     # Resolve fractions first, before grouping cardinals in "six and three quarters".
+    text = _FRACTION.sub(_fraction, text)
     text = re.sub(r"\b(?:three|3)[ -]quarters\b", "3/4", text)
     text = re.sub(r"\b(?:(?:a|one|1) )?(quarter|half)\b", lambda m: _PART[m[1]], text)
     text = _SPELLED.sub(_cardinal, text)
     text = text.translate(str.maketrans({"¼": " 1/4", "½": " 1/2", "¾": " 3/4"}))
-    text = re.sub(r"(?<=/\d) (?:of )?an? ", " ", text)
+    text = re.sub(r"(/\d+) (?:of )?an? ", r"\1 ", text)
+    for adjective, dimension in (("long", "length"), ("wide", "width"), ("high", "height")):
+        text = re.sub(
+            rf"(\d+/\d+) (?:as {adjective} as|of the {dimension} of) ",
+            rf"\1 {dimension} of ",
+            text,
+        )
     text = re.sub(r"\ba dozen\b", "1 dozen", text)
     text = re.sub(rf"\b({_NUMBER.pattern})[ -]dozen\b", lambda m: str(12 * Fraction(m[1])), text)
     # Keep the denominator separate from durations, e.g. "every hour" vs "in an hour".
@@ -117,6 +149,56 @@ def _normalize(text: str) -> str:
     if _UNSAFE.search(text) or re.search(r"\b(?:once|quarters?|dozen|half)\b|\d +\d", text):
         raise ValueError("Unresolved amount")
     return text
+
+
+_PARTS = re.compile(r"(?<![\w./])(\d+) parts? (?:of )?([a-z]+) to (\d+) parts? (?:of )?([a-z]+)\b")
+
+
+def _parts(text: str) -> dict[str, Fraction] | None:
+    match = _PARTS.search(text)
+    if not match or len(_NUMBER.findall(text)) != 2:
+        return None
+    a, first, b, second = match.groups()
+    total = int(a) + int(b)
+    if first == second or not int(a) or not int(b):
+        raise ValueError("Ambiguous composition")
+    return {first: Fraction(int(a), total), second: Fraction(int(b), total)}
+
+
+def _composition(left: str, right: str) -> Comparison | None:
+    """Keep each share attached to its material, regardless of clause order."""
+    if not re.search(r"\bparts?\b", left) and not re.search(r"\bparts?\b", right):
+        return None
+    left, right = _normalize(left), _normalize(right)
+    a, b = _parts(left), _parts(right)
+    if a and b:
+        if a.keys() != b.keys():
+            return "unknown"
+        return "equivalent" if a == b else "conflict"
+    expected = a or b
+    if not expected:
+        return (
+            "unknown" if any(len(re.findall(r"\bparts?\b", s)) > 1 for s in (left, right)) else None
+        )
+    text = right if a else left
+    if len(_NUMBER.findall(text)) != 2:
+        return "unknown"
+    shares = {}
+    for name in expected:
+        if text.split().count(name) != 1:
+            return "unknown"
+        match = re.search(
+            rf"(?:\b{name} (?:made up|occupied|took up|formed|comprised|was|accounted for) "
+            rf"(?:the (?:remaining|other) )?|and {name} the (?:remaining|other) )"
+            rf"({_NUMBER.pattern})( percent)?(?= of | and |[.,;]|$)",
+            text,
+        )
+        if not match:
+            return "unknown"
+        shares[name] = Fraction(match[1]) / (100 if match[2] else 1)
+    if sum(shares.values()) != 1:
+        return "unknown"
+    return "equivalent" if shares == expected else "conflict"
 
 
 def _amounts(text: str, registry) -> dict[_Key, list[Fraction]]:
@@ -141,8 +223,23 @@ def _amounts(text: str, registry) -> dict[_Key, list[Fraction]]:
             kind, key = "count", "times"
         else:
             kind, key = "count", label
-        amounts.setdefault(_Key(prefix.endswith("every "), kind, key), []).append(value)
+        per = prefix.endswith(("every ", "per ", "each "))
+        amounts.setdefault(_Key(per, kind, key), []).append(value)
     return amounts
+
+
+def _rate(amounts: dict[_Key, list[Fraction]], registry) -> tuple[_Key, _Key, Fraction] | None:
+    """Compare rates only if each side has one numerator and one explicit denominator."""
+    if len(amounts) != 2 or any(len(values) != 1 for values in amounts.values()):
+        return None
+    top, bottom = sorted(amounts, key=lambda k: k.per)
+    if top.per or not bottom.per or bottom.kind != "measure" or amounts[bottom][0] <= 0:
+        return None
+    if top.kind != "measure" and (
+        top != _Key(False, "count", "times") or bottom.unit != registry.second
+    ):
+        return None
+    return top, bottom, amounts[top][0] / amounts[bottom][0]
 
 
 def compare_quantities(reference: str, claim: str) -> Comparison:
@@ -150,7 +247,9 @@ def compare_quantities(reference: str, claim: str) -> Comparison:
     if max(len(reference), len(claim)) > 600:
         return "unknown"
     left, right = _prepare(reference), _prepare(claim)
-    if not any(_SIGNAL.search(s) or _ARTICLE.search(s) for s in (left, right)):
+    if not any(
+        _SIGNAL.search(s) or _ARTICLE.search(s) or _FRACTION.search(s) for s in (left, right)
+    ):
         return "absent"
     try:
         from pint.errors import PintError
@@ -159,7 +258,13 @@ def compare_quantities(reference: str, claim: str) -> Comparison:
         # Pin one registry for both sides; Pint units cannot cross registries.
         with _REGISTRY_LOCK:
             _, registry = _registry()
+        composition = _composition(left, right)
+        if composition:
+            return composition
         expected, actual = _amounts(left, registry), _amounts(right, registry)
+        a, b = _rate(expected, registry), _rate(actual, registry)
+        if a and b and a[:2] == b[:2]:
+            return "equivalent" if a == b else "conflict"
     except ImportError:
         return "unknown"
     except (PintError, ValueError, ArithmeticError):

@@ -19,6 +19,25 @@ export interface PracticeLocation {
   position: number
 }
 
+export function questionLink(location: PracticeLocation) {
+  return `/student/assignments/${encodeURIComponent(location.assignment_id)}?item=${encodeURIComponent(location.item_id)}`
+}
+
+export interface FollowUpResult extends PracticeLocation {
+  full_score: boolean
+  correction?: 'full' | 'miss' | null
+}
+
+export interface PracticeFollowUp {
+  version: string
+  source: PracticeLocation
+  correction: 'full' | 'miss' | null
+  new_question: FollowUpResult | null
+  retest: (FollowUpResult & { interval_days: number }) | null
+  retest_in_days: number | null
+  target: PracticeLocation | null
+}
+
 export interface KnowledgeMastery {
   model_version: string
   evidence_level: 'limited' | 'moderate' | 'strong'
@@ -32,6 +51,7 @@ export interface KnowledgeMastery {
   review_due: boolean
   review_in_days?: number | null
   days_since_last: number
+  follow_up?: PracticeFollowUp | null
 }
 
 export interface PracticeItem extends PracticeLocation {
