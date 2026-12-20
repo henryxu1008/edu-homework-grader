@@ -85,17 +85,17 @@ onBeforeUnmount(() => controller.abort())
       <StudentMastery v-if="mastery.length" :records="mastery" />
       <div v-if="round.length" class="practice-heading round">
         <div>
-          <h3>{{ showAll ? '全部错题' : '本轮推荐' }} · {{ visibleItems.length }} 题</h3>
+          <h3>{{ showAll ? '错题列表' : '本轮推荐' }} · {{ visibleItems.length }} 题</h3>
           <p v-if="!showAll" role="status">
             <span v-if="selfChecks.length">本页已试做 {{ tried }} / {{ selfChecks.length }} 题，刷新后清空。</span>
             <span v-if="assigned">{{ assigned }} 题需在作业中提交。</span>
           </p>
         </div>
         <button v-if="canSwitch" type="button" class="button secondary compact" :disabled="loading" @click="switchList">
-          {{ showAll ? '返回本轮推荐' : '查看全部错题（' + items.length + '）' }}
+          {{ showAll ? '返回本轮推荐' : '查看错题列表（' + items.length + '）' }}
         </button>
       </div>
-      <p v-if="items.length && (showAll || !round.length)">每次未得满分记为一次错题。</p>
+      <p v-if="items.length && (showAll || !round.length)">每次未得满分记为一次错题。列表最多显示 20 题。</p>
       <article v-for="(item, index) in visibleItems" :key="item.item_id" class="card">
         <div class="practice-meta">
           <span v-if="round.includes(item)" class="tag">
