@@ -72,6 +72,36 @@ def _polarity_conflict(source: str, fact: str, names: tuple[str, ...], prompt: s
     return bool(_NEGATION.search(source)) != bool(_NEGATION.search(fact))
 
 
+def _linked_count_conflict(source: str, fact: str) -> bool:
+    """Check simple counts when conversion is inconclusive, without assuming list order."""
+
+    def counts(text: str) -> dict[tuple[str, ...], list[str]]:
+        words = text.split()
+        result = {}
+        for i, word in enumerate(words):
+            number = _numbers([word])
+            if not number:
+                continue
+            # Bind the count to its following phrase. Repeated or bare
+            # labels keep their internal order, e.g. a score of 3 to 2.
+            end = i + 1
+            while end < len(words) and words[end] not in {"and", "or", "but"}:
+                if _numbers([words[end]]):
+                    break
+                end += 1
+            result.setdefault(tuple(words[i + 1 : end]), []).extend(number)
+        return result
+
+    expected, actual = counts(source), counts(fact)
+    if not expected or not actual:
+        return False
+    if any(expected[label] != actual[label] for label in expected.keys() & actual.keys()):
+        return True
+    # Different wording does not establish different referents. A changed
+    # inventory of numbers still requires a teacher to check the claim.
+    return Counter(_numbers(source.split())) != Counter(_numbers(fact.split()))
+
+
 @dataclass(frozen=True)
 class EvidencePath:
     anchor: int
@@ -98,8 +128,7 @@ class EvidencePath:
             return True
         # Optional converters may be unavailable. A changed count in a
         # linked action cannot then inherit support from a name definition.
-        counts, claimed = _numbers(self.assertion.split()), _numbers(fact.split())
-        if quantity == "unknown" and counts and claimed and counts != claimed:
+        if quantity == "unknown" and _linked_count_conflict(self.assertion, fact):
             return True
         expected, actual = set(_content(self.assertion)), set(_content(fact))
         return any(

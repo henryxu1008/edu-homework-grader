@@ -304,6 +304,31 @@ def test_reviewing_an_alias_checks_the_action_even_when_the_original_risk_was_on
     assert not second.risks
 
 
+@pytest.mark.parametrize(
+    "claim, supported",
+    [
+        ("2 silver medals and 3 gold medals", True),
+        ("two silver medals and three gold medals", True),
+        ("2 gold medals and 3 silver medals", False),
+        ("3 silver medals and 2 gold medals", False),
+        ("2 gold medals and 3 silver medals overall", False),
+        ("3 gold medals and 9 silver medals", False),
+    ],
+)
+def test_linked_counts_keep_their_referents_without_converters(monkeypatch, claim, supported):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "pint", None)
+    request, old = snapshot(
+        f"North won {claim}.",
+        "North is called the Falcons. The Falcons won 3 gold medals and 2 silver medals.",
+        rubric(("", "North is called the Falcons", "won medals")),
+        "What did North win?",
+    )
+    point = reconcile(request, old, facts(finding(1, [1, 2]))).points[0]
+    assert (point.semantic.status == "supported") == supported
+
+
 def test_source_bundles_bind_to_the_question_and_the_correct_point():
     from edu_grader.semantic_review import decode_findings, response_schema
 
