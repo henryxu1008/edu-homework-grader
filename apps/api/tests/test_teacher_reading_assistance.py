@@ -870,6 +870,15 @@ def test_v3_rejects_forged_or_unbound_evidence(changes):
         _v3_result(V3 | {"points": [point, CONTRADICTED]})
 
 
+def test_v3_can_only_add_a_quantity_conflict_if_all_existing_warnings_remain():
+    point = SUPPORTED | {"reason": "needs_check", "risks": ["entity", "insufficient", "quantity"]}
+    result = _v3_result(V3 | {"points": [point, CONTRADICTED]})
+    assert result.points[0].risks == point["risks"]
+    for invalid in (["entity", "quantity"], ["entity", "insufficient", "relation"]):
+        with pytest.raises(ValueError):
+            _v3_result(V3 | {"points": [point | {"risks": invalid}, CONTRADICTED]})
+
+
 def test_v3_never_downgrades_risks_for_an_unlocated_anchor():
     point = SUPPORTED | {
         "context": EMPTY_CONTEXT,

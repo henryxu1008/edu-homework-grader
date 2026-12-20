@@ -222,6 +222,18 @@ describe('teacher reading assistance', () => {
     wrapper.unmount()
   })
 
+  it('retains earlier warnings when a new unit conflict is found', async () => {
+    const { request, wrapper } = subject()
+    request.mockResolvedValueOnce({ ...revision, points: [{
+      ...point, reason: 'needs_check', risks: ['role', 'relation', 'quantity'],
+    }] })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('数量和单位')
+    expect(wrapper.text()).toContain('动作角色')
+    wrapper.unmount()
+  })
+
   it.each([
     { status: 'other' }, { status: 'contradicted' }, { status: 'insufficient' },
     { checks: { actor: 'aligned' } }, { checks: { ...point.semantic.checks, relation: 'conflict' } },
@@ -249,6 +261,11 @@ describe('teacher reading assistance', () => {
     { schema_version: 'reading-evidence-v3' },
     { points: [point] },
     { ...revision, points: [point, point] },
+    { ...revision, points: [{ ...point, reason: 'needs_check', risks: ['quantity'] }] },
+    { ...revision, points: [{
+      ...point, reason: 'needs_check', risks: ['quantity', 'role'],
+      semantic: { ...point.semantic, previous_risks: ['quantity'] },
+    }] },
     { ...revision, points: [{ ...point, context: { ...context, source: 'A made-up passage.' } }] },
     { ...revision, points: [{ ...point, risks: ['role'] }] },
     { points: [{ ...analysis.points[0], context: null }] },

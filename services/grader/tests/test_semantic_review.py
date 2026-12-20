@@ -16,6 +16,7 @@ from edu_grader.semantic_review import (
     assisted_review,
     content_for,
     reconcile,
+    response_schema,
 )
 from test_reading_nli import PAIR, SIMILAR, SINGLE, rubric
 
@@ -417,3 +418,149 @@ def test_identifying_or_unexpected_fields_never_reach_local_reviewer(client, tra
 def test_local_transport_refuses_invalid_ports(port):
     with pytest.raises(ValueError):
         LocalReviewer(port)
+
+
+def test_decoding_bounds_follow_each_question_without_mutating_the_shared_schema():
+    for pair, count in ((True, 2), (False, 1), (True, 2)):
+        req, old = paired() if pair else snapshot()
+        schema = response_schema(content_for(req, old))
+        points = schema["properties"]["points"]
+        assert points["minItems"] == points["maxItems"] == count
+        fields = schema["$defs"]["Finding"]["properties"]
+        assert fields["point"]["enum"] == list(range(1, count + 1))
+        citations = fields["source_ids"]
+        assert citations["minItems"] == 1 and citations["maxItems"] == 2
+        assert citations["items"]["enum"] == [1, 2]
+
+
+def reviewed(phrase, answer, **checks):
+    request, old = snapshot(
+        answer, phrase + ".", rubric(("", phrase, "other wording")), "What happened?"
+    )
+    return reconcile(request, old, facts(finding(**checks))).points[0]
+
+
+@pytest.mark.parametrize(
+    "phrase, answer, risk",
+    [
+        ("replaced the starch with flour", "Flour was used instead of starch.", "negation"),
+        (
+            "the lid kept air from entering the jar",
+            "It was sealed so air could not enter the jar.",
+            "negation",
+        ),
+        ("she sang after she arrived", "She sang once she'd arrived.", "quantity"),
+    ],
+)
+def test_scope_changes_still_need_model_evidence(phrase, answer, risk):
+    point = reviewed(phrase, answer)
+    assert risk in point.semantic.previous_risks
+    assert not point.risks
+    assert risk in reviewed(phrase, answer, relation="unknown").risks
+    assert risk in reviewed(phrase, answer, relation="irrelevant").risks
+
+
+@pytest.mark.parametrize(
+    "phrase, answer, risk",
+    [
+        ("replaced the starch with flour", "Starch was used instead of flour.", "negation"),
+        ("replaced the starch with flour", "Flour was not used instead of starch.", "negation"),
+        ("the lid kept air from entering", "The lid did not keep air out.", "negation"),
+        ("chose tea", "He chose coffee instead of tea.", "negation"),
+        ("picked green apples", "She picked red apples instead of green apples.", "negation"),
+        ("prevented her from getting wet", "She hid so she could not stay dry.", "negation"),
+        ("prevented the dog from escaping", "It was closed so it could not eat.", "negation"),
+        ("she sang twice", "She sang once.", "quantity"),
+        ("the flag was above the clock", "The flag was below the clock.", "relation"),
+        ("the flag was north of the clock", "The flag was south of the clock.", "relation"),
+        ("the bell rang before the train left", "The bell rang after the train left.", "relation"),
+    ],
+)
+def test_same_words_do_not_clear_reversed_facts_even_with_unanimous_support(phrase, answer, risk):
+    assert risk in reviewed(phrase, answer).risks
+
+
+def test_model_cannot_ignore_a_newly_verified_conflict_or_drop_other_warnings(monkeypatch):
+    from edu_grader import reading_review_risks
+
+    monkeypatch.setattr(reading_review_risks, "compare_quantities", lambda *_: "conflict")
+    request, old = snapshot()
+    for previous in ([], ["entity", "insufficient"]):
+        old.points[0].risks = previous
+        point = reconcile(request, old, facts(finding())).points[0]
+        assert point.semantic.previous_risks == previous
+        assert point.risks == [*previous, "quantity"] and point.reason == "needs_check"
+
+
+@pytest.mark.parametrize(
+    "phrase, answer",
+    [
+        ("a quarter of an hour before the show", "The show was 15 minutes later."),
+        ("three hundred metres shorter", "The other route adds 300 metres."),
+        ("two hours", "120 minutes."),
+    ],
+)
+def test_conversions_need_both_verified_units_and_an_explicit_quantity_check(phrase, answer):
+    pytest.importorskip("number_parser")
+    pytest.importorskip("pint")
+    assert not reviewed(phrase, answer).risks
+    assert "quantity" in reviewed(phrase, answer, quantity="irrelevant").risks
+
+
+def test_time_aliases_recover_the_original_clause_offsets_in_reverse_answer_order():
+    rule = rubric(
+        ("dawn", "above the bridge", "over the bridge"),
+        ("noon", "below the dock", "under the dock"),
+    )
+    first = "At midday the dock was higher than the water"
+    second = "At daybreak the bridge was lower than the water"
+    request, old = snapshot(
+        f"{first}, whereas {second}.",
+        "At dawn the water was above the bridge. At noon it was below the dock.",
+        rule,
+    )
+    result = reconcile(request, old, facts(finding(), finding(2)))
+    for point, expected in zip(result.points, [second, first], strict=True):
+        assert "ownership" in point.semantic.previous_risks
+        assert not point.risks
+        quote = point.semantic.answer_quote
+        assert request.text[quote.start : quote.end] == expected
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "At daybreak it was below the dock. At midday it was above the bridge.",
+        "At daybreak and midday it was above the bridge.",
+        "At midday it was above the bridge.",
+    ],
+)
+def test_aliases_cannot_transfer_evidence_between_points(answer):
+    rule = rubric(
+        ("dawn", "above the bridge", "over the bridge"),
+        ("noon", "below the dock", "under the dock"),
+    )
+    request, old = snapshot(
+        answer, "At dawn it was above the bridge. At noon it was below the dock.", rule
+    )
+    result = reconcile(request, old, facts(finding(), finding(2)))
+    assert all("ownership" in p.risks for p in result.points)
+
+
+@pytest.mark.parametrize(
+    "phrase,answer",
+    [
+        ("the fox chased the hare", "the hare chased the fox"),
+        ("arrived before the bell", "arrived after the bell"),
+    ],
+)
+def test_subject_labels_do_not_mask_relationship_reversals(phrase, answer):
+    rule = rubric(("Morning", phrase, "another phrasing"), ("Evening", "the dog ran away", "fled"))
+    request, old = snapshot(
+        f"Morning: {answer}. Evening: the dog ran away.",
+        f"Morning: {phrase}. Evening: the dog ran away.",
+        rule,
+    )
+    result = reconcile(request, old, facts(finding(), finding(2)))
+    assert "relation" in result.points[0].risks
+    assert not result.points[1].risks

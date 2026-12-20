@@ -237,7 +237,9 @@ class _SemanticProcessorPoint(_ProcessorReadingPoint[_SemanticReason]):
         if ("source" in previous) != unlocated or (unlocated and not previous <= current):
             raise ValueError("Inconsistent source risks")
         if self.semantic.status == "supported":
-            if not current <= previous:
+            # Converted quantities can expose a conflict absent from v2. Such a
+            # warning can only add protection. It cannot replace any prior risk.
+            if not current <= previous and current != previous | {"quantity"}:
                 raise ValueError("Unexpected new risks")
         else:
             required = "context" if self.semantic.status == "contradicted" else "insufficient"

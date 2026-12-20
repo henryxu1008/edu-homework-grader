@@ -50,7 +50,11 @@ export function validSemanticPoint(point: SemanticReadingPoint, passage?: string
   const { source, anchor } = context
   if (source === null ? anchor !== null : !source || !passage.includes(source) || !anchor || !source.includes(anchor)) return false
   if (previous.includes('source') !== (context.source === null)) return false
-  if (status === 'supported' && risks.some(code => !previous.includes(code))) return false
+  if (status === 'supported' && risks.some(code => !previous.includes(code))) {
+    // A unit conversion can reveal an additional conflict. Preserve every prior warning.
+    if (previous.includes('quantity') || !risks.includes('quantity') || risks.length !== previous.length + 1
+      || previous.some(code => !risks.includes(code))) return false
+  }
   if (previous.some(code => (code === 'source' || status !== 'supported' || !context.source)
     && !risks.includes(code))) return false
   if (status === 'insufficient') return risks.includes('insufficient')

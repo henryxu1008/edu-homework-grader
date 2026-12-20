@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Self
 
@@ -156,19 +157,21 @@ class _Clause:
         return not subject or _contains(self.text, subject)
 
 
-def _clause(sentence: str) -> _Clause:
+def _clause(sentence: str, normalize: Callable[[str], str] = _words) -> _Clause:
     label, marker, fact = sentence.partition(":")
     if marker and _words(label) and not (label[-1:].isdigit() and fact[:1].isdigit()):
-        return _Clause(_words(fact), _words(label), sentence.strip())
-    return _Clause(_words(sentence), None, sentence.strip())
+        return _Clause(normalize(fact), normalize(label), sentence.strip())
+    return _Clause(normalize(sentence), None, sentence.strip())
 
 
-def _clauses(answer: str, subjects: list[str]) -> list[_Clause]:
+def _clauses(
+    answer: str, subjects: list[str], *, normalize: Callable[[str], str] = _words
+) -> list[_Clause]:
     """Keep introductory commas and compound objects within their own fact."""
     clauses = []
     for sentence in _CLAUSE.split(answer):
         clause = (
-            _clause(sentence)
+            _clause(sentence, normalize)
             if len(subjects) == 2
             else _Clause(_words(sentence), None, sentence.strip())
         )
@@ -181,8 +184,8 @@ def _clauses(answer: str, subjects: list[str]) -> list[_Clause]:
                 return []
             joins.sort(key=lambda m: (m[0] == ",", m[0].casefold() == "and", -m.start()))
             for join in joins:
-                left = _clause(sentence[: join.start()])
-                right = _clause(sentence[join.end() :])
+                left = _clause(sentence[: join.start()], normalize)
+                right = _clause(sentence[join.end() :], normalize)
                 if any(left.mentions(s) for s in subjects) and any(
                     right.mentions(s) for s in subjects
                 ):
