@@ -4,6 +4,7 @@ import hashlib
 import json
 import sys
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -43,6 +44,123 @@ def test_accepted_fixture_cannot_use_another_registered_baseline(runner, monkeyp
     assert runner.read_inputs(fixture, baseline)[:2] == (digest, [])
 
 
+@pytest.fixture
+def large_items():
+    # Independent toy passages, never the registered fixture.
+    items = []
+    for group in "ABC":
+        for i in range(1, 21):
+            paired = i > 12
+            facts = [
+                {"subject": "Lee" if paired else "", "answer": "red", "alternatives": ["ruby"]}
+            ]
+            if paired:
+                facts.append({"subject": "Kim", "answer": "blue", "alternatives": ["navy"]})
+            responses = [
+                {"kind": kind, "text": "Example", "score": int(kind in ("standard", "paraphrase"))}
+                for kind in (
+                    "standard",
+                    "paraphrase",
+                    "relation",
+                    "negation",
+                    "foil",
+                    "echo",
+                    "unrelated",
+                )
+            ]
+            if paired:
+                responses.extend(
+                    [
+                        {"kind": "swapped", "text": "Switched", "score": 0},
+                        {
+                            "kind": "partial",
+                            "text": "Incomplete",
+                            "score": 0.5,
+                            "supported_index": i % 2,
+                        },
+                    ]
+                )
+            items.append(
+                {
+                    "id": f"{group}{i:02d}",
+                    "material": "Lee chose red. Kim chose blue.",
+                    "prompt": "Which colour?",
+                    "facts": facts,
+                    "responses": responses,
+                }
+            )
+    return items
+
+
+def test_large_run_counts_unavailable_sources_in_every_group(
+    runner, large_items, tmp_path, monkeypatch
+):
+    import summarize_reading_semantics as summary
+
+    assert runner.LARGE_SEALED == "8f8cc361ce3b903b4056c71c360a714bf842335e41843e234ade955147556afb"
+    assert runner.LARGE_SEALED in runner.REGISTERED
+    data = json.dumps(large_items).encode()
+    digest = hashlib.sha256(data).hexdigest()
+    monkeypatch.setattr(runner, "REGISTERED", {digest})
+    monkeypatch.setattr(runner, "LARGE_SEALED", digest)
+    monkeypatch.setattr(summary, "LARGE_SEALED", digest)
+    fixture, baseline = tmp_path / "items", tmp_path / "baseline"
+    fixture.write_bytes(data)
+    rows = []
+    for item in large_items:
+        points = [
+            {
+                "code": f"p{i}",
+                "context": {"focus": "detail"},
+                "risks": ["source"],
+                "reason": "needs_check",
+            }
+            for i in range(1, len(item["facts"]) + 1)
+        ]
+        rows.extend({"evidence": {"points": points}, "seconds": 1} for _ in item["responses"])
+    baseline.write_text(json.dumps({"input_sha256": digest, "rows": rows}), encoding="utf8")
+    result = summary.summarize(fixture, baseline, tmp_path, tmp_path)
+    assert result["answers"] == len(result["rows"]) == 468
+    assert result["questions"] == 60 and result["zero"] == 324
+    assert result["timing"]["official"] == {"median": None, "p95": None}
+    assert set(result["groups"]) == set("ABC")
+    for group in result["groups"].values():
+        assert group["answers"] == 156 and group["questions"] == 20
+        assert group["kinds"]["partial"] == group["kinds"]["swapped"] == 8
+        assert group["fallbacks"] == {"local": 156, "official": 156}
+        assert group["states"]["local"] == {"unavailable_reference": 156}
+        assert group["metrics"]["official"]["no_decision"] == 156
+        assert group["metrics"]["official_hybrid"]["exact"] == group["zero"] == 108
+    baseline.write_text(json.dumps({"input_sha256": digest, "rows": rows[:-1]}), encoding="utf8")
+    with pytest.raises(ValueError, match="fixture size"):
+        runner.read_cases(fixture, baseline)
+
+
+@pytest.mark.parametrize(
+    "error", ["id", "anchor", "composition", "count", "kind", "score", "index", "bool"]
+)
+def test_large_design_rejects_mislabeling_and_ambiguous_anchors(runner, large_items, error):
+    first, last = large_items[0], large_items[-1]
+    if error == "id":
+        first["id"] = last["id"]
+    elif error == "anchor":
+        first["material"] += " Another red item."
+    elif error == "composition":
+        first["id"], last["id"] = last["id"], first["id"]
+    elif error == "count":
+        first["responses"].pop()
+    elif error == "kind":
+        first["responses"][0]["kind"] = "paraphrase"
+    elif error == "score":
+        first["responses"][0]["score"] = 0
+    elif error == "index":
+        last["responses"][-1]["supported_index"] = 2
+    elif error == "bool":
+        last["responses"][-1]["supported_index"] = True
+    with pytest.raises(ValueError):
+        runner.validate_large_fixture(large_items)
+
+
 @pytest.mark.parametrize("digest", ["", "A" * 64, "f" * 63, "f" * 65, "g" * 64, "f" * 64 + "\n"])
 def test_local_digest_requires_exact_lowercase_hex(runner, digest):
     with pytest.raises(ValueError):
@@ -67,6 +185,8 @@ def test_local_identity_binds_key_without_changing_wire_alias_or_legacy_key(runn
         ["--local-port", "9090", "--workers", "0"],
         ["--local-port", "9090", "--workers", "4"],
         ["--official", "--workers", "1"],
+        ["--official", "--workers", "2"],
+        ["--official", "--workers", "6"],
         ["--official", "--local-sha256", "a" * 64],
     ],
 )
@@ -79,7 +199,14 @@ def test_invalid_run_options_stop_before_input(runner, monkeypatch, options):
 
 @pytest.mark.parametrize(
     ("options", "expected_workers"),
-    [([], 1), (["--workers", "2"], 2), (["--workers", "3"], 3), (["--official"], 3)],
+    [
+        ([], 1),
+        (["--workers", "2"], 2),
+        (["--workers", "3"], 3),
+        (["--official"], 3),
+        (["--official", "--workers", "4"], 4),
+        (["--official", "--workers", "5"], 5),
+    ],
 )
 def test_worker_counts_and_timeout_state(runner, monkeypatch, tmp_path, options, expected_workers):
     model_args = (
@@ -109,6 +236,77 @@ def test_worker_counts_and_timeout_state(runner, monkeypatch, tmp_path, options,
         assert result["model"] == "reading-review" and result["local_sha256"] == "a" * 64
     else:
         assert result["model"] == runner.MODEL and "local_sha256" not in result
+
+
+def test_slow_first_request_does_not_block_the_next_slot(runner):
+    fourth = Event()
+
+    def run(i):
+        if i == 0:
+            assert fourth.wait(3)
+        if i == 3:
+            fourth.set()
+        return "ok"
+
+    runner.run_cases(run, 4, 3, is_official=True)
+
+
+@pytest.mark.parametrize(
+    "error", ["http_400", "http_401", "http_403", "http_404", "http_429", "private detail"]
+)
+def test_official_stops_without_caching_or_printing_untrusted_errors(
+    runner, monkeypatch, tmp_path, capsys, error
+):
+    attempts = []
+
+    def fail(content):
+        attempts.append(content)
+        raise RuntimeError(error)
+
+    monkeypatch.setattr(sys, "argv", ["verify", "input", "record", str(tmp_path), "--official"])
+    monkeypatch.setattr(runner, "read_cases", lambda *_: [(None, None)] * 12)
+    monkeypatch.setattr(runner, "content_for", lambda *_: SYNTHETIC)
+    monkeypatch.setattr(runner, "official", fail)
+    with pytest.raises(SystemExit, match="provider error"):
+        runner.main()
+    assert 1 <= len(attempts) <= 3
+    assert not list(tmp_path.iterdir())
+    assert "private detail" not in capsys.readouterr().out
+
+
+def test_official_still_stops_on_three_failures_with_five_slots(runner):
+    with pytest.raises(SystemExit, match="Three consecutive"):
+        runner.run_cases(lambda _: "timeout", 12, 5, is_official=True)
+
+
+def test_resume_counts_only_new_provider_attempts(runner, monkeypatch, tmp_path):
+    calls = []
+
+    def content_for(index, old):
+        if index < 7:
+            raise ValueError("Unavailable source")
+        return SYNTHETIC
+
+    def timeout(content):
+        calls.append(content)
+        raise TimeoutError
+
+    monkeypatch.setattr(sys, "argv", ["verify", "input", "record", str(tmp_path), "--official"])
+    monkeypatch.setattr(runner, "read_cases", lambda *_: [(i, None) for i in range(11)])
+    monkeypatch.setattr(runner, "content_for", content_for)
+    monkeypatch.setattr(runner, "official", timeout)
+    for i in range(7, 10):
+        entry = {
+            "model": runner.MODEL,
+            "key": runner.prediction_key(runner.MODEL, SYNTHETIC),
+            "state": "timeout",
+            "seconds": 1,
+        }
+        (tmp_path / f"{i:03d}.json").write_text(json.dumps(entry), encoding="utf8")
+    runner.main()
+    assert calls == [SYNTHETIC]
+    assert json.loads((tmp_path / "010.json").read_bytes())["state"] == "timeout"
+    assert len(list(tmp_path.iterdir())) == 4
 
 
 def test_invalid_citation_is_distinct_from_network_failure(runner, monkeypatch, tmp_path):
