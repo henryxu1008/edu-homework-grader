@@ -212,7 +212,7 @@ def summarize(
                 tokens.update(entry.get("usage", {}))
             if entry["state"] != "ok":
                 continue
-            findings = Findings.model_validate(entry["findings"])
+            findings = Findings.from_cache(content, entry["findings"])
             revised = reconcile(req, old, findings)
             if revised.model_dump() != entry["evidence"]:
                 raise ValueError("Evidence did not replay")

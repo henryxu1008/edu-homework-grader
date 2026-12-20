@@ -91,8 +91,24 @@ class Finding(Strict):
     checks: Checks
 
 
+def _check_line_set(ref: dict, point: int, line_set: str) -> None:
+    if point != ref["point"] or line_set not in ref["citation_options"]:
+        raise ValueError("Invalid evidence attribution")
+
+
 class Findings(Strict):
     points: list[Finding]
+
+    @classmethod
+    def from_cache(cls, content: str, raw: dict) -> Findings:
+        """Bind replayed line IDs to the same per-point options as live decoding."""
+        findings = cls.model_validate(raw)
+        refs = json.loads(content)["points"]
+        for ref, finding in zip(refs, findings.points, strict=True):
+            if ref.get("citation_options"):
+                line_set = "+".join(map(str, sorted(finding.source_ids)))
+                _check_line_set(ref, finding.point, line_set)
+        return findings
 
 
 class LineDecision(Strict):
@@ -112,8 +128,7 @@ def decode_findings(content: str, raw: str) -> Findings:
     review = LineReview.model_validate_json(raw)
     points = []
     for ref, decision in zip(refs, review.points, strict=True):
-        if decision.point != ref["point"] or decision.line_set not in ref["citation_options"]:
-            raise ValueError("Invalid evidence attribution")
+        _check_line_set(ref, decision.point, decision.line_set)
         ids = list(map(int, decision.line_set.split("+")))
         points.append(Finding(point=decision.point, source_ids=ids, checks=decision.checks))
     return Findings(points=points)

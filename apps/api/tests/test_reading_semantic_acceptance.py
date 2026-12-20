@@ -214,6 +214,7 @@ def test_annotated_replay_keeps_gold_out_of_input_and_counts_fallbacks(
         runner.CITATION_SEALED == "b9e39a79231c77685ec36fdeba273d1c8a733ef195e04e8edcb26b5f1f0a86db"
     )
     assert runner.CITATION_SEALED in runner.REGISTERED
+    annotated_items[0]["prompt"] = "Which colour did Lee choose when art began?"
     data = json.dumps(annotated_items).encode()
     digest = hashlib.sha256(data).hexdigest()
     monkeypatch.setattr(runner, "REGISTERED", {digest})
@@ -296,6 +297,18 @@ def test_annotated_replay_keeps_gold_out_of_input_and_counts_fallbacks(
     fallback = result["citations"]["local"]["standard"]
     assert fallback["missing"] == 132 and fallback["accepted_without_full"] == 1
     assert fallback["complete"] == 0 and fallback["precision"] is None
+
+    # Even a matching cache key and internally consistent evidence cannot
+    # substitute the anchor alone for a required context line.
+    assert "1" not in wire["points"][0]["citation_options"]
+    findings.points[0].source_ids = [1]
+    path = official / "000.json"
+    altered = json.loads(path.read_bytes())
+    altered["findings"] = findings.model_dump()
+    altered["evidence"] = runner.reconcile(req, old, findings).model_dump()
+    path.write_text(json.dumps(altered), encoding="utf8")
+    with pytest.raises(ValueError, match="Invalid evidence attribution"):
+        summary.summarize(fixture, baseline, local, official, "a" * 64)
 
 
 def test_citations_cannot_borrow_another_points_lines_or_acceptance(runner):
