@@ -36,6 +36,82 @@ async function practice(items: PracticeItem[], mastery: KnowledgeMastery[] = [])
 describe('student practice', () => {
   afterEach(() => vi.unstubAllGlobals())
 
+  it('explains v3 corrections and shows a review interval only for supported estimates', async () => {
+    const v3 = { ...record, model_version: 'practice-mastery-v3', correction_count: 1, review_in_days: 0 }
+    const { wrapper } = await practice([], [
+      v3,
+      { ...v3, knowledge_point: '减法', level: 'developing', mastery_percent: 69, review_due: false, review_in_days: 1 },
+      { ...v3, knowledge_point: '乘法', evidence_level: 'limited', correction_count: 3 }
+    ])
+    expect(wrapper.get('details').text()).toContain('订正题只算首次作答的一半')
+    const [due, soon, limited] = wrapper.findAll('li')
+    expect(due.text()).toContain('其中 1 题为订正')
+    expect(due.text()).toContain('36%')
+    expect(due.text()).toContain('该复习了')
+    expect(soon.text()).toContain('1 天后复习')
+    expect(soon.text()).not.toContain('该复习了')
+    expect(limited.text()).toContain('其中 3 题为订正')
+    expect(limited.text()).toContain('暂不估算')
+    expect(limited.text()).not.toMatch(/%|复习/)
+    wrapper.unmount()
+  })
+
+  it('follows the round ranking, keeping review-only questions and the original order in the full list', async () => {
+    const { wrapper, request } = await practice([
+      { ...item, practice_rank: 3, practice_reason: 'repeated' },
+      { ...item, item_id: 'q2', prompt: 'Review', can_check: false, practice_rank: null, practice_reason: null },
+      { ...item, item_id: 'q3', prompt: 'Assigned', practice_rank: 1, practice_reason: 'due', review_due: true,
+        can_check: false, target: { kind: 'variant', assignment_id: 'next', item_id: 'x', assignment_title: '课后', position: 1 } },
+      { ...item, item_id: 'q4', prompt: 'Practice', practice_rank: 2, practice_reason: 'weak' },
+    ])
+    const prompts = () => wrapper.findAll('article h3').map(heading => heading.text())
+    expect(prompts()).toEqual(['Assigned', 'Practice', item.prompt])
+    const [assigned, weak, repeated] = wrapper.findAll('article')
+    expect(assigned.text()).toContain('推荐 1 · 该复习了')
+    expect(weak.text()).toContain('推荐 2 · 知识点需巩固')
+    expect(repeated.text()).toContain('推荐 3 · 多次出错')
+    expect(assigned.find('button').exists()).toBe(false)
+    await assigned.get('a').trigger('click')
+    expect(wrapper.get('[role=status]').text()).toContain('已试做 0 / 2 题')
+    expect(wrapper.get('[role=status]').text()).toContain('1 题需在作业中提交')
+    await wrapper.get('.round button').trigger('click')
+    expect(prompts()).toEqual([item.prompt, 'Review', 'Assigned', 'Practice'])
+    expect(wrapper.findAll('article')[1].find('button').exists()).toBe(false)
+    await wrapper.get('.round button').trigger('click')
+    expect(prompts()).toEqual(['Assigned', 'Practice', item.prompt])
+    expect(request).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('counts each successfully checked question once, regardless of score, and resets on refresh', async () => {
+    const items: PracticeItem[] = [{ ...item, practice_rank: 1, practice_reason: 'retry' }]
+    const { wrapper, request } = await practice(items)
+    expect(wrapper.get('article').text()).toContain('再练一次')
+    await wrapper.get('article button').trigger('click')
+    await wrapper.get('textarea').setValue('4')
+    request.mockResolvedValueOnce({ csrf_token: 'token' }).mockRejectedValueOnce(new Error('offline'))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('.round').text()).toContain('已试做 0 / 1 题')
+    for (const outcome of ['retry', 'correct']) {
+      request.mockResolvedValueOnce({ csrf_token: 'token' }).mockResolvedValueOnce({
+        outcome, score: outcome === 'correct' ? 1 : 0, max_score: 1, requires_review: false
+      })
+      await wrapper.get('textarea').setValue(outcome === 'correct' ? '5' : '4')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(wrapper.get('.round').text()).toContain('已试做 1 / 1 题')
+    }
+    await wrapper.get('article button').trigger('click')
+    expect(wrapper.get('article').text()).toContain('已试做')
+    request.mockResolvedValueOnce({ items })
+    await wrapper.get('button[aria-label="刷新错题"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.round').text()).toContain('已试做 0 / 1 题')
+    expect(wrapper.get('article').text()).not.toContain('已试做')
+    wrapper.unmount()
+  })
+
   it('links a due knowledge point to its assigned exercise and clears estimates when refresh fails', async () => {
     const { wrapper, request } = await practice([{
       ...item, knowledge_point: '加法', review_due: true, can_check: false,

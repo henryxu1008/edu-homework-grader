@@ -4,6 +4,7 @@ import { fetchCurrentPrincipal, formatPoints, type PracticeItem, type PracticeRe
 import type { MathAnswer } from '../../lib/math-answer'
 
 const props = defineProps<{ item: PracticeItem }>()
+const emit = defineEmits<{ checked: [] }>()
 const text = ref('')
 const mathAnswer = ref<MathAnswer | null>(null)
 const math = computed(() => props.item.question_type === 'M2' && props.item.can_check_math)
@@ -34,6 +35,7 @@ async function check() {
       cache: 'no-store',
       signal: controller.signal
     })
+    if (result.value && !controller.signal.aborted) emit('checked')
   } catch {
     failed.value = true
   } finally {

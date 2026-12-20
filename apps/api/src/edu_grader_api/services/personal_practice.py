@@ -47,6 +47,9 @@ from .generation import GenerationServiceError, job_variant_source
 from .practice_events import PracticeEvent, as_utc
 from .practice_mastery import Mastery, replay_mastery
 
+ITEM_LIMIT = 20
+PRACTICE_LIMIT = 3
+
 
 class _Objective(NamedTuple):
     class_id: UUID
@@ -390,6 +393,55 @@ def _select_targets(ranked, objectives, blocked, variants, repeats, alternatives
     return targets
 
 
+class _Recommendation(NamedTuple):
+    item: Row
+    count: int
+    target: dict | None
+
+    @property
+    def can_check(self) -> bool:
+        return self.target is None and _supports_self_check(
+            self.item.question_type, self.item.policy_version
+        )
+
+    @property
+    def actionable(self) -> bool:
+        return self.target is not None or self.can_check
+
+
+def _practice_ranks(
+    actionable: list[_Recommendation], objectives: dict[UUID, _Objective]
+) -> dict[UUID, int]:
+    """Annotate the authorized list without reordering it or changing eligibility."""
+    ranks = {}
+    covered = set()
+    versions = set()
+    for allow_same_objective in (False, True):
+        for item, _, _ in actionable:
+            # Formal targets are already unique. A source question may also
+            # occur in several classes, so reserve it only when selected.
+            if item.version_id in versions:
+                continue
+            objective = objectives.get(item.item_id)
+            group = item.class_id, item.subject, objective.revision_id if objective else None
+            if not allow_same_objective and group in covered:
+                continue
+            ranks[item.item_id] = len(ranks) + 1
+            versions.add(item.version_id)
+            covered.add(group)
+            if len(ranks) == PRACTICE_LIMIT:
+                return ranks
+    return ranks
+
+
+def _practice_reason(state: Mastery | None, count: int) -> str:
+    if state and state.review_due:
+        return "due"
+    if state and state.level == "weak":
+        return "weak"
+    return "repeated" if count > 1 else "retry"
+
+
 def _recommendations(
     session: Session,
     items: list[Row],
@@ -440,25 +492,21 @@ def _recommendations(
 
     ranked = sorted(mistakes.values(), key=priority, reverse=True)
     targets = _select_targets(ranked, objectives, blocked, variants, repeats, alternatives)
-    # Read-only legacy questions remain accessible, but do not displace an
-    # assignment or a supported self-check from the bounded practice list.
-    ranked.sort(
-        key=lambda row: (
-            row[1].item_id in targets
-            or _supports_self_check(row[1].question_type, row[1].policy_version)
-        ),
-        reverse=True,
-    )
-    result = []
+    actionable, read_only = [], []
     for count, item in ranked:
         if item.question_type not in SUBJECT_QUESTION_TYPES.get(item.subject, ()):
             continue
         target = targets.get(item.item_id)
         if target is None and item.version_id in blocked:
             continue
-        result.append((item, count, target))
-        if len(result) == 20:
+        recommendation = _Recommendation(item, count, target)
+        if recommendation.actionable:
+            actionable.append(recommendation)
+        elif len(read_only) < ITEM_LIMIT:
+            read_only.append(recommendation)
+        if len(actionable) == ITEM_LIMIT:
             break
+    result = (actionable + read_only)[:ITEM_LIMIT]
     if not result:
         return []
 
@@ -472,9 +520,13 @@ def _recommendations(
             ).where(QuestionVersion.id.in_([item.version_id for item, _, _ in result]))
         )
     }
+    ranks = _practice_ranks(actionable, objectives)
     rows = []
-    for item, count, target in result:
+    for recommendation in result:
+        item, count, target = recommendation
         objective = objectives.get(item.item_id)
+        state = mastery.get(objective)
+        rank = ranks.get(item.item_id)
         rows.append(
             _location(item)
             | {
@@ -482,12 +534,13 @@ def _recommendations(
                 "question_type": item.question_type,
                 "prompt": content[item.version_id].prompt,
                 "reading_material": content[item.version_id].reading_material,
-                "can_check": target is None
-                and _supports_self_check(item.question_type, item.policy_version),
+                "can_check": recommendation.can_check,
                 "can_check_math": item.question_type == "M2" and item.policy_version == "2",
                 "miss_count": count,
                 "knowledge_point": objective.knowledge_point if objective else None,
-                "review_due": mastery[objective].review_due if objective else False,
+                "review_due": state.review_due if state else False,
+                "practice_rank": rank,
+                "practice_reason": _practice_reason(state, count) if rank is not None else None,
                 "target": target,
             }
         )
@@ -512,6 +565,7 @@ def get_practice(session: Session, *, tenant_id: UUID, student_id: UUID) -> dict
                 "class_name": key.class_name,
                 "subject": key.subject,
                 "knowledge_point": key.knowledge_point,
+                "review_due": state.review_due,
                 **asdict(state),
             }
             for key, state in sorted(
