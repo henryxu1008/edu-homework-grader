@@ -51,6 +51,15 @@ const semanticHints = {
   insufficient: '现有片段不足以判断',
 } as const
 
+function semanticHint(result: ReadingSemanticEvidence) {
+  const values = Object.values(result.checks)
+  if (result.status === 'insufficient' && values.includes('aligned')
+    && !values.includes('unknown') && !values.includes('conflict')) {
+    return '片段之间的关系尚未核实，请对照全文检查指代、时间和动作归属'
+  }
+  return semanticHints[result.status]
+}
+
 const contextKeys = ['source', 'anchor', ...Object.keys(fields)] as (keyof ReadingContext)[]
 
 function validContext(context: ReadingContext) {
@@ -144,7 +153,7 @@ async function analyse() {
         </div>
         <template v-if="point.semantic">
           <p class="semantic-hint" :class="{ caution: point.semantic.status !== 'supported' }">
-            {{ semanticHints[point.semantic.status] }}
+            {{ semanticHint(point.semantic) }}
           </p>
           <div class="checks">
             <span v-for="group in checkGroups(point.semantic.checks)" :key="group.status" :class="group.status">
@@ -154,7 +163,12 @@ async function analyse() {
           <div class="excerpts">
             <div>
               <h4>原文依据</h4>
-              <p v-for="(quote, i) in point.semantic.source_quotes" :key="i" class="excerpt" lang="en">{{ quote }}</p>
+              <div v-for="(quote, i) in point.semantic.source_quotes" :key="i" class="citation">
+                <span v-if="point.semantic.source_quotes.length > 1" class="citation-role">
+                  {{ point.context.anchor && quote.includes(point.context.anchor) ? '含关键短语' : '关联原文' }}
+                </span>
+                <p class="excerpt" lang="en">{{ quote }}</p>
+              </div>
               <p v-if="!point.semantic.source_quotes.length" class="missing">未提取原文片段，请查看全文。</p>
             </div>
             <div>
@@ -204,6 +218,8 @@ h3 { color: #374483; font-size: 15px; }
 .checks span { padding: 3px 8px; border-radius: 5px; background: #eaf0fa; }
 .checks .conflict, .checks .unknown { background: #fff1de; color: #834711; }
 .checks b { margin-right: 4px; }
+.citation + .citation { border-top: 1px solid #e5e9f3; margin-top: 8px; padding-top: 8px; }
+.citation-role { color: #52617b; font-weight: 600; font-size: 12px; }
 .excerpts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 10px 0; }
 .excerpts > div { padding: 12px; border-radius: 8px; border: 1px solid #dfe5f3; background: white; }
 .excerpts h4, .previous, .missing { font-size: 13px; color: #536588; }

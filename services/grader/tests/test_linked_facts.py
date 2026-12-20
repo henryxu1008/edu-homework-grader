@@ -1,0 +1,189 @@
+"""Offline linked-evidence checks with a reviewer that marks every dimension aligned."""
+
+import json
+
+import pytest
+from test_reading_nli import rubric
+from test_semantic_review import facts, finding, snapshot
+
+from edu_grader.semantic_review import content_for, reconcile
+
+TEAMS = "The Lions lost their semifinal. The Falcons won their final."
+DAYS = "Mia packed gloves on Tuesday, a day after she packed boots."
+
+
+def teams(answer=TEAMS, naming="is called"):
+    return snapshot(
+        answer,
+        f"North {naming} the Falcons. South plays as the Lions. "
+        "The Falcons won the final. The Lions lost the semifinal.",
+        rubric(
+            ("North", f"{naming} the Falcons", "won the final"),
+            ("South", "plays as the Lions", "lost the semifinal"),
+        ),
+        "How did North and South each do?",
+    )
+
+
+def days(answer=DAYS):
+    return snapshot(
+        answer,
+        "On Monday Mia packed boots. The following day she packed gloves.",
+        rubric(
+            ("Monday", "packed boots", "put boots in her bag"),
+            ("Tuesday", "packed gloves", "put gloves in her bag"),
+        ),
+        "What did Mia pack on Monday and Tuesday?",
+    )
+
+
+def single():
+    return snapshot(
+        "North won the final.",
+        "North is called the Falcons. The Falcons won the final.",
+        rubric(("", "The Falcons won the final", "won the championship")),
+        "What happened to North?",
+    )
+
+
+def supported_quote(request, point):
+    assert point.reason == "semantic_support" and not point.risks
+    quote = point.semantic.answer_quote
+    return request.text[quote.start : quote.end]
+
+
+@pytest.mark.parametrize("naming", ["is called", "is also known as"])
+def test_reversed_alias_order_preserves_the_exact_action_for_each_team(naming):
+    request, old = teams(naming=naming)
+    assert all("ownership" in p.risks for p in old.points)
+    result = reconcile(request, old, facts(finding(1, [1, 3]), finding(2, [2, 4])))
+    assert [supported_quote(request, p) for p in result.points] == [
+        "The Falcons won their final",
+        "The Lions lost their semifinal",
+    ]
+
+
+def test_named_teams_can_use_actions_reported_under_their_aliases():
+    request, old = teams("North won the final. South lost the semifinal.")
+    result = reconcile(request, old, facts(finding(1, [1, 3]), finding(2, [2, 4])))
+    assert [supported_quote(request, p) for p in result.points] == [
+        "North won the final",
+        "South lost the semifinal",
+    ]
+
+
+@pytest.mark.parametrize(
+    "answer, flagged",
+    [
+        ("The Lions won the final. The Falcons lost the semifinal.", [0, 1]),
+        ("North lost the final. South lost the semifinal.", [0]),
+    ],
+)
+def test_aliases_do_not_hide_swapped_teams_or_a_reversed_result(answer, flagged):
+    request, old = teams(answer)
+    result = reconcile(request, old, facts(finding(1, [1, 3]), finding(2, [2, 4])))
+    assert [
+        i for i, p in enumerate(result.points) if p.reason == "needs_check" and p.risks
+    ] == flagged
+
+
+def test_single_action_can_cite_the_preceding_alias_definition():
+    request, old = single()
+    (point,) = reconcile(request, old, facts(finding(1, [2, 1]))).points
+    assert supported_quote(request, point) == request.text
+    assert [request.reading_material[s.start : s.end] for s in point.semantic.source_quotes] == [
+        "North is called the Falcons.",
+        "The Falcons won the final.",
+    ]
+
+
+def test_one_day_after_resolves_both_actions_without_transferring_their_quotes():
+    request, old = days()
+    assert all("ownership" in p.risks for p in old.points)
+    monday, tuesday = reconcile(request, old, facts(finding(1, [1, 2]), finding(2, [2, 1]))).points
+    assert supported_quote(request, monday) in {"a day after she packed boots", "she packed boots"}
+    assert supported_quote(request, tuesday) == "Mia packed gloves on Tuesday"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Mia packed boots on Tuesday, a day after she packed gloves.",
+        "Mia packed gloves on Tuesday, two days after she packed boots.",
+    ],
+)
+def test_day_link_rejects_swapped_objects_and_changed_duration(answer):
+    request, old = days(answer)
+    result = reconcile(request, old, facts(finding(1, [1, 2]), finding(2, [2, 1])))
+    assert all(p.reason == "needs_check" and p.risks for p in result.points)
+
+
+@pytest.mark.parametrize(
+    "case, findings, index",
+    [
+        (teams, facts(finding(1, [1, 4]), finding(2, [2, 4])), 0),
+        (single, facts(finding(1, [2])), 0),
+        (days, facts(finding(1, [1, 2]), finding(2, [2])), 1),
+    ],
+)
+def test_each_point_needs_its_own_connecting_citation(case, findings, index):
+    request, old = case()
+    try:
+        result = reconcile(request, old, findings)
+    except ValueError:
+        return  # Invalid evidence attribution triggers atomic v2 fallback.
+    point = result.points[index]
+    assert point.reason == "needs_check" and point.risks
+
+
+@pytest.mark.parametrize("sentence", ["She rang the bell.", "As a result the bell rang."])
+def test_explicit_back_reference_needs_the_antecedent_and_preserves_model_findings(sentence):
+    request, old = snapshot(
+        sentence,
+        "Dana reached the tower. " + sentence,
+        rubric(("", sentence[:-1], "a bell was sounded")),
+        "What happened at the tower?",
+    )
+
+    point = json.loads(content_for(request, old))["points"][0]
+    assert point["required_lines"] == [1, 2]
+    missing = reconcile(request, old, facts(finding(1, [2]))).points[0]
+    assert missing.semantic.status == "insufficient"
+    assert "insufficient" in missing.risks and missing.semantic.checks.action == "aligned"
+    proven = reconcile(request, old, facts(finding(1, [2, 1]))).points[0]
+    assert supported_quote(request, proven) == sentence
+
+
+def test_an_explicit_day_alone_can_answer_one_of_two_points():
+    request, old = days("Mia packed gloves on Tuesday.")
+    result = reconcile(request, old, facts(finding(1, [1]), finding(2, [1, 2])))
+    assert result.points[0].risks and not result.points[1].risks
+
+
+def test_duplicate_alias_references_remain_ambiguous():
+    request, old = snapshot(
+        "North won the final.",
+        "North is called the Falcons. South is also called the Falcons. The Falcons won the final.",
+        rubric(("", "The Falcons won the final", "won the championship")),
+        "What happened to North?",
+    )
+    assert reconcile(request, old, facts(finding(1, [3, 1, 2]))).points[0].risks
+
+
+@pytest.mark.parametrize(
+    "continuation,ids",
+    [
+        ("The Foxes played on Monday. The Foxes won.", [1]),
+        ("Aspen is called the Foxes. The Foxes won on Monday.", [1, 3]),
+        ("The Foxes did not win on Monday.", [1, 2]),
+    ],
+)
+def test_a_name_is_not_enough_to_verify_the_action(continuation, ids):
+    request, old = snapshot(
+        "Linden did win on Monday.",
+        "Linden is called the Foxes. " + continuation,
+        rubric(("", "Linden is called the Foxes", "Linden won")),
+        "Which team won on Monday?",
+    )
+    point = reconcile(request, old, facts(finding(1, ids))).points[0]
+    assert point.reason == "needs_check" and "insufficient" in point.risks

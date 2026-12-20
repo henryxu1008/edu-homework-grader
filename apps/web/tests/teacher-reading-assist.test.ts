@@ -144,6 +144,7 @@ describe('teacher reading assistance', () => {
     expect(wrapper.get('.previous').text()).toContain('动作角色、方向与因果')
     expect(wrapper.get('.previous').text()).toContain('本轮未保留')
     expect(wrapper.get('.excerpts').text()).toContain('完整作答')
+    expect(wrapper.findAll('.citation-role').map(el => el.text())).toEqual(['关联原文', '含关键短语'])
     expect(wrapper.get('.checks').text()).toContain('主体、动作、对象、事实关系')
     expect(wrapper.get('.checks').text()).not.toContain('数量')
     expect(wrapper.findAll('.excerpt').map(e => e.text())).toEqual([...point.semantic.source_quotes, answer])
@@ -218,6 +219,19 @@ describe('teacher reading assistance', () => {
     expect(wrapper.find('.excerpt').exists()).toBe(false)
     expect(wrapper.get('.excerpts').text()).toContain('请查看全文')
     expect(wrapper.get('.excerpts').text()).toContain('请查看完整作答')
+    expect(wrapper.get('.alert').text()).toContain('证据不足')
+    wrapper.unmount()
+  })
+
+  it('shows a missing link even when the local model marked the dimensions aligned', async () => {
+    const { request, wrapper } = subject()
+    request.mockResolvedValueOnce({ ...revision, points: [{
+      ...point, reason: 'needs_check', risks: ['role', 'relation', 'insufficient'],
+      semantic: { ...point.semantic, status: 'insufficient' },
+    }] })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.semantic-hint').text()).toContain('片段之间的关系尚未核实')
     expect(wrapper.get('.alert').text()).toContain('证据不足')
     wrapper.unmount()
   })

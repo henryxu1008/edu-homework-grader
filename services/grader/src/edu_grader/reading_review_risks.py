@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from .contextual_reading import JointPoint, TextRange
 from .reading import _NEGATION, _clauses, _content, _owned_fact, _words
 from .reading_assistance import AssistanceRequest, Risk, _ATTRIBUTES, _RELATIONS, _terms
+from .reading_links import Links
 from .reading_nli import _DENIAL
 from .reading_quantities import compare_quantities
 
@@ -24,7 +25,7 @@ class Claim:
     fact: str | None
 
 
-def claim_for(request: AssistanceRequest, index: int) -> Claim:
+def claim_for(request: AssistanceRequest, index: int, links: Links) -> Claim:
     """Resolve attribution and quotation together. Never cut normalized text for display."""
     answer = request.text
     full = TextRange(start=0, end=len(answer))
@@ -45,7 +46,7 @@ def claim_for(request: AssistanceRequest, index: int) -> Claim:
                 aliases[next(iter(pair - labels))] = label
 
     def normalize(value: str) -> str:
-        return " ".join(aliases.get(w, w) for w in _words(value).split())
+        return " ".join(aliases.get(w, w) for w in links.normalize(value).split())
 
     clauses = _clauses(answer, subjects, normalize=normalize)
     matches = [c for c in clauses if c.mentions(subjects[index])]
@@ -59,6 +60,17 @@ def claim_for(request: AssistanceRequest, index: int) -> Claim:
     # A label alone ("at dawn and noon ...") cannot provide two assertions.
     if not set(_content(fact)) - {"at", "by", "in", "during", "before", "after", "until"}:
         fact = ""
+    if not error and len(links.paths) == 2:
+        other = links.paths[1 - index]
+        own = links.paths[index]
+        if (
+            other.names
+            and other.names != own.names
+            and any(f" {alias} " in f" {_words(original)} " for alias in other.names)
+        ):
+            error = "other_fact"
+        if links.relative and len(clauses) != 2:
+            error = "ambiguous_date"
     raw = original.partition(":")[2] if matches[0].label else original
     return Claim(
         raw, TextRange(start=start, end=start + len(original)), None if error or not fact else fact

@@ -60,6 +60,11 @@ jobs:
       - name: Test Python packages
         if: needs.changes.outputs.non_docs == 'true'
         run: make test
+      - name: Test time and unit conversion with optional reading dependencies
+        if: needs.changes.outputs.non_docs == 'true'
+        run: |
+          python -m pip install -e "services/grader[reading-quantities]"
+          python -m pytest -q services/grader/tests/test_reading_quantities.py services/grader/tests/test_semantic_review.py
       - name: Test rollback schema compatibility
         if: needs.changes.outputs.non_docs == 'true'
         run: python -m pytest -q scripts/k8s/test_check_rollback_schema.py
