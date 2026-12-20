@@ -30,6 +30,14 @@ def test_unavailable_dependencies_never_confirm_amounts(monkeypatch, missing):
     assert quantities.compare_quantities("30 minutes", "2 hours") == "unknown"
 
 
+def test_comparison_pins_one_registry_across_cold_cache_misses(monkeypatch):
+    pytest.importorskip("number_parser")
+    pytest.importorskip("pint")
+    # Bypass the cache to reproduce concurrent misses without depending on timing.
+    monkeypatch.setattr(quantities, "_registry", quantities._registry.__wrapped__)
+    assert quantities.compare_quantities("1 minute", "60 seconds") == "equivalent"
+
+
 def test_invalid_unit_conversion_is_inconclusive(monkeypatch):
     pint = pytest.importorskip("pint")
 

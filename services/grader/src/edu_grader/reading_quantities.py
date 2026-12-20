@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from fractions import Fraction
 from functools import cache
+from threading import Lock
 from typing import Literal, NamedTuple
 
 from .reading_assistance import _UNITS
@@ -48,6 +49,9 @@ class _Key(NamedTuple):
     per: bool
     kind: str
     unit: object
+
+
+_REGISTRY_LOCK = Lock()
 
 
 @cache
@@ -96,8 +100,7 @@ def _normalize(text: str) -> str:
     return text
 
 
-def _amounts(text: str) -> dict[_Key, list[Fraction]]:
-    _, registry = _registry()
+def _amounts(text: str, registry) -> dict[_Key, list[Fraction]]:
     text = _normalize(text)
     amounts: dict[_Key, list[Fraction]] = {}
     for match in _NUMBER.finditer(text):
@@ -133,7 +136,11 @@ def compare_quantities(reference: str, claim: str) -> Comparison:
     try:
         from pint.errors import PintError
 
-        expected, actual = _amounts(left), _amounts(right)
+        # Concurrent cold cache misses can create distinct Pint registries.
+        # Pin one registry for both sides; Pint units cannot cross registries.
+        with _REGISTRY_LOCK:
+            _, registry = _registry()
+        expected, actual = _amounts(left, registry), _amounts(right, registry)
     except ImportError:
         return "unknown"
     except (PintError, ValueError, ArithmeticError):
