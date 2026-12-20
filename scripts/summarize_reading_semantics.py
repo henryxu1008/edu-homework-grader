@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-import hashlib
 import json
 from pathlib import Path
 from statistics import median, quantiles
 
 from edu_grader.semantic_review import Findings, content_for, reconcile
 from edu_grader_api.services.reading_assistance import reading_assistance
-from verify_reading_semantics import MODEL, SEALED, payload, read_cases
+from verify_reading_semantics import (
+    LOCAL_MODEL,
+    MODEL,
+    build_cases,
+    check_identity,
+    model_digest,
+    prediction_key,
+    read_inputs,
+)
 
 
 class Replay:
@@ -67,17 +74,22 @@ def metrics(rows, key):
     }
 
 
-def summarize(fixture: Path, baseline: Path, local: Path, official: Path):
-    cases = read_cases(fixture, baseline)
-    labels = [
-        (item, ans)
-        for item in json.loads(fixture.read_bytes())
-        for ans in item["responses"]
-    ]
+def summarize(
+    fixture: Path,
+    baseline: Path,
+    local: Path,
+    official: Path,
+    local_sha256: str | None = None,
+):
+    if local_sha256 is not None:
+        model_digest(local_sha256)
+    digest, items, recorded = read_inputs(fixture, baseline)
+    cases = build_cases(items, recorded)
+    labels = [(item, ans) for item in items for ans in item["responses"]]
     timing = {
         "local": [],
         "official": [],
-        "baseline": [r["seconds"] for r in json.loads(baseline.read_bytes())["rows"]],
+        "baseline": [r["seconds"] for r in recorded["rows"]],
     }
     states = {"local": Counter(), "official": Counter()}
     tokens = Counter()
@@ -95,9 +107,9 @@ def summarize(fixture: Path, baseline: Path, local: Path, official: Path):
             "material": req.reading_material,
             "v2_risks": [p.risks for p in old.points],
         }
-        for provider, folder, model in (
-            ("official", official, MODEL),
-            ("local", local, "reading-review"),
+        for provider, folder, model, expected_digest in (
+            ("official", official, MODEL, None),
+            ("local", local, LOCAL_MODEL, local_sha256),
         ):
             raw, hybrid = provider, provider + "_hybrid"
             row[raw] = None
@@ -109,11 +121,8 @@ def summarize(fixture: Path, baseline: Path, local: Path, official: Path):
                 states[provider]["unavailable_reference"] += 1
                 continue
             entry = json.loads((folder / f"{index:03d}.json").read_bytes())
-            key = hashlib.sha256(
-                json.dumps([model, payload(content)], sort_keys=True).encode()
-            ).hexdigest()
-            if entry["key"] != key or entry["model"] != model:
-                raise ValueError("Wrong prediction identity")
+            key = prediction_key(model, content, expected_digest)
+            check_identity(entry, key, model, expected_digest)
             row[provider + "_state"] = entry["state"]
             states[provider][entry["state"]] += 1
             timing[provider].append(entry["seconds"])
@@ -141,7 +150,8 @@ def summarize(fixture: Path, baseline: Path, local: Path, official: Path):
         for k, v in timing.items()
     }
     return {
-        "input_sha256": SEALED,
+        "input_sha256": digest,
+        "local_sha256": local_sha256,
         "rows": rows,
         "timing": latency,
         "states": states,
@@ -163,7 +173,14 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     for field in ("fixture", "baseline", "local", "official", "output"):
         cli.add_argument(field, type=Path)
+    cli.add_argument(
+        "--local-sha256",
+        type=model_digest,
+        help="Expected local model SHA-256 (omit for legacy runs).",
+    )
     args = cli.parse_args()
-    result = summarize(args.fixture, args.baseline, args.local, args.official)
+    result = summarize(
+        args.fixture, args.baseline, args.local, args.official, args.local_sha256
+    )
     args.output.write_text(json.dumps(result, ensure_ascii=False), encoding="utf8")
     print(json.dumps({k: v for k, v in result.items() if k != "rows"}, indent=2))

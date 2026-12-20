@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import time
 
@@ -26,11 +27,25 @@ from edu_grader.semantic_review import (
     PROMPT_VERSION,
     content_for,
     reconcile,
+    response_schema,
 )
 
 MODEL = "gpt-5.4-mini-2026-03-17"
+LOCAL_MODEL = "reading-review"
 SEALED = "53b247188992e279fff2984e97c9daedb2239ea006468c9911602239c7bb2653"
+REGISTERED = frozenset(
+    {
+        SEALED,
+        "a1dafdb3c17ea76d35ffb444df2fe1a3ac3d539bcf4749c347dd32d99a81e55f",
+    }
+)
 TRANSPORT = Path(__file__).with_name("acceptance-responses.ps1")
+
+
+def model_digest(value: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise ValueError("Expected a lowercase SHA-256 digest")
+    return value
 
 
 def payload(content):
@@ -47,10 +62,29 @@ def payload(content):
                 "type": "json_schema",
                 "name": "reading_review",
                 "strict": True,
-                "schema": Findings.model_json_schema(),
+                "schema": response_schema(content),
             }
         },
     }
+
+
+def prediction_key(model, content, local_sha256=None):
+    # Preserve the original key for official and legacy unlabelled local attempts.
+    identity = [model, payload(content)]
+    if local_sha256 is not None:
+        if model != LOCAL_MODEL:
+            raise ValueError("Only local predictions have a model digest")
+        identity.append(model_digest(local_sha256))
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
+def check_identity(entry, key, model, local_sha256=None):
+    if (
+        entry["key"] != key
+        or entry["model"] != model
+        or entry.get("local_sha256") != local_sha256
+    ):
+        raise ValueError("Wrong prediction identity")
 
 
 def official(content):
@@ -89,15 +123,20 @@ def official(content):
     }
 
 
-def read_cases(fixture, baseline):
+def read_inputs(fixture, baseline):
     raw = fixture.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != SEALED:
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest not in REGISTERED:
         raise ValueError("Unregistered synthetic fixture")
     recorded = json.loads(baseline.read_bytes())
-    if recorded["input_sha256"] != SEALED:
+    if recorded["input_sha256"] != digest:
         raise ValueError("Wrong baseline")
+    return digest, json.loads(raw), recorded
+
+
+def build_cases(items, recorded):
     cases = []
-    for item in json.loads(raw):
+    for item in items:
         facts = item["facts"]
         rule = {
             "scoring_points": [
@@ -126,6 +165,11 @@ def read_cases(fixture, baseline):
     return cases
 
 
+def read_cases(fixture, baseline):
+    _, items, recorded = read_inputs(fixture, baseline)
+    return build_cases(items, recorded)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture", type=Path)
@@ -134,10 +178,23 @@ def main():
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--official", action="store_true")
     modes.add_argument("--local-port", type=int)
+    parser.add_argument(
+        "--local-sha256",
+        type=model_digest,
+        help="Operator-supplied SHA-256 of the local model file (omit for legacy runs).",
+    )
+    parser.add_argument(
+        "--workers", type=int, choices=(1, 2, 3), help="Local concurrency (default 1)."
+    )
     args = parser.parse_args()
+    if args.official and (
+        args.local_sha256 is not None or args.workers not in (None, 3)
+    ):
+        parser.error("Official runs use the pinned model and three workers")
     cases = read_cases(args.fixture, args.baseline)
     local = None if args.official else LocalReviewer(args.local_port)
-    model = MODEL if args.official else "reading-review"
+    model = MODEL if args.official else LOCAL_MODEL
+    concurrency = 3 if args.official else args.workers or 1
     args.output.mkdir(parents=True, exist_ok=True)
 
     def run(index):
@@ -147,34 +204,37 @@ def main():
             content = content_for(req, old)
         except ValueError:
             return "unavailable_reference"
-        key = hashlib.sha256(
-            json.dumps([model, payload(content)], sort_keys=True).encode()
-        ).hexdigest()
+        key = prediction_key(model, content, args.local_sha256)
         if path.exists():
             cached = json.loads(path.read_bytes())
-            if cached["key"] != key:
-                raise ValueError("Cache mismatch")
+            check_identity(cached, key, model, args.local_sha256)
             return cached["state"]
         start = time.perf_counter()
         entry = dict(key=key, model=model, prompt_version=PROMPT_VERSION)
+        if args.local_sha256 is not None:
+            entry["local_sha256"] = args.local_sha256
         try:
             verdict, usage = (
                 official(content) if local is None else (local.review(content), {})
             )
             entry.update(usage=usage, findings=verdict.model_dump())
-            entry["evidence"] = reconcile(req, old, verdict).model_dump()
-            entry["state"] = "ok"
+            try:
+                entry["evidence"] = reconcile(req, old, verdict).model_dump()
+            except ValueError as exc:
+                if str(exc) != "Invalid evidence attribution":
+                    raise
+                entry["state"] = "invalid_citation"
+            else:
+                entry["state"] = "ok"
+        except (TimeoutError, httpx.TimeoutException, subprocess.TimeoutExpired):
+            entry["state"] = "timeout"
+        except httpx.HTTPStatusError as exc:
+            entry["state"] = f"http_{exc.response.status_code}"
+        except httpx.HTTPError:
+            entry["state"] = "transport_error"
         except RuntimeError as exc:
             entry["state"] = str(exc)
-        except (
-            ValueError,
-            KeyError,
-            TypeError,
-            AttributeError,
-            TimeoutError,
-            httpx.HTTPError,
-            subprocess.TimeoutExpired,
-        ):
+        except (ValueError, KeyError, TypeError, AttributeError):
             entry["state"] = "invalid_response"
         entry["seconds"] = round(time.perf_counter() - start, 3)
         state = entry["state"]
@@ -182,9 +242,11 @@ def main():
             path.write_text(json.dumps(entry), encoding="utf8")
         return state
 
-    with ThreadPoolExecutor(max_workers=3 if local is None else 1) as workers:
-        for start in range(0, len(cases), 3):
-            batch = list(workers.map(run, range(start, min(start + 3, len(cases)))))
+    with ThreadPoolExecutor(max_workers=concurrency) as workers:
+        for start in range(0, len(cases), concurrency):
+            batch = list(
+                workers.map(run, range(start, min(start + concurrency, len(cases))))
+            )
             print(start + len(batch), *batch, flush=True)
             if any(
                 s
