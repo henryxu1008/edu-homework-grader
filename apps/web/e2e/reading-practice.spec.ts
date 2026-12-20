@@ -171,9 +171,17 @@ test('student sees review priorities, limited evidence and the exact assigned ob
     correction_count: 1, review_in_days: null,
     subject: 'mathematics', attempt_count: 5, review_due: false, days_since_last: 1,
   }
+  const followUp = {
+    version: 'practice-follow-up-v1',
+    source: { assignment_id: 'source', item_id: 'original', assignment_title: '整式与运算', position: 3 },
+    correction: 'full',
+    new_question: { assignment_id: 'later', item_id: 'q1', assignment_title: '单元练习', position: 1, full_score: true },
+    retest: null, retest_in_days: 0,
+    target: { assignment_id: 'next', item_id: 'next-item', assignment_title: '整式化简专练', position: 2 },
+  }
   await page.route('**/api/core/v1/student/practice', route => route.fulfill({ json: {
     mastery: [
-      { ...record, knowledge_point: '合并同类项', level: 'weak', mastery_percent: 42, review_due: true, days_since_last: 3, review_in_days: 0 },
+      { ...record, knowledge_point: '合并同类项', follow_up: followUp, level: 'weak', mastery_percent: 42, review_due: true, days_since_last: 3, review_in_days: 0 },
       { ...record, knowledge_point: '有理数乘除法', level: 'secure', evidence_level: 'strong', mastery_percent: 87, attempt_count: 8, review_in_days: 6 },
       { ...record, knowledge_point: '阅读理解 · 细节', subject: 'english', level: 'insufficient', evidence_level: 'limited', mastery_percent: null, attempt_count: 2 },
     ],
@@ -201,6 +209,12 @@ test('student sees review priorities, limited evidence and the exact assigned ob
   await practice.getByText('掌握度如何估算？').click()
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(practice.locator('li').first()).toContainText('其中 1 题为订正')
+  const follow = practice.getByRole('group', { name: '错题跟进记录' })
+  await expect(follow).toContainText('订正满分')
+  await expect(follow).toContainText('新题首次作答满分')
+  await expect(follow).toContainText('已可复测')
+  await expect(follow.getByRole('link', { name: /去做新题/ })).toHaveAttribute('href', '/student/assignments/next?item=next-item')
+  await expect(follow.getByRole('link', { name: '新题首次作答满分' })).toHaveAttribute('href', '/student/assignments/later?item=q1')
   await expect(practice.getByText('6 天后复习')).toBeVisible()
   await expect(practice.getByRole('article')).toContainText('推荐 1 · 该复习了')
   await expect(practice.getByRole('status')).toHaveText('1 题需在作业中提交。')

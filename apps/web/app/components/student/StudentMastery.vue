@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { studentSubject, type KnowledgeMastery } from '../../lib/student-api'
+import { studentSubject, type KnowledgeMastery, type PracticeFollowUp } from '../../lib/student-api'
+import StudentFollowUp from './StudentFollowUp.vue'
 
 defineProps<{ records: KnowledgeMastery[] }>()
 const expanded = ref(false)
@@ -10,6 +11,10 @@ const evidence = { limited: '证据有限', moderate: '证据适中', strong: '�
 
 function isV3(record: KnowledgeMastery) {
   return record.model_version === 'practice-mastery-v3'
+}
+
+function hasFollowUp(record: KnowledgeMastery): record is KnowledgeMastery & { follow_up: PracticeFollowUp } {
+  return record.follow_up?.version === 'practice-follow-up-v1'
 }
 
 function hasEstimate(record: KnowledgeMastery) {
@@ -30,6 +35,9 @@ function hasEstimate(record: KnowledgeMastery) {
       <p>数学记录每过 45 天、英语记录每过 30 天，权重减半。做过的题少于 3 道，或证据量不足今天首次作答的 2 道题时，暂不估算。</p>
       <p v-if="records.some(isV3)">订正后的得分按老师公布的分数计算。判断证据是否充分时，订正题只算首次作答的一半。</p>
       <p>近期有效记录越多、表现越稳定，证据越充分。即使证据充分，也可能需要优先巩固。</p>
+      <p v-if="records.some(hasFollowUp)">
+        错题反馈公布后，新题和复测只看同一知识点下已公布的首次作答。新题满分公布后，至少间隔 14 天才计为复测，间隔按首次打开下一份新题作业的时间计算。
+      </p>
     </details>
     <ul>
       <li v-for="(record, index) in expanded ? records : records.slice(0, 3)" :key="index">
@@ -54,6 +62,7 @@ function hasEstimate(record: KnowledgeMastery) {
           </template>
           <span v-else>{{ labels.insufficient }}</span>
         </div>
+        <StudentFollowUp v-if="hasFollowUp(record)" :record="record.follow_up" />
       </li>
     </ul>
     <button v-if="records.length > 3" class="button secondary compact" type="button"

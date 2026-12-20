@@ -1,6 +1,6 @@
 """Student practice is a read-only projection of published work and grades."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import asdict
 from datetime import datetime
 from math import isfinite
@@ -12,11 +12,13 @@ from sqlalchemy.orm import Session, load_only
 
 from ..models import (
     ACTIVE_PRIVACY_REQUEST_STATUSES,
+    AppealStatus,
     Assignment,
     AssignmentItem,
     AssignmentStatus,
     AttemptStatus,
     Classroom,
+    CorrectionAttempt,
     CurriculumActivityType,
     CurriculumObjective,
     CurriculumObjectiveRevision,
@@ -33,6 +35,7 @@ from ..models import (
     Question,
     QuestionVersion,
     ReviewAction,
+    ReviewAppeal,
     ReviewDecision,
     Role,
     StudentAttempt,
@@ -45,7 +48,9 @@ from .assignment_results import current_review_tasks, final_decision, fully_revi
 from .assignments import SUBJECT_QUESTION_TYPES
 from .generation import GenerationServiceError, job_variant_source
 from .practice_events import PracticeEvent, as_utc
+from .practice_follow_up import FOLLOW_UP_VERSION, FollowUp, Work, days_until, follow_up
 from .practice_mastery import Mastery, replay_mastery
+from .question_fingerprints import FINGERPRINT_VERSION
 
 ITEM_LIMIT = 20
 PRACTICE_LIMIT = 3
@@ -66,6 +71,7 @@ def _visible_items(session: Session, tenant_id: UUID, student_id: UUID) -> list[
         select(
             StudentAttempt.assignment_id,
             func.max(StudentAttempt.attempt_number).label("number"),
+            func.min(StudentAttempt.started_at).label("first_opened_at"),
         )
         .where(
             StudentAttempt.tenant_id == tenant_id,
@@ -89,9 +95,14 @@ def _visible_items(session: Session, tenant_id: UUID, student_id: UUID) -> list[
                 AssignmentItem.id.label("item_id"),
                 AssignmentItem.position,
                 QuestionVersion.id.label("version_id"),
+                QuestionVersion.question_id,
+                QuestionVersion.fingerprint_version,
+                QuestionVersion.normalized_prompt_hash,
                 QuestionVersion.question_type,
                 GradingPolicy.policy_version,
                 StudentAttempt.id.label("attempt_id"),
+                latest.c.first_opened_at,
+                StudentAttempt.started_at,
                 StudentAttempt.status,
                 StudentAttempt.attempt_number,
                 completed_at.label("submitted_at"),
@@ -269,6 +280,13 @@ def _published_outcomes(
             and as_utc(item.submitted_at) <= now
         ):
             item_ids[item.attempt_id].add(item.item_id)
+    reviewed = _reviewed_answers(session, by_id, item_ids, now=now)
+    return {item_id: outcome for (_, item_id), outcome in reviewed.items()}
+
+
+def _reviewed_answers(
+    session: Session, by_id: dict[UUID, Row], item_ids: dict[UUID, set[UUID]], *, now: datetime
+) -> dict[tuple[UUID, UUID], _Outcome]:
     tasks = defaultdict(list)
     for task in current_review_tasks(session, attempt_ids=list(item_ids)):
         tasks[task.attempt_answer.attempt_id].append(task)
@@ -292,7 +310,7 @@ def _published_outcomes(
                 continue
             score = decision.final_score
             if isfinite(run.max_score) and run.max_score > 0 and 0 <= score <= run.max_score:
-                outcomes[item.item_id] = _Outcome(
+                outcomes[attempt_id, item.item_id] = _Outcome(
                     task.attempt_answer_id, decision, score / run.max_score
                 )
     return outcomes
@@ -318,7 +336,8 @@ def _supports_self_check(question_type: str, policy_version: str | None) -> bool
     }
 
 
-def _mastery(
+def _original_grades(
+    session: Session,
     items: list[Row],
     outcomes: dict[UUID, _Outcome],
     objectives: dict[UUID, _Objective],
@@ -326,44 +345,233 @@ def _mastery(
     tenant_id: UUID,
     student_id: UUID,
     now: datetime,
-) -> dict[_Objective, Mastery]:
+) -> dict[UUID, tuple[Row, _Outcome]]:
+    """Look back only from a currently eligible, published correction.
+
+    The appeal applies to the entire assignment. A corrected question alone
+    tells us nothing about whether the first answer to that question was wrong.
+    """
+    corrected = {
+        item.assignment_id: item
+        for item in items
+        if item.item_id in outcomes and item.item_id in objectives and item.attempt_number > 1
+    }
+    if not corrected:
+        return {}
+    chains = defaultdict(list)
+    for attempt in session.execute(
+        select(
+            StudentAttempt.id.label("attempt_id"),
+            StudentAttempt.assignment_id,
+            StudentAttempt.attempt_number,
+            StudentAttempt.started_at,
+            StudentAttempt.submitted_at,
+            GradePublication.id.label("publication_id"),
+            GradePublication.published_at,
+            CorrectionAttempt.original_attempt_id,
+            ReviewAppeal.status.label("appeal_status"),
+        )
+        .join(GradePublication, GradePublication.attempt_id == StudentAttempt.id)
+        .outerjoin(CorrectionAttempt, CorrectionAttempt.correction_attempt_id == StudentAttempt.id)
+        .outerjoin(
+            ReviewAppeal,
+            and_(
+                ReviewAppeal.id == CorrectionAttempt.appeal_id,
+                ReviewAppeal.student_id == student_id,
+                ReviewAppeal.original_attempt_id == CorrectionAttempt.original_attempt_id,
+            ),
+        )
+        .where(
+            StudentAttempt.tenant_id == tenant_id,
+            StudentAttempt.student_id == student_id,
+            StudentAttempt.assignment_id.in_(corrected),
+            StudentAttempt.status == AttemptStatus.SUBMITTED,
+            GradePublication.published_at <= now,
+        )
+        .order_by(StudentAttempt.attempt_number)
+    ):
+        chains[attempt.assignment_id].append(attempt)
+
+    by_id = {item.item_id: item for item in items if item.assignment_id in corrected}
+    expected = defaultdict(set)
+    for item in by_id.values():
+        expected[item.assignment_id].add(item.item_id)
+    originals = {}
+    for assignment_id, chain in chains.items():
+        latest = corrected[assignment_id]
+        if len(chain) != latest.attempt_number or chain[-1].attempt_id != latest.attempt_id:
+            continue
+        previous = None
+        for number, attempt in enumerate(chain, 1):
+            if (
+                attempt.attempt_number != number
+                or attempt.original_attempt_id != (previous.attempt_id if previous else None)
+                or (previous and attempt.appeal_status != AppealStatus.APPROVED)
+                or not attempt.submitted_at
+                or not attempt.started_at <= attempt.submitted_at <= attempt.published_at
+                or (previous and previous.published_at > attempt.started_at)
+            ):
+                break
+            previous = attempt
+        else:
+            originals[chain[0].attempt_id] = chain[0]
+    reviewed = _reviewed_answers(
+        session,
+        by_id,
+        {aid: expected[row.assignment_id] for aid, row in originals.items()},
+        now=now,
+    )
+    return {
+        item_id: (originals[attempt_id], outcome)
+        for (attempt_id, item_id), outcome in reviewed.items()
+    }
+
+
+def _fresh_items(items: list[Row]) -> set[UUID]:
+    """An earlier opening, even for an ungraded copy in another class, counts as exposure."""
+    first_seen = {}
+    keys = {}
+    within_assignment = Counter()
+    for item in items:
+        identity = (item.question_id, item.normalized_prompt_hash)
+        keys[item.item_id] = identity
+        within_assignment.update((item.assignment_id, key) for key in identity)
+        if item.first_opened_at:
+            for key in identity:
+                first = first_seen.get(key)
+                if first is None or item.first_opened_at < first[0]:
+                    first_seen[key] = (item.first_opened_at, item.item_id)
+                elif item.first_opened_at == first[0]:
+                    first_seen[key] = (first[0], None)
+    return {
+        item.item_id
+        for item in items
+        if item.fingerprint_version == FINGERPRINT_VERSION
+        and all(
+            within_assignment[item.assignment_id, key] == 1
+            and (key not in first_seen or first_seen[key][1] == item.item_id)
+            for key in keys[item.item_id]
+        )
+    }
+
+
+def _progress(
+    session: Session,
+    items: list[Row],
+    outcomes: dict[UUID, _Outcome],
+    objectives: dict[UUID, _Objective],
+    *,
+    tenant_id: UUID,
+    student_id: UUID,
+    now: datetime,
+) -> tuple[dict[_Objective, Mastery], dict[_Objective, FollowUp], set[UUID]]:
+    originals = _original_grades(
+        session, items, outcomes, objectives, tenant_id=tenant_id, student_id=student_id, now=now
+    )
+    fresh = _fresh_items(items)
+
+    def evidence(item: Row, attempt: Row, result: _Outcome) -> PracticeEvent:
+        review = result.decision
+        return PracticeEvent(
+            tenant_id=tenant_id,
+            student_id=student_id,
+            class_id=item.class_id,
+            subject=item.subject,
+            objective_revision_id=objectives[item.item_id].revision_id,
+            question_version_id=item.version_id,
+            assignment_item_id=item.item_id,
+            publication_id=attempt.publication_id,
+            attempt_answer_id=result.answer_id,
+            attempt_number=attempt.attempt_number,
+            decision_id=review.id,
+            decision_version=review.task_version,
+            decision=review.action.value,
+            submitted_at=attempt.submitted_at,
+            published_at=attempt.published_at,
+            reviewed_at=review.created_at,
+            event_type="correction_published" if attempt.attempt_number > 1 else "grade_published",
+            score_ratio=result.ratio,
+        )
+
+    history = defaultdict(list)
     snapshot = []
     for item in items:
         objective = objectives.get(item.item_id)
         outcome = outcomes.get(item.item_id)
         if objective is None or outcome is None:
             continue
-        review = outcome.decision
-        snapshot.append(
-            PracticeEvent(
-                tenant_id=tenant_id,
-                student_id=student_id,
-                class_id=item.class_id,
-                subject=item.subject,
-                objective_revision_id=objective.revision_id,
-                question_version_id=item.version_id,
-                assignment_item_id=item.item_id,
-                publication_id=item.publication_id,
-                attempt_answer_id=outcome.answer_id,
-                attempt_number=item.attempt_number,
-                decision_id=review.id,
-                decision_version=review.task_version,
-                decision=review.action.value,
-                submitted_at=item.submitted_at,
-                published_at=item.published_at,
-                reviewed_at=review.created_at,
-                event_type="correction_published" if item.attempt_number > 1 else "grade_published",
-                score_ratio=outcome.ratio,
+        current = evidence(item, item, outcome)
+        snapshot.append(current)
+        original = originals.get(item.item_id)
+        if item.attempt_number > 1 and original is None:
+            continue
+        first = evidence(item, *original) if original else current
+        opened = as_utc(item.first_opened_at)
+        if (
+            opened <= first.submitted_at <= first.reviewed_at <= first.published_at
+            and current.submitted_at <= current.reviewed_at <= current.published_at
+        ):
+            history[objective].append(
+                Work(item.assignment_id, opened, first, current, item.item_id in fresh)
             )
-        )
 
     states = replay_mastery(snapshot, tenant_id=tenant_id, student_id=student_id, as_of=now)
     labels = {(o.class_id, o.subject, o.revision_id): o for o in objectives.values()}
-    return {labels[key]: state for key, state in states.items()}
+    mastery = {labels[key]: state for key, state in states.items()}
+    loops = {key: loop for key, rows in history.items() if (loop := follow_up(rows))}
+    return mastery, loops, fresh
 
 
 def _key(item: Row) -> tuple[UUID, str, UUID]:
     return item.class_id, item.subject, item.version_id
+
+
+def _follow_up_summaries(
+    items: list[Row],
+    objectives: dict[UUID, _Objective],
+    loops: dict[_Objective, FollowUp],
+    fresh: set[UUID],
+    now: datetime,
+) -> dict[_Objective, dict]:
+    by_id = {item.item_id: item for item in items}
+    targets = defaultdict(list)
+    for item in items:
+        key = objectives.get(item.item_id)
+        loop = loops.get(key)
+        if not loop or loop.complete or item.item_id not in fresh or not _can_submit(item):
+            continue
+        opened = as_utc(item.started_at) if item.started_at else now
+        if (
+            opened <= now
+            and loop.after_feedback(item.assignment_id, opened)
+            and (loop.due_at is None or opened >= loop.due_at)
+        ):
+            targets[key].append(item)
+
+    def location(work: Work) -> dict:
+        return _location(by_id[work.first.assignment_item_id])
+
+    def result(work: Work) -> dict:
+        return location(work) | {"full_score": work.full, "correction": work.correction}
+
+    summaries = {}
+    for key, loop in loops.items():
+        target = min(targets[key], key=lambda row: (row.due_at, row.item_id), default=None)
+        retest = None
+        if loop.retest and loop.new_question:
+            retest = result(loop.retest) | {
+                "interval_days": (loop.retest.opened_at - loop.new_question.feedback_at).days,
+            }
+        summaries[key] = {
+            "version": FOLLOW_UP_VERSION,
+            "source": location(loop.source),
+            "correction": loop.source.correction,
+            "new_question": result(loop.new_question) if loop.new_question else None,
+            "retest": retest,
+            "retest_in_days": days_until(loop.due_at, now) if loop.due_at else None,
+            "target": _location(target) if target else None,
+        }
+    return summaries
 
 
 def _select_targets(ranked, objectives, blocked, variants, repeats, alternatives) -> dict:
@@ -449,6 +657,7 @@ def _recommendations(
     objectives: dict[UUID, _Objective],
     sources: dict[UUID, Row],
     mastery: dict[_Objective, Mastery],
+    missed_retests: set[UUID],
 ) -> list[dict]:
     blocked = set()
     mistakes = {}
@@ -484,6 +693,7 @@ def _recommendations(
         count, item = entry
         state = mastery.get(objectives.get(item.item_id))
         return (
+            item.item_id in missed_retests,
             state.priority if state else (False, 0),
             count,
             item.submitted_at,
@@ -554,12 +764,26 @@ def get_practice(session: Session, *, tenant_id: UUID, student_id: UUID) -> dict
     if not outcomes:
         return {"items": [], "mastery": []}
     objectives, sources = _accepted_links(session, tenant_id, items)
-    mastery = _mastery(
-        items, outcomes, objectives, tenant_id=tenant_id, student_id=student_id, now=now
+    mastery, loops, fresh = _progress(
+        session, items, outcomes, objectives, tenant_id=tenant_id, student_id=student_id, now=now
     )
+    summaries = _follow_up_summaries(items, objectives, loops, fresh, now)
+    misses = {
+        key: loop.retest.first.assignment_item_id
+        for key, loop in loops.items()
+        if loop.retest and not loop.retest.full and loop.retest.current.score_ratio < 1
+    }
+
+    def priority(pair):
+        key, state = pair
+        due = key in loops and loops[key].due_at is not None and loops[key].due_at <= now
+        return key in misses, due, state.priority
+
     scores = {key: outcome.ratio for key, outcome in outcomes.items()}
     return {
-        "items": _recommendations(session, items, scores, objectives, sources, mastery),
+        "items": _recommendations(
+            session, items, scores, objectives, sources, mastery, set(misses.values())
+        ),
         "mastery": [
             {
                 "class_name": key.class_name,
@@ -567,10 +791,9 @@ def get_practice(session: Session, *, tenant_id: UUID, student_id: UUID) -> dict
                 "knowledge_point": key.knowledge_point,
                 "review_due": state.review_due,
                 **asdict(state),
+                **({"follow_up": summaries[key]} if key in summaries else {}),
             }
-            for key, state in sorted(
-                mastery.items(), key=lambda pair: pair[1].priority, reverse=True
-            )
+            for key, state in sorted(mastery.items(), key=priority, reverse=True)
         ],
     }
 

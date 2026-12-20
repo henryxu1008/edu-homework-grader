@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import event, select
 from test_ai_question_review import (
+    PassingGrader,
     _add_second_review_draft,
     _add_validation_run,
     _make_review_draft,
@@ -39,7 +40,7 @@ from edu_grader_api.models import (
     utc_now,
 )
 from edu_grader_api.services import personal_practice
-from edu_grader_api.services.ai_question_review import accept_review_draft
+from edu_grader_api.services.ai_question_review import accept_review_draft, create_review_revision
 from edu_grader_api.services.appeals import create_student_appeal, decide_appeal
 from edu_grader_api.services.assignment_results import current_review_tasks
 from edu_grader_api.services.grader import HttpGraderClient
@@ -240,11 +241,84 @@ def test_correction_draft_blocks_trial_and_latest_published_result_wins(session,
     assert [row["miss_count"] for row in _list(session, student)] == ([] if full else [1])
     (updated,) = _practice(session, student)["mastery"]
     assert (updated["attempt_count"], updated["correction_count"]) == (1, 1)
+    assert updated["follow_up"]["correction"] == ("full" if full else "miss")
+    assert updated["follow_up"]["source"]["assignment_id"] == str(assignment.id)
+    assert updated["follow_up"]["new_question"] is None
+    assert updated["follow_up"]["retest_in_days"] is None
     assert updated["review_in_days"] is None
     (current_event,) = observed[-1]
     assert current_event.event_type == "correction_published"
     assert current_event.score_ratio == int(full)
     assert current_event.event_key != observed[0][0].event_key
+    for reviewed in (task, current):
+        # A later decision with no corresponding publication cannot support a claim.
+        publication = reviewed.attempt_answer.attempt.grade_publication
+        decision = reviewed.decisions[0]
+        previous = decision.created_at
+        decision.created_at = publication.published_at + timedelta(microseconds=1)
+        assert "follow_up" not in _practice(session, student)["mastery"][0]
+        decision.created_at = previous
+        assert "follow_up" in _practice(session, student)["mastery"][0]
+
+
+def test_follow_up_traces_only_real_misses_through_multiple_whole_assignment_corrections(
+    session,
+):
+    student, _, base, _, _ = published_assignment_for_student(session)
+    a, b = _accepted_versions(session, base, 2)
+    (right,) = _accepted_versions(session, base, 1, label="Other")
+    source = _assign(session, base, a)
+    assignment = source.assignment
+    session.add(AssignmentItem(assignment=assignment, question_version=right, position=2))
+    scope = {"tenant_id": student.tenant_id, "student_id": student.id}
+    teacher = {"tenant_id": student.tenant_id, "teacher_id": assignment.created_by_user_id}
+
+    def grade(attempt_id, *, fixed):
+        attempt = _submit(
+            session, student, assignment, DeterministicGrader(), correction=attempt_id
+        )
+        original, already_right = current_review_tasks(session, attempt_ids=[attempt.id])
+        if fixed:
+            _decide(session, assignment, original)
+        else:
+            _decide(session, assignment, original, ReviewAction.ADJUST_SCORE, 0)
+        _decide(session, assignment, already_right)
+        publish_attempt_results(
+            session, **teacher, assignment_id=assignment.id, attempt_id=attempt.id
+        )
+        session.flush()
+        return attempt
+
+    first = previous = grade(None, fixed=False)
+    for fixed in (False, True):
+        appeal = create_student_appeal(session, **scope, attempt_id=previous.id, reason="Again")
+        link = decide_appeal(
+            session,
+            **teacher,
+            appeal_id=appeal.id,
+            approve=True,
+            version=appeal.version,
+            reason=None,
+        )
+        assert _practice(session, student) == {"items": [], "mastery": []}
+        previous = grade(link.correction_attempt_id, fixed=fixed)
+        records = {row["knowledge_point"]: row for row in _practice(session, student)["mastery"]}
+        assert "follow_up" not in records["Other"]
+        assert records["Addition"]["attempt_count"] == 1
+        assert records["Addition"]["follow_up"]["correction"] == ("full" if fixed else "miss")
+    next_item = _assign(session, base, b)
+    records = _practice(session, student)["mastery"]
+    (tracking,) = [row["follow_up"] for row in records if row["knowledge_point"] == "Addition"]
+    assert tracking["target"]["item_id"] == str(next_item.id)
+    _grade(session, student, next_item.assignment, full=True)
+    records = _practice(session, student)["mastery"]
+    (result,) = [row["follow_up"] for row in records if "follow_up" in row]
+    assert result["correction"] == "full"
+    assert result["new_question"]["item_id"] == str(next_item.id)
+    assert result["retest_in_days"] == 14
+    # An invalid shortcut must not fabricate an improvement or resurrect the original score.
+    link.original_attempt_id = first.id
+    assert not any("follow_up" in row for row in _practice(session, student)["mastery"])
 
 
 def test_missing_consent_cannot_read_practice(client, session):
@@ -365,7 +439,7 @@ def test_bounded_list_uses_bulk_queries_without_answer_content(session):
     )
 
 
-def _accepted_versions(session, assignment, count, *, label="Addition"):
+def _accepted_versions(session, assignment, count, *, label="Addition", distinct=False):
     draft, _ = _make_review_draft(session)
     draft.job.tenant_id = assignment.tenant_id
     draft.job.teacher_user_id = assignment.created_by_user_id
@@ -375,8 +449,19 @@ def _accepted_versions(session, assignment, count, *, label="Addition"):
     for index in range(count):
         if index:
             draft = _add_second_review_draft(session, draft)
+        revision = 1
+        if distinct and index >= 2:
+            candidate = {
+                **draft.candidate_json,
+                "prompt": f"What is {index + 2} + 1?",
+                "rule_json": {"expected": index + 3, "tolerance": 0},
+                "knowledge_point": label,
+            }
+            revision = create_review_revision(
+                session, draft, assignment.created_by_user, 1, candidate, PassingGrader()
+            ).revision.revision_number
         _add_validation_run(session, draft, ValidationRunStatus.PASSED)
-        accepted = accept_review_draft(session, draft, assignment.created_by_user, 1, False)
+        accepted = accept_review_draft(session, draft, assignment.created_by_user, revision, False)
         accepted.question_version.status = VersionStatus.PUBLISHED
         versions.append(accepted.question_version)
     return versions
@@ -411,7 +496,11 @@ def test_mastery_counts_distinct_latest_reviews_even_without_mistakes(client, se
     a, b, c = _accepted_versions(session, assignment, 3)
     for version in (a, b, a):
         _grade(session, student, _assign(session, assignment, version).assignment)
-    assert _practice(session, student)["mastery"] == [
+    (progress,) = _practice(session, student)["mastery"]
+    follow_up = progress.pop("follow_up")
+    assert follow_up["new_question"]["full_score"] is False
+    assert follow_up["correction"] is None and follow_up["retest"] is None
+    assert [progress] == [
         {
             "class_name": classroom.name,
             "subject": "mathematics",
@@ -446,6 +535,166 @@ def test_mastery_counts_distinct_latest_reviews_even_without_mistakes(client, se
     assert response.json()["mastery"][0]["mastery_percent"] == 80
     assert response.json()["mastery"][0]["level"] == "secure"
     assert response.json()["mastery"][0]["review_in_days"] == 7
+
+
+def _dated_grade(session, student, item, opened, *, full, publish=True):
+    (task,) = _grade(session, student, item.assignment, full=full, publish=publish)
+    attempt = task.attempt_answer.attempt
+    attempt.started_at = opened
+    attempt.submitted_at = opened + timedelta(minutes=1)
+    task.decisions[0].created_at = opened + timedelta(minutes=2)
+    if publish:
+        attempt.grade_publication.published_at = opened + timedelta(minutes=3)
+    session.flush()
+    return attempt
+
+
+@pytest.mark.parametrize("passed", [True, False])
+def test_follow_up_only_counts_a_separate_new_question_after_fourteen_full_days(
+    session, client, monkeypatch, passed
+):
+    student, _, assignment, _, _ = published_assignment_for_student(session)
+    a, b, c, d, e = _accepted_versions(session, assignment, 5, distinct=True)
+    source = _assign(session, assignment, a)
+    new = _assign(session, assignment, b)
+    early = _assign(session, assignment, c)
+    delayed = _assign(session, assignment, d)
+    start = utc_now() - timedelta(days=20)
+    original = _dated_grade(session, student, source, start, full=False)
+    win = _dated_grade(session, student, new, start + timedelta(days=1), full=True)
+    due = win.grade_publication.published_at + timedelta(days=14)
+    _dated_grade(session, student, early, due - timedelta(seconds=1), full=True)
+    monkeypatch.setattr(personal_practice, "utc_now", lambda: due - timedelta(seconds=1))
+
+    def tracking():
+        return _practice(session, student)["mastery"][0]["follow_up"]
+
+    before = tracking()
+    assert before["version"] == "practice-follow-up-v1"
+    assert before["source"]["item_id"] == str(source.id)
+    assert before["new_question"]["item_id"] == str(new.id)
+    assert before["new_question"]["full_score"] is True
+    assert before["retest_in_days"] == 1 and before["target"] is None
+    monkeypatch.setattr(personal_practice, "utc_now", utc_now)
+    ready = tracking()
+    assert ready["retest_in_days"] == 0 and ready["retest"] is None
+    assert ready["target"]["item_id"] == str(delayed.id)
+    attempt = _dated_grade(session, student, delayed, due, full=passed, publish=False)
+    assert tracking()["retest"] is None and tracking()["target"] is None
+    publish_attempt_results(
+        session,
+        tenant_id=student.tenant_id,
+        teacher_id=assignment.created_by_user_id,
+        assignment_id=delayed.assignment_id,
+        attempt_id=attempt.id,
+    )
+    next_item = _assign(session, assignment, e)
+    session.commit()
+    response = client.get("/v1/student/practice", headers=authorize(client, student))
+    body = response.json()
+    result = body["mastery"][0]["follow_up"]
+    assert result["retest"]["interval_days"] == 14
+    assert result["retest"]["item_id"] == str(delayed.id)
+    assert result["retest"]["full_score"] is passed
+    assert result["new_question"]["correction"] is None and result["retest"]["correction"] is None
+    assert result["retest_in_days"] is None
+    assert not any(str(value) in response.text for value in (attempt.id, win.id, e.id, student.id))
+    assert e.prompt not in response.text
+    if passed:
+        assert result["target"] is None
+        # Later whole-assignment corrections must not erase an existing observation.
+        teacher = {"tenant_id": student.tenant_id, "teacher_id": assignment.created_by_user_id}
+        for prior, field in ((original, None), (win, "new_question"), (attempt, "retest")):
+            appeal = create_student_appeal(
+                session,
+                tenant_id=student.tenant_id,
+                student_id=student.id,
+                attempt_id=prior.id,
+                reason="Please check the assignment again",
+            )
+            link = decide_appeal(
+                session,
+                **teacher,
+                appeal_id=appeal.id,
+                approve=True,
+                version=appeal.version,
+                reason=None,
+            )
+            amended = _submit(
+                session,
+                student,
+                prior.assignment,
+                DeterministicGrader(),
+                correction=link.correction_attempt_id,
+            )
+            for task in current_review_tasks(session, attempt_ids=[amended.id]):
+                _decide(session, prior.assignment, task)
+            publish_attempt_results(
+                session, **teacher, assignment_id=prior.assignment_id, attempt_id=amended.id
+            )
+            session.flush()
+            if field:
+                result[field]["correction"] = "full"
+            else:
+                result["correction"] = "full"
+            assert tracking() == result
+    else:
+        assert body["items"][0]["item_id"] == str(delayed.id)
+        assert body["items"][0]["practice_rank"] == 1
+        assert result["target"]["item_id"] == str(next_item.id)
+        _grade(session, student, next_item.assignment, full=True)
+        restarted = tracking()
+        assert restarted["source"]["item_id"] == str(delayed.id)
+        assert restarted["new_question"]["item_id"] == str(next_item.id)
+        assert restarted["retest"] is None and restarted["retest_in_days"] == 14
+
+
+@pytest.mark.parametrize("duplicate", ["prompt", "question"])
+def test_follow_up_never_offers_duplicate_items_in_an_unopened_assignment(session, duplicate):
+    student, _, assignment, _, _ = published_assignment_for_student(session)
+    a, b, copy = _accepted_versions(session, assignment, 3, distinct=duplicate == "question")
+    if duplicate == "question":
+        copy.question = b.question
+        copy.version_number = b.version_number + 1
+        assert b.normalized_prompt_hash != copy.normalized_prompt_hash
+    else:
+        assert (
+            b.question_id != copy.question_id
+            and b.normalized_prompt_hash == copy.normalized_prompt_hash
+        )
+    _grade(session, student, _assign(session, assignment, a).assignment)
+    pending = _assign(session, assignment, b)
+    session.add(AssignmentItem(assignment=pending.assignment, question_version=copy, position=2))
+    assert _practice(session, student)["mastery"][0]["follow_up"]["target"] is None
+    _grade(session, student, pending.assignment, full=True)
+    assert _practice(session, student)["mastery"][0]["follow_up"]["new_question"] is None
+
+
+def test_follow_up_rejects_repeats_copies_preopened_work_and_other_scopes(session):
+    student, classroom, assignment, _, _ = published_assignment_for_student(session)
+    a, b, copy = _accepted_versions(session, assignment, 3)
+    assert copy.id != b.id and copy.normalized_prompt_hash == b.normalized_prompt_hash
+    start = utc_now() - timedelta(days=3)
+    source = _assign(session, assignment, a)
+    _dated_grade(session, student, source, start, full=False)
+    opened = _assign(session, assignment, b)
+    old = _dated_grade(session, student, opened, start + timedelta(hours=1), full=True)
+    old.started_at = start + timedelta(minutes=2)
+    _grade(session, student, _assign(session, assignment, a).assignment, full=True)
+    _grade(session, student, _assign(session, assignment, copy).assignment, full=True)
+    unrelated = _accepted_versions(session, assignment, 3, distinct=True)[-1]
+    _grade(session, student, _assign(session, assignment, unrelated).assignment, full=True)
+    other = Classroom(tenant=classroom.tenant, code="8B", name=classroom.name)
+    session.add(Enrollment(classroom=other, student=student))
+    session.add(ClassTeacher(classroom=other, teacher=assignment.created_by_user))
+    cross_class = _assign(session, assignment, b, classroom=other)
+    _grade(session, student, cross_class.assignment, full=True)
+    _assign(session, assignment, copy)
+    records = _practice(session, student)["mastery"]
+    assert len(records) == 3
+    (tracking,) = [row["follow_up"] for row in records if "follow_up" in row]
+    assert tracking["source"]["item_id"] == str(source.id)
+    assert tracking["new_question"] is None and tracking["target"] is None
 
 
 def test_objective_target_is_unique_scoped_and_lower_priority_than_repeat(session):

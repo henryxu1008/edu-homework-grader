@@ -4,7 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import StudentPractice from '../app/components/student/StudentPractice.vue'
-import type { KnowledgeMastery, PracticeItem } from '../app/lib/student-api'
+import type { KnowledgeMastery, PracticeFollowUp, PracticeItem } from '../app/lib/student-api'
 
 const item: PracticeItem = {
   assignment_id: 'source', item_id: 'q1', assignment_title: '加法', position: 2,
@@ -16,6 +16,20 @@ const record: KnowledgeMastery = {
   model_version: 'practice-mastery-v2', evidence_level: 'moderate',
   class_name: '甲班', subject: 'mathematics', knowledge_point: '加法', review_due: true,
   level: 'weak', mastery_percent: 36, attempt_count: 3, days_since_last: 2
+}
+
+const followUp: PracticeFollowUp = {
+  version: 'practice-follow-up-v1', source: item, correction: null, new_question: null,
+  retest: null, retest_in_days: null, target: null
+}
+
+const newQuestion = {
+  assignment_id: 'new/a', assignment_title: '小练习', item_id: 'new&b', position: 3, full_score: true
+}
+
+const retest = {
+  assignment_id: 'later', assignment_title: '两周后', item_id: 'later-1', position: 1,
+  full_score: false, interval_days: 16
 }
 
 async function practice(items: PracticeItem[], mastery: KnowledgeMastery[] = []) {
@@ -35,6 +49,99 @@ async function practice(items: PracticeItem[], mastery: KnowledgeMastery[] = [])
 
 describe('student practice', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  it('shows published follow-up without exposing a limited estimate and links exact items', async () => {
+    const { wrapper, request } = await practice([], [{
+      ...record, model_version: 'practice-mastery-v3', evidence_level: 'limited', review_in_days: 0,
+      follow_up: {
+        ...followUp, correction: 'full', new_question: newQuestion, retest,
+        target: { assignment_id: 'next/1', assignment_title: '周练', item_id: 'a?b', position: 5 }
+      }
+    }])
+    const row = wrapper.get('li')
+    expect(row.text()).toContain('暂不估算')
+    expect(row.text()).not.toMatch(/%|该复习了|已掌握|迁移|无提示|独立/)
+    expect(wrapper.get('details').text()).toContain('至少间隔 14 天')
+    expect(wrapper.get('details').text()).toContain('首次打开')
+    const history = row.get('[aria-label="错题跟进记录"]')
+    expect(history.text()).toContain('订正满分')
+    expect(history.text()).toContain('新题首次作答满分')
+    expect(history.text()).toContain('间隔 16 天复测，首次作答未满分')
+    expect(history.text()).toContain('回看复测题的反馈')
+    expect(history.text()).toContain('去做新题《周练》第 5 题')
+    expect(history.findAll('a').map(link => link.attributes('href'))).toEqual([
+      '/student/assignments/source?item=q1',
+      '/student/assignments/new%2Fa?item=new%26b',
+      '/student/assignments/later?item=later-1',
+      '/student/assignments/next%2F1?item=a%3Fb'
+    ])
+    expect(request).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('separates published corrections from new attempts and gives a next step after misses', async () => {
+    const { wrapper } = await practice([], [
+      { ...record, follow_up: followUp },
+      { ...record, follow_up: { ...followUp, correction: 'miss' } },
+      { ...record, follow_up: { ...followUp, correction: 'full', new_question: { ...newQuestion, full_score: false } } }
+    ])
+    const [source, correction, attempt] = wrapper.findAll('li')
+    expect(source.text()).toContain('暂无已公布的订正')
+    expect(source.text()).toContain('新题尚未验证')
+    expect(correction.text()).toContain('订正未满分')
+    expect(correction.text()).toContain('检查原题中出错的步骤')
+    expect(attempt.text()).toContain('新题首次作答未满分')
+    expect(attempt.text()).toContain('回看新题的反馈')
+    for (const row of [source, correction, attempt]) {
+      expect(row.text()).toContain('复测尚未验证')
+      expect(row.text()).not.toMatch(/已可复测|天后可复测|去做新题/)
+    }
+    wrapper.unmount()
+  })
+
+  it('keeps the first result distinct from the latest correction and links to current feedback', async () => {
+    const { wrapper } = await practice([], [
+      { ...record, follow_up: { ...followUp, new_question: newQuestion, retest: { ...retest, correction: 'full' } } },
+      { ...record, follow_up: { ...followUp, new_question: { ...newQuestion, full_score: false, correction: 'miss' } } }
+    ])
+    const [fixed, retry] = wrapper.findAll('.follow-up')
+    expect(fixed.text()).toContain('复测，首次作答未满分 · 最新订正满分')
+    expect(fixed.text()).toContain('可查看最近公布的反馈')
+    expect(fixed.text()).toContain('不同的新题')
+    expect(fixed.text()).not.toContain('找出错因')
+    expect(retry.text()).toContain('新题首次作答未满分 · 最新订正未满分')
+    expect(retry.text()).toContain('请先查看老师的反馈')
+    wrapper.unmount()
+  })
+
+  it('keeps a retest countdown separate from review alerts and published retests', async () => {
+    const previous = { ...followUp, new_question: newQuestion }
+    const { wrapper } = await practice([], [
+      { ...record, attempt_count: 2, follow_up: { ...previous, retest_in_days: 4 } },
+      { ...record, review_due: false, follow_up: { ...previous, retest_in_days: 0 } },
+      { ...record, follow_up: { ...previous, retest: { ...retest, full_score: true } } }
+    ])
+    const [soon, ready, published] = wrapper.findAll('li')
+    expect(soon.text()).toContain('4 天后可复测')
+    expect(soon.text()).toContain('请照常完成其他作业')
+    expect(soon.text()).not.toMatch(/%|该复习了|已可复测|去做新题/)
+    expect(ready.text()).toContain('已可复测')
+    expect(ready.text()).not.toMatch(/0 天后|该复习了|去做新题/)
+    expect(published.text()).toContain('间隔 16 天复测，首次作答满分')
+    expect(published.text()).not.toMatch(/复测尚未验证|可复测|找出错因|已掌握/)
+    wrapper.unmount()
+  })
+
+  it('hides missing and unsupported follow-up records without changing v2 and v3 estimates', async () => {
+    const { wrapper } = await practice([], [
+      { ...record, follow_up: null },
+      { ...record, model_version: 'practice-mastery-v3', follow_up: { ...followUp, version: 'future', target: newQuestion } }
+    ])
+    expect(wrapper.find('a').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('复测')
+    for (const row of wrapper.findAll('li')) expect(row.text()).toContain('36%')
+    wrapper.unmount()
+  })
 
   it('explains v3 corrections and shows a review interval only for supported estimates', async () => {
     const v3 = { ...record, model_version: 'practice-mastery-v3', correction_count: 1, review_in_days: 0 }
