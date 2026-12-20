@@ -329,6 +329,34 @@ def test_linked_counts_keep_their_referents_without_converters(monkeypatch, clai
     assert (point.semantic.status == "supported") == supported
 
 
+@pytest.mark.parametrize(
+    "asked,claim,supported",
+    [
+        ("gold", "3 gold medals", True),
+        ("silver", "2 silver medals", True),
+        ("gold", "three", True),
+        ("gold", "3 gold medals and 2 silver medals", True),
+        ("gold", "2 gold medals", False),
+        ("gold", "2 silver medals", False),
+        ("gold", "3 gold medals and 9 silver medals", False),
+        ("gold and silver", "3 gold medals", False),
+        ("gold and silver", "2 silver medals and 3 gold medals", True),
+    ],
+)
+def test_linked_counts_follow_the_question_scope(monkeypatch, asked, claim, supported):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "pint", None)
+    request, old = snapshot(
+        f"North won {claim}.",
+        "North is called the Falcons. The Falcons won 3 gold medals and 2 silver medals.",
+        rubric(("", "North is called the Falcons", "won medals")),
+        f"How many {asked} medals did North win?",
+    )
+    point = reconcile(request, old, facts(finding(1, [1, 2]))).points[0]
+    assert (point.semantic.status == "supported") == supported
+
+
 def test_source_bundles_bind_to_the_question_and_the_correct_point():
     from edu_grader.semantic_review import decode_findings, response_schema
 

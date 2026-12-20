@@ -72,7 +72,7 @@ def _polarity_conflict(source: str, fact: str, names: tuple[str, ...], prompt: s
     return bool(_NEGATION.search(source)) != bool(_NEGATION.search(fact))
 
 
-def _linked_count_conflict(source: str, fact: str) -> bool:
+def _linked_count_conflict(source: str, fact: str, prompt: str) -> bool:
     """Check simple counts when conversion is inconclusive, without assuming list order."""
 
     def counts(text: str) -> dict[tuple[str, ...], list[str]]:
@@ -97,6 +97,19 @@ def _linked_count_conflict(source: str, fact: str) -> bool:
         return False
     if any(expected[label] != actual[label] for label in expected.keys() & actual.keys()):
         return True
+    if len(expected) > 1:
+        # Only a distinguishing term can narrow the requested counts. In
+        # "gold medals" and "silver medals", "medals" alone selects neither.
+        terms = {label: set(_terms(" ".join(label))) for label in expected}
+        frequency = Counter(term for words in terms.values() for term in words)
+        asked = {term for term in _terms(_words(prompt)) if frequency[term] == 1}
+        requested = {label for label, words in terms.items() if words & asked}
+        if requested and actual.keys() <= expected.keys():
+            # All supplied counts were checked above, including extra details.
+            return not requested <= actual.keys()
+        if len(requested) == 1 and actual.keys() == {()}:
+            # A bare count can inherit a single explicit referent from the question.
+            return actual[()] != expected[next(iter(requested))]
     # Different wording does not establish different referents. A changed
     # inventory of numbers still requires a teacher to check the claim.
     return Counter(_numbers(source.split())) != Counter(_numbers(fact.split()))
@@ -128,7 +141,7 @@ class EvidencePath:
             return True
         # Optional converters may be unavailable. A changed count in a
         # linked action cannot then inherit support from a name definition.
-        if quantity == "unknown" and _linked_count_conflict(self.assertion, fact):
+        if quantity == "unknown" and _linked_count_conflict(self.assertion, fact, prompt):
             return True
         expected, actual = set(_content(self.assertion)), set(_content(fact))
         return any(
