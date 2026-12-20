@@ -108,10 +108,12 @@ _RELATIONS = [frozenset(pair) for pair in _DIRECTIONS] + [
         "most least",
     )
 ]
-_ATTRIBUTES = [
+_COLORS = frozenset(
+    "red orange yellow green blue purple pink white black grey gray brown silver gold".split()
+)
+_ATTRIBUTES = [_COLORS] + [
     frozenset(group.split())
     for group in (
-        "red orange yellow green blue purple pink white black grey gray brown silver gold",
         "monday tuesday wednesday thursday friday saturday sunday",
         "january february march april may june july august september october november december",
         "morning afternoon evening night noon midnight",

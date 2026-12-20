@@ -3,7 +3,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import TeacherReadingAssist from '../app/components/teacher/TeacherReadingAssist.vue'
-import type { ReadingAssistance, ReadingContext } from '../app/lib/teacher-api'
+import type { ReadingAssistance, ReadingContext, SemanticReadingPoint } from '../app/lib/teacher-api'
 
 const context: ReadingContext = {
   focus: 'detail', source: 'Lucy read a book.', anchor: 'read a book',
@@ -16,10 +16,23 @@ const analysis: ReadingAssistance = {
   points: [{ context, code: 'a', subject: 'Lucy', evidence: 'Lucy read a book.', reason: 'phrase', risks: [] }],
 }
 
+const passage = 'It began to rain. Lucy read a book.'
+const answer = 'She read <em>a book</em> because of the rain.'
+const point: SemanticReadingPoint = {
+  ...analysis.points[0], reason: 'semantic_support', risks: [],
+  semantic: {
+    status: 'supported',
+    checks: { actor: 'aligned', action: 'aligned', object: 'aligned', relation: 'aligned', quantity: 'irrelevant' },
+    source_quotes: ['It began to rain.', 'Lucy read a book.'], answer_quote: answer,
+    previous_risks: ['role', 'relation'],
+  },
+}
+const revision: ReadingAssistance = { ...analysis, schema_version: 'reading-evidence-v3', points: [point] }
+
 function subject() {
   const request = vi.fn().mockResolvedValueOnce({ csrf_token: 'token' })
   vi.stubGlobal('$fetch', request)
-  const wrapper = mount(TeacherReadingAssist, { props: { taskId: 'task/one', version: 3, disabled: false } })
+  const wrapper = mount(TeacherReadingAssist, { props: { taskId: 'task/one', version: 3, disabled: false, passage, answer } })
   return { request, wrapper }
 }
 
@@ -120,8 +133,141 @@ describe('teacher reading assistance', () => {
     wrapper.unmount()
   })
 
+  it('presents cross-sentence excerpts separately from original risks and does not expose raw markup', async () => {
+    const { request, wrapper } = subject()
+    request.mockResolvedValueOnce(revision)
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls[1][1].body).toEqual({ version: 3 })
+    expect(wrapper.text()).toContain('本地语义复核')
+    expect(wrapper.get('.previous').text()).toContain('动作角色、方向与因果')
+    expect(wrapper.get('.previous').text()).toContain('本轮未保留')
+    expect(wrapper.get('.excerpts').text()).toContain('完整作答')
+    expect(wrapper.get('.checks').text()).toContain('主体、动作、对象、事实关系')
+    expect(wrapper.get('.checks').text()).not.toContain('数量')
+    expect(wrapper.findAll('.excerpt').map(e => e.text())).toEqual([...point.semantic.source_quotes, answer])
+    expect(wrapper.find('em, .alert, input, textarea, select, button').exists()).toBe(false)
+    expect(wrapper.text()).not.toMatch(/分|建议|正确|一致|符合|[0-9] *\//)
+    expect(wrapper.text()).toContain('由您决定如何处理')
+    await wrapper.setProps({ answer: 'A different response.' })
+    expect(wrapper.text()).not.toContain('Lucy')
+    wrapper.unmount()
+  })
+
+  it('keeps outstanding warnings prominent even with semantic support', async () => {
+    const { request, wrapper } = subject()
+    request.mockResolvedValueOnce({ ...revision, points: [{
+      ...point, risks: ['role'], reason: 'needs_check', semantic: { ...point.semantic, answer_quote: 'She read' },
+    }] })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.previous').text()).toContain('动作角色、方向与因果')
+    expect(wrapper.get('.previous').text()).not.toContain('本轮未保留')
+    expect(wrapper.get('.excerpts').text()).toContain('作答摘录')
+    expect(wrapper.findAll('.excerpt').at(-1)?.text()).toBe('She read')
+    expect(wrapper.get('.alert').text()).toContain('当前提示')
+    expect(wrapper.get('.alert').text()).toContain('核对动作的发出者和承受者')
+    expect(wrapper.get('.alert').text()).not.toContain('因果')
+    wrapper.unmount()
+  })
+
+  it('does not reintroduce a cleared warning when only the syntax fields are incomplete', async () => {
+    const { request, wrapper } = subject()
+    request.mockResolvedValueOnce({ ...revision, points: [{
+      ...point, context: { ...context, subject: null, action: null },
+    }] })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.previous').text()).toContain('本轮未保留')
+    expect(wrapper.find('.alert').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('flags a new semantic conflict even if the initial check had no warnings', async () => {
+    const { request, wrapper } = subject()
+    request.mockResolvedValueOnce({ ...revision, points: [{
+      ...point, reason: 'needs_check', risks: ['context'],
+      semantic: {
+        ...point.semantic, status: 'contradicted', previous_risks: [],
+        checks: { ...point.semantic.checks, actor: 'unknown', relation: 'conflict' },
+      },
+    }] })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.previous').text()).toContain('无')
+    expect(wrapper.get('.alert').text()).toContain('新增提示')
+    expect(wrapper.get('.conflict').text()).toContain('事实关系')
+    expect(wrapper.get('.unknown').text()).toContain('主体')
+    expect(wrapper.get('.alert').text()).toContain('核对关系')
+    expect(wrapper.text()).not.toMatch(/分|正确|一致|符合|建议/)
+    wrapper.unmount()
+  })
+
+  it('does not manufacture a quote when evidence is unavailable', async () => {
+    const { request, wrapper } = subject()
+    request.mockResolvedValueOnce({ ...revision, points: [{
+      ...point, reason: 'needs_check', risks: ['insufficient'],
+      semantic: {
+        ...point.semantic, status: 'insufficient', previous_risks: [], source_quotes: [], answer_quote: null,
+        checks: { ...point.semantic.checks, actor: 'unknown' },
+      },
+    }] })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.excerpt').exists()).toBe(false)
+    expect(wrapper.get('.excerpts').text()).toContain('请查看全文')
+    expect(wrapper.get('.excerpts').text()).toContain('请查看完整作答')
+    expect(wrapper.get('.alert').text()).toContain('证据不足')
+    wrapper.unmount()
+  })
+
+  it('retains earlier warnings when a new unit conflict is found', async () => {
+    const { request, wrapper } = subject()
+    request.mockResolvedValueOnce({ ...revision, points: [{
+      ...point, reason: 'needs_check', risks: ['role', 'relation', 'quantity'],
+    }] })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('数量和单位')
+    expect(wrapper.text()).toContain('动作角色')
+    wrapper.unmount()
+  })
+
+  it.each([
+    { status: 'other' }, { status: 'contradicted' }, { status: 'insufficient' },
+    { checks: { actor: 'aligned' } }, { checks: { ...point.semantic.checks, relation: 'conflict' } },
+    { checks: { ...point.semantic.checks, actor: 'unknown' } },
+    { previous_risks: ['unknown'] }, { previous_risks: ['entity', 'entity'] },
+    { previous_risks: ['source'] }, { answer_quote: 'made up' }, { answer_quote: null },
+    { source_quotes: [] }, { source_quotes: ['It began to rain.'] },
+    { source_quotes: ['Lucy read a book.', 'It began to rain.'] },
+    { source_quotes: ['Lucy read a book.', 'read a book.'] }, { source_quotes: ['Unexpected text'] },
+    { suggested_score: 1 }, { confidence: 0.99 },
+  ])('rejects ungrounded or invalid semantic evidence %o', async changes => {
+    const { request, wrapper } = subject()
+    request.mockResolvedValueOnce({ ...revision, points: [{
+      ...point, semantic: { ...point.semantic, ...changes },
+    }] })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toContain('人工复核')
+    expect(wrapper.text()).not.toContain('Lucy')
+    wrapper.unmount()
+  })
+
   it.each([
     { schema_version: 'reading-evidence-v1' },
+    { schema_version: 'reading-evidence-v3' },
+    { points: [point] },
+    { ...revision, points: [point, point] },
+    { ...revision, points: [{ ...point, reason: 'needs_check', risks: ['quantity'] }] },
+    { ...revision, points: [{
+      ...point, reason: 'needs_check', risks: ['quantity', 'role'],
+      semantic: { ...point.semantic, previous_risks: ['quantity'] },
+    }] },
+    { ...revision, points: [{ ...point, context: { ...context, source: 'A made-up passage.' } }] },
+    { ...revision, points: [{ ...point, risks: ['role'] }] },
     { points: [{ ...analysis.points[0], context: null }] },
     { points: [{ ...analysis.points[0], context: { ...context, focus: 'other' } }] },
     { points: [{ ...analysis.points[0], context: { ...context, action: undefined } }] },

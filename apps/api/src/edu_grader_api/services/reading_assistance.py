@@ -1,14 +1,14 @@
 """Read-only teacher evidence. An empty risk list does not imply a correct answer."""
 
 import re
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from sqlalchemy import exists, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import ExternalContentReference, ReviewTask, ReviewTaskStatus, VersionStatus, utc_now
-from .grader import HttpGraderClient, reading_assistance_payload
+from .grader import HttpGraderClient, _text_answer, reading_assistance_payload
 
 
 def is_open_reading_task(task: ReviewTask) -> bool:
@@ -89,6 +89,11 @@ class _Span(BaseModel):
             raise ValueError("Empty reading span")
         return text
 
+    def quote(self, text: str) -> str:
+        if self.end - self.start > 600:
+            raise ValueError("Excessive quotation")
+        return self.extract(text, self)
+
 
 class ReadingContext[T](BaseModel):
     """The processor supplies offsets. Only the Core API can supply the excerpts."""
@@ -106,32 +111,71 @@ class ReadingContext[T](BaseModel):
     cause: T | None
 
 
-class _Point(BaseModel):
+_Risk = Literal[
+    "entity",
+    "relation",
+    "quantity",
+    "negation",
+    "ownership",
+    "uncertain",
+    "insufficient",
+    "source",
+    "context",
+    "role",
+]
+_Reason = Literal[
+    "phrase",
+    "alternative",
+    "supported_paraphrase",
+    "cause_phrase",
+    "supported_entailment",
+    "needs_check",
+]
+_SemanticReason = Literal["semantic_support", "needs_check"]
+_Check = Literal["aligned", "conflict", "unknown", "irrelevant"]
+
+
+class SemanticChecks(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    actor: _Check
+    action: _Check
+    object: _Check
+    relation: _Check
+    quantity: _Check
+
+
+class SemanticEvidence[T](BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    status: Literal["supported", "contradicted", "insufficient"]
+    checks: SemanticChecks
+    source_quotes: list[T] = Field(max_length=3)
+    answer_quote: T | None
+    previous_risks: list[_Risk] = Field(max_length=10)
+
+    @model_validator(mode="after")
+    def check_support(self) -> Self:
+        if len(self.previous_risks) != len(set(self.previous_risks)):
+            raise ValueError("Duplicate prior risk")
+        if self.status != "insufficient" and (not self.source_quotes or self.answer_quote is None):
+            raise ValueError("Missing semantic evidence")
+        checks = set(self.checks.model_dump().values())
+        if self.status == "supported" and (
+            "aligned" not in checks or checks.intersection({"unknown", "conflict"})
+        ):
+            raise ValueError("Unsupported alignment")
+        if self.status == "contradicted" and "conflict" not in checks:
+            raise ValueError("Missing conflict")
+        return self
+
+
+class _Point[R](BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     code: str = Field(min_length=1, max_length=40)
-    reason: Literal[
-        "phrase",
-        "alternative",
-        "supported_paraphrase",
-        "cause_phrase",
-        "supported_entailment",
-        "needs_check",
-    ]
-    risks: list[
-        Literal[
-            "entity",
-            "relation",
-            "quantity",
-            "negation",
-            "ownership",
-            "uncertain",
-            "insufficient",
-            "source",
-            "context",
-            "role",
-        ]
-    ] = Field(max_length=10)
+    reason: R
+    risks: list[_Risk] = Field(max_length=10)
 
     @model_validator(mode="after")
     def check_risks(self) -> Self:
@@ -142,7 +186,7 @@ class _Point(BaseModel):
         return self
 
 
-class _ProcessorPoint(_Point):
+class _ProcessorReadingPoint[R](_Point[R]):
     context: ReadingContext[_Span]
 
     def excerpts(self, material: str, phrase: str) -> ReadingContext[str]:
@@ -180,24 +224,103 @@ class _ProcessorPoint(_Point):
         )
 
 
-class _Evidence[T](BaseModel):
+_ProcessorPoint = _ProcessorReadingPoint[_Reason]
+
+
+class _SemanticProcessorPoint(_ProcessorReadingPoint[_SemanticReason]):
+    semantic: SemanticEvidence[_Span]
+
+    @model_validator(mode="after")
+    def check_revision(self) -> Self:
+        previous, current = set(self.semantic.previous_risks), set(self.risks)
+        unlocated = self.context.source is None
+        if ("source" in previous) != unlocated or (unlocated and not previous <= current):
+            raise ValueError("Inconsistent source risks")
+        if self.semantic.status == "supported":
+            # Converted quantities can expose a conflict absent from v2. Such a
+            # warning can only add protection. It cannot replace any prior risk.
+            if not current <= previous and current != previous | {"quantity"}:
+                raise ValueError("Unexpected new risks")
+        else:
+            required = "context" if self.semantic.status == "contradicted" else "insufficient"
+            if not previous <= current or required not in current:
+                raise ValueError("Missing review risks")
+
+        quotes = self.semantic.source_quotes
+        if any(a.end > b.start for a, b in zip(quotes, quotes[1:])):
+            raise ValueError("Unordered or overlapping quotations")
+        anchor = self.context.anchor
+        if (
+            anchor
+            and self.semantic.status != "insufficient"
+            and not any(q.start <= anchor.start and q.end >= anchor.end for q in quotes)
+        ):
+            raise ValueError("Quotations do not cover the evidence")
+        return self
+
+    def quotations(self, material: str, answer: str) -> SemanticEvidence[str]:
+        # Unlike the single source sentence, quotes may establish a relation
+        # across several sentences. All offsets are checked against snapshots.
+        semantic = self.semantic
+        return SemanticEvidence[str](
+            status=semantic.status,
+            checks=semantic.checks,
+            source_quotes=[q.quote(material) for q in semantic.source_quotes],
+            answer_quote=semantic.answer_quote.quote(answer) if semantic.answer_quote else None,
+            previous_risks=semantic.previous_risks,
+        )
+
+
+_V2 = Literal["reading-evidence-v2"]
+_V3 = Literal["reading-evidence-v3"]
+
+
+class _Evidence[V, T](BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    schema_version: Literal["reading-evidence-v2"]
+    schema_version: V
     model: Literal["cross-encoder/nli-deberta-v3-small"]
     requires_review: bool
     points: list[T] = Field(min_length=1, max_length=2)
 
 
-class ReadingPointEvidence(_Point):
+# Discriminate the entire envelope so a mixed set of v2/v3 points is invalid.
+_PROCESSOR = TypeAdapter(
+    Annotated[
+        _Evidence[_V2, _ProcessorPoint] | _Evidence[_V3, _SemanticProcessorPoint],
+        Field(discriminator="schema_version"),
+    ]
+)
+
+
+class _TeacherPoint[R](_Point[R]):
     subject: str
     evidence: str
     context: ReadingContext[str]
 
 
-class ReadingAssistance(_Evidence[ReadingPointEvidence]):
+class ReadingPointEvidence(_TeacherPoint[_Reason]):
+    pass
+
+
+class SemanticReadingPointEvidence(_TeacherPoint[_SemanticReason]):
+    semantic: SemanticEvidence[str]
+
+
+class ReadingAssistance(_Evidence[_V2, ReadingPointEvidence]):
     task_id: str
     version: int
+
+
+class SemanticReadingAssistance(_Evidence[_V3, SemanticReadingPointEvidence]):
+    task_id: str
+    version: int
+
+
+ReadingResponse = Annotated[
+    ReadingAssistance | SemanticReadingAssistance,
+    Field(discriminator="schema_version"),
+]
 
 
 def reading_assistance(
@@ -209,8 +332,8 @@ def reading_assistance(
     answer: dict,
     prompt: str,
     reading_material: str,
-) -> ReadingAssistance:
-    result = _Evidence[_ProcessorPoint].model_validate(
+) -> ReadingResponse:
+    result = _PROCESSOR.validate_python(
         grader.reading_assistance(rule, answer, prompt=prompt, reading_material=reading_material)
     )
     by_code = {p.code: p for p in result.points}
@@ -221,16 +344,24 @@ def reading_assistance(
         # Bind each signal exactly once. Never display processor-provided evidence text.
         point = by_code.pop(source["id"].strip())
         evidence = source["evidence_phrases"][0]
-        points.append(
-            ReadingPointEvidence(
-                **point.model_dump(exclude={"context"}),
-                subject=source["subject"],
-                evidence=evidence,
-                context=point.excerpts(reading_material, evidence),
-            )
-        )
+        item = {
+            "code": point.code,
+            "reason": point.reason,
+            "risks": point.risks,
+            "subject": source["subject"],
+            "evidence": evidence,
+            "context": point.excerpts(reading_material, evidence),
+        }
+        if isinstance(point, _SemanticProcessorPoint):
+            item["semantic"] = point.quotations(reading_material, _text_answer(answer))
+        points.append(item)
     if by_code:
         raise ValueError("Unknown evidence point")
-    return ReadingAssistance(
+    response = (
+        SemanticReadingAssistance
+        if result.schema_version == "reading-evidence-v3"
+        else ReadingAssistance
+    )
+    return response(
         **result.model_dump(exclude={"points"}), points=points, task_id=task_id, version=version
     )

@@ -67,14 +67,32 @@ export interface ReadingAssistancePoint {
   risks: string[]
 }
 
-export interface ReadingAssistance {
-  schema_version: 'reading-evidence-v2'
+export type ReadingRisk = 'source' | 'context' | 'role' | 'entity' | 'relation' | 'quantity'
+  | 'negation' | 'ownership' | 'uncertain' | 'insufficient'
+
+export interface ReadingSemanticEvidence {
+  status: 'supported' | 'contradicted' | 'insufficient'
+  checks: Record<'actor' | 'action' | 'object' | 'relation' | 'quantity', 'aligned' | 'conflict' | 'unknown' | 'irrelevant'>
+  source_quotes: string[]
+  answer_quote: string | null
+  previous_risks: ReadingRisk[]
+}
+
+export interface SemanticReadingPoint extends ReadingAssistancePoint {
+  reason: 'semantic_support' | 'needs_check'
+  risks: ReadingRisk[]
+  semantic: ReadingSemanticEvidence
+}
+
+export type ReadingAssistance = {
   task_id: string
   version: number
   model: 'cross-encoder/nli-deberta-v3-small'
   requires_review: true
-  points: ReadingAssistancePoint[]
-}
+} & (
+  | { schema_version: 'reading-evidence-v2'; points: ReadingAssistancePoint[] }
+  | { schema_version: 'reading-evidence-v3'; points: SemanticReadingPoint[] }
+)
 
 export interface TeacherReviewTaskDetail {
   reading_assist_available?: boolean

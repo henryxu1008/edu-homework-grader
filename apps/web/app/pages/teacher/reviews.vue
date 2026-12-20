@@ -62,6 +62,7 @@
         v-if="activeTask.question_type === 'E4' && activeTask.id === detail.id && detail.status === 'open' && detail.reading_assist_available === true"
         :key="`${detail.id}:${detail.version}`"
         :task-id="detail.id" :version="detail.version" :disabled="saving || loading"
+        :passage="detail.reading_material" :answer="typeof detail.answer?.text === 'string' ? detail.answer.text : null"
       />
       <details><summary>查看评分规则、证据与复核记录</summary>
         <h3>规则快照</h3><pre>{{ pretty(detail.rule_snapshot) }}</pre>

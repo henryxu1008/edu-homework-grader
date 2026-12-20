@@ -1,5 +1,6 @@
 """Teacher-only E4 assistance is transient and cannot mutate grading state."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 from unittest.mock import Mock
@@ -8,6 +9,9 @@ import httpx
 import pytest
 from sqlalchemy import func, select
 
+from edu_grader.contextual_reading import JointEvidence
+from edu_grader.reading_assistance import AssistanceRequest
+from edu_grader.semantic_review import Findings, content_for, reconcile
 from edu_grader_api.models import (
     AuditLog,
     ExternalContentReference,
@@ -635,3 +639,277 @@ def test_context_cannot_quote_multiple_sentences_or_excessive_text(tail):
     point = reading_assistance._ProcessorPoint.model_validate(MATCH | {"context": context})
     with pytest.raises(ValueError):
         point.excerpts(material, "red umbrella")
+
+
+# Only offsets cross the processor boundary. This example intentionally sends
+# the points out of order, and cites both sentences for the second point.
+ALIGNED = {
+    "actor": "aligned",
+    "action": "aligned",
+    "object": "aligned",
+    "relation": "irrelevant",
+    "quantity": "irrelevant",
+}
+FIRST = "Mia packed a crimson parasol."
+SECOND = "Noah packed a green umbrella."
+SUPPORTED = MATCH | {
+    "reason": "semantic_support",
+    "semantic": {
+        "status": "supported",
+        "checks": ALIGNED,
+        "source_quotes": [_span(RED)],
+        "answer_quote": {"start": 0, "end": len(FIRST)},
+        "previous_risks": ["entity", "insufficient"],
+    },
+}
+CONTRADICTED = CHECK | {
+    "risks": ["entity", "context"],
+    "semantic": {
+        "status": "contradicted",
+        "checks": ALIGNED | {"object": "conflict"},
+        "source_quotes": [_span(RED), _span(BLUE)],
+        "answer_quote": {"start": len(FIRST) + 1, "end": len(ANSWER["text"])},
+        "previous_risks": ["entity"],
+    },
+}
+INSUFFICIENT = CHECK | {
+    "risks": ["entity", "insufficient"],
+    "semantic": {
+        "status": "insufficient",
+        "checks": ALIGNED | {"object": "unknown"},
+        "source_quotes": [],
+        "answer_quote": None,
+        "previous_risks": ["entity"],
+    },
+}
+V3 = EVIDENCE | {
+    "schema_version": "reading-evidence-v3",
+    "points": [CONTRADICTED, SUPPORTED],
+}
+
+
+def _v3_result(data, *, material=MATERIAL, answer=ANSWER):
+    grader = Mock()
+    grader.reading_assistance.return_value = data
+    return reading_assistance.reading_assistance(
+        grader,
+        task_id="task",
+        version=1,
+        rule=RULE,
+        answer=answer,
+        prompt=PROMPT,
+        reading_material=material,
+    )
+
+
+def test_core_validates_the_actual_grader_reconciliation_contract():
+    request = AssistanceRequest.model_validate(PAYLOAD)
+    flagged = MATCH | {"reason": "needs_check", "risks": ["insufficient"]}
+    baseline = JointEvidence.model_validate(EVIDENCE | {"points": [flagged, CHECK]})
+    payload = json.loads(content_for(request, baseline))
+    first, second = [p["anchor_line"] for p in payload["points"]]
+    findings = Findings.model_validate(
+        {
+            "points": [
+                {"point": 1, "source_ids": [first], "checks": ALIGNED},
+                {
+                    "point": 2,
+                    "source_ids": [second, first],
+                    "checks": ALIGNED | {"object": "conflict"},
+                },
+            ]
+        }
+    )
+    result = reconcile(request, baseline, findings)
+    first_point, second_point = _v3_result(result.model_dump(mode="json")).points
+    assert first_point.semantic.previous_risks == ["insufficient"] and first_point.risks == []
+    assert second_point.semantic.status == "contradicted" and "context" in second_point.risks
+    assert first_point.semantic.answer_quote == FIRST.removesuffix(".")
+    assert second_point.semantic.answer_quote == SECOND.removesuffix(".")
+    assert len(second_point.semantic.source_quotes) == 2
+    assert all(q in MATERIAL for q in second_point.semantic.source_quotes)
+    assert "blue umbrella" in second_point.semantic.source_quotes[1]
+
+
+def test_v3_reconstructs_both_sides_from_snapshots_and_preserves_teacher_decision(
+    client, session, task, upstream
+):
+    task.attempt_answer.answer_json = ANSWER | {"text": "Later edit"}
+    session.commit()
+    before = _detail(client, task)
+    upstream.return_value = httpx.Response(200, request=upstream.return_value.request, json=V3)
+    response = _assist(client, task)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "private, no-store"
+    assert upstream.call_args.kwargs["json"] == PAYLOAD
+    assert response.json() == V3 | {
+        "task_id": str(task.id),
+        "version": 0,
+        "points": [
+            SUPPORTED
+            | {
+                "subject": "Mia",
+                "evidence": "red umbrella",
+                "context": RED_TEXT,
+                "semantic": SUPPORTED["semantic"]
+                | {
+                    "source_quotes": [RED],
+                    "answer_quote": FIRST,
+                },
+            },
+            CONTRADICTED
+            | {
+                "subject": "Noah",
+                "evidence": "blue umbrella",
+                "context": BLUE_TEXT,
+                "semantic": CONTRADICTED["semantic"]
+                | {
+                    "source_quotes": [RED, BLUE],
+                    "answer_quote": SECOND,
+                },
+            },
+        ],
+    }
+    assert _detail(client, task) == before
+    assert session.scalar(select(ReviewDecision)) is None
+
+
+def test_v3_can_retain_risks_on_supported_and_abstain_without_quotations(client, task, upstream):
+    partial = SUPPORTED | {"reason": "needs_check", "risks": ["entity"]}
+    upstream.return_value = httpx.Response(
+        200, request=upstream.return_value.request, json=V3 | {"points": [partial, INSUFFICIENT]}
+    )
+    result = _assist(client, task)
+    assert result.status_code == 200
+    first, second = result.json()["points"]
+    assert first["risks"] == ["entity"] and first["semantic"]["status"] == "supported"
+    assert second["semantic"] == INSUFFICIENT["semantic"]
+    assert second["risks"] == ["entity", "insufficient"]
+
+
+def test_v3_off_contract_responses_are_not_disclosed(client, task, upstream):
+    point = SUPPORTED | {"semantic": SUPPORTED["semantic"] | {"answer_quote": "private value"}}
+    upstream.return_value = httpx.Response(
+        200, request=upstream.return_value.request, json=V3 | {"points": [point, CONTRADICTED]}
+    )
+    response = _assist(client, task)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "reading assistance unavailable"}
+    assert _detail(client, task)["status"] == "open"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"schema_version": SCHEMA},
+        {"requires_review": False},
+        {"confidence": 0.999},
+        {"points": [MATCH, CONTRADICTED]},
+        {"points": [SUPPORTED, SUPPORTED]},
+        {"points": [SUPPORTED | {"reason": "phrase"}, CONTRADICTED]},
+        {"points": [SUPPORTED | {"reason": "needs_check"}, CONTRADICTED]},
+        {"points": [SUPPORTED | {"reason": "needs_check", "risks": ["negation"]}, CONTRADICTED]},
+        {"points": [SUPPORTED, CONTRADICTED | {"risks": ["entity"]}]},
+        {"points": [SUPPORTED, CONTRADICTED | {"risks": ["context"]}]},
+        {"points": [SUPPORTED, INSUFFICIENT | {"risks": ["entity"]}]},
+        {"points": [SUPPORTED, INSUFFICIENT | {"risks": ["insufficient"]}]},
+        {"points": [SUPPORTED, INSUFFICIENT | {"reason": "semantic_support", "risks": []}]},
+        {
+            "points": [
+                SUPPORTED,
+                CONTRADICTED | {"semantic": CONTRADICTED["semantic"] | {"checks": ALIGNED}},
+            ]
+        },
+    ],
+)
+def test_v3_rejects_version_or_risk_inconsistencies(changes):
+    with pytest.raises(ValueError):
+        _v3_result(V3 | changes)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"score": 1},
+        {"confidence": 0.97},
+        {"status": "correct"},
+        {"checks": dict.fromkeys(ALIGNED, "irrelevant")},
+        {"checks": ALIGNED | {"object": "unknown"}},
+        {"checks": ALIGNED | {"actor": "conflict"}},
+        {"checks": ALIGNED | {"confidence": 1}},
+        {"checks": ALIGNED | {"relation": "true"}},
+        {"checks": {key: v for key, v in ALIGNED.items() if key != "relation"}},
+        {"previous_risks": ["source"]},
+        {"previous_risks": ["role", "role"]},
+        {"previous_risks": ["custom"]},
+        {"source_quotes": []},
+        {"source_quotes": [RED]},
+        {"source_quotes": [_span(BLUE)]},
+        {"source_quotes": [_span("RED"), _span("umbrella")]},
+        {"source_quotes": [_span(RED), _span("packed")]},
+        {"source_quotes": [_span(BLUE), _span(RED)]},
+        {"source_quotes": [_span(RED), _span(RED)]},
+        {"source_quotes": [_span("Mia"), _span("packed"), _span("RED  umbrella"), _span(BLUE)]},
+        {"source_quotes": [_span(RED), {"start": len(MATERIAL), "end": len(MATERIAL) + 1}]},
+        {"source_quotes": [_span(RED), _span("\r\n")]},
+        {"source_quotes": [_span(RED), _span("Noa")]},
+        {"source_quotes": [_span(RED) | {"text": "private"}]},
+        {"source_quotes": [_span(RED) | {"start": True}]},
+        {"answer_quote": None},
+        {"answer_quote": FIRST},
+        {"answer_quote": {"start": 1, "end": 3}},
+        {"answer_quote": {"start": 3, "end": 4}},
+        {"answer_quote": {"start": 3, "end": 3}},
+        {"answer_quote": {"start": 0, "end": len(ANSWER["text"]) + 1}},
+        {"answer_quote": {"start": 0, "end": len(FIRST), "score": 1}},
+    ],
+)
+def test_v3_rejects_forged_or_unbound_evidence(changes):
+    point = SUPPORTED | {"semantic": SUPPORTED["semantic"] | changes}
+    with pytest.raises(ValueError):
+        _v3_result(V3 | {"points": [point, CONTRADICTED]})
+
+
+def test_v3_can_only_add_a_quantity_conflict_if_all_existing_warnings_remain():
+    point = SUPPORTED | {"reason": "needs_check", "risks": ["entity", "insufficient", "quantity"]}
+    result = _v3_result(V3 | {"points": [point, CONTRADICTED]})
+    assert result.points[0].risks == point["risks"]
+    for invalid in (["entity", "quantity"], ["entity", "insufficient", "relation"]):
+        with pytest.raises(ValueError):
+            _v3_result(V3 | {"points": [point | {"risks": invalid}, CONTRADICTED]})
+
+
+def test_v3_never_downgrades_risks_for_an_unlocated_anchor():
+    point = SUPPORTED | {
+        "context": EMPTY_CONTEXT,
+        "risks": ["source", "entity"],
+        "reason": "needs_check",
+        "semantic": SUPPORTED["semantic"] | {"previous_risks": ["source", "entity"]},
+    }
+    result = _v3_result(V3 | {"points": [point, CONTRADICTED]})
+    assert result.points[0].risks == ["source", "entity"]
+    for risks in (["source"], ["entity"]):
+        with pytest.raises(ValueError):
+            _v3_result(V3 | {"points": [point | {"risks": risks}, CONTRADICTED]})
+
+
+@pytest.mark.parametrize("field", ["answer_quote", "source_quotes"])
+def test_v3_bounds_semantic_quotations_by_unicode_code_points(field):
+    def run(length):
+        text = "\U0001f327" * length
+        quote = {"start": 0, "end": length}
+        if field == "answer_quote":
+            changes = {"answer_quote": quote}
+            kwargs = {"answer": ANSWER | {"text": text}}
+        else:
+            start = len(MATERIAL)
+            changes = {"source_quotes": [_span(RED), {"start": start, "end": start + length}]}
+            kwargs = {"material": MATERIAL + text}
+        point = SUPPORTED | {"semantic": SUPPORTED["semantic"] | changes}
+        return _v3_result(V3 | {"points": [point, INSUFFICIENT]}, **kwargs)
+
+    semantic = run(600).points[0].semantic
+    quote = semantic.answer_quote if field == "answer_quote" else semantic.source_quotes[-1]
+    assert quote == "\U0001f327" * 600
+    with pytest.raises(ValueError):
+        run(601)

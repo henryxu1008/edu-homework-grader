@@ -37,6 +37,7 @@ from .models import GradingResult
 from .nli_model import LocalClassifier
 from .reading_assistance import AssistanceRequest
 from .contextual_reading import ContextParser, JointEvidence, joint_review
+from .semantic_review import LocalReviewer, ReviewedEvidence, assisted_review
 
 
 def _embedding_dependency_version() -> dict[str, str]:
@@ -81,6 +82,7 @@ async def lifespan(application: FastAPI):
     application.state.reading_nli = None
     application.state.reading_parser = None
     application.state.reading_lock = Lock()
+    application.state.reading_reviewer = None
     if directory := os.environ.get("READING_NLI_MODEL_DIRECTORY"):
         try:
             application.state.reading_nli = LocalClassifier(Path(directory), "deberta")
@@ -88,7 +90,14 @@ async def lifespan(application: FastAPI):
         except Exception:
             # A broken optional snapshot must not block normal grading.
             application.state.reading_nli = None
+    if application.state.reading_parser and (port := os.getenv("READING_REVIEW_LOCAL_PORT")):
+        try:
+            application.state.reading_reviewer = LocalReviewer(int(port))
+        except ValueError:
+            # Misconfiguration must never change the review destination.
+            application.state.reading_reviewer = None
     yield
+    application.state.reading_reviewer = None
     application.state.reading_nli = None
     application.state.reading_parser = None
 
@@ -195,7 +204,9 @@ def english_grade(request: EnglishGradeRequest) -> GradingResult:
 
 
 @app.post("/v1/assist/reading", tags=["internal"])
-def reading_assistance(request: AssistanceRequest, response: Response) -> JointEvidence:
+def reading_assistance(
+    request: AssistanceRequest, response: Response
+) -> JointEvidence | ReviewedEvidence:
     response.headers["Cache-Control"] = "private, no-store"
     try:
         assert_deidentified_payload(request.model_dump())
@@ -214,7 +225,10 @@ def reading_assistance(request: AssistanceRequest, response: Response) -> JointE
     ):
         raise HTTPException(503, "reading assistance is unavailable")
     try:
-        return joint_review(request, app.state.semantic_similarity, model, app.state.reading_parser)
+        baseline = joint_review(
+            request, app.state.semantic_similarity, model, app.state.reading_parser
+        )
+        return assisted_review(request, baseline, app.state.reading_reviewer)
     except Exception:
         raise HTTPException(503, "reading assistance is unavailable") from None
     finally:
