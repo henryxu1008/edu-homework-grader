@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from .contextual_reading import JointPoint, TextRange
 from .reading import _NEGATION, _clauses, _content, _owned_fact, _words
-from .reading_assistance import AssistanceRequest, Risk, _ATTRIBUTES, _RELATIONS
+from .reading_assistance import AssistanceRequest, Risk, _ATTRIBUTES, _RELATIONS, _terms
 from .reading_nli import _DENIAL
 from .reading_quantities import compare_quantities
 
@@ -101,6 +101,48 @@ def _polarity_locked(reference: str, claim: str, checks: Checks) -> bool:
     return bool(_NEGATION.search(claim) or _NEGATION.search(reference))
 
 
+def _negative_detail(prompt: str, source: str, expected: str, answer: str, checks: Checks) -> bool:
+    """A short noun anchor can be the object of an explicitly negative question."""
+    if (
+        checks.action != "aligned"
+        or checks.object != "aligned"
+        or not prompt.startswith(("which ", "who ", "what "))
+        or _NEGATION.search(expected)
+        or _DENIAL.search(answer)
+        or any(len(_NEGATION.findall(t)) != 1 for t in (prompt, answer, source))
+    ):
+        return False
+    # Require the same negated predicate in all three texts and a direct link
+    # to the expected object in the source. Never drop polarity in isolation.
+    match = re.search(r"\b(?:no|not) (\w+)\b", prompt)
+    if not match:
+        return False
+    predicate = match[1]
+    anchored = f"not {predicate} {expected}"
+    if f" {anchored} " not in f" {source} ":
+        return False
+    if f" {anchored} " in f" {answer} ":
+        return True
+    frame = prompt[: match.end()].split()[-3:]
+    before, marker, _ = (answer + " ").partition(" " + " ".join(frame) + " ")
+    detail = set(_content(expected))
+    return bool(marker and detail and detail <= set(_content(before)))
+
+
+def _unsupported_restatement(prompt: str, claim: str, phrases: list[str], source: str) -> bool:
+    """Keep a prior warning for an echo with no independent detail from the anchor."""
+    question = _terms(prompt)
+    words = _terms(claim)
+    fresh = set(words) - set(question)
+    anchor = {w for phrase in [source, *phrases] for w in _terms(phrase)}
+    if fresh & anchor:
+        return False
+    # A completely reworded answer can be valid. Only lock this warning for
+    # a repeated sequence of question terms or a claim with no novel content.
+    pairs = set(zip(question, question[1:]))
+    return not fresh or bool(pairs.intersection(zip(words, words[1:])))
+
+
 def _reversed(reference: str, claim: str) -> bool:
     """A pure permutation, or a direction change with both arguments unchanged."""
     left, right = _content(reference), _content(claim)
@@ -132,8 +174,17 @@ def remaining_risks(
         return old.risks
     reference = request.rule.scoring_points[index].evidence_phrases[0]
     expected = _words(reference)
+    prompt = _words(request.prompt)
+    span = old.context.source
+    source = _words(request.reading_material[span.start : span.end]) if span else ""
+    if ("insufficient" in old.risks or "ownership" in old.risks) and _unsupported_restatement(
+        prompt, actual, request.rule.scoring_points[index].phrases, source
+    ):
+        return old.risks
     locked: set[Risk] = {"source"}
-    if _polarity_locked(expected, actual, checks):
+    if _polarity_locked(expected, actual, checks) and not _negative_detail(
+        prompt, source, expected, actual, checks
+    ):
         locked.add("negation")
     actual_words, expected_words = set(actual.split()), set(expected.split())
     if any(
@@ -146,6 +197,7 @@ def remaining_risks(
     if (
         "?" in request.text
         or "？" in request.text
+        or len(_NEGATION.findall(actual)) > 1
         or re.search(r"\b(?:maybe|perhaps|possibly|allegedly|supposedly)\b", actual)
     ):
         locked.add("uncertain")
@@ -167,8 +219,11 @@ def remaining_risks(
         locked.add("quantity")
 
     def relevant(risk: Risk) -> bool:
-        if risk == "quantity" and quantity == "absent" and "once" in actual_words | expected_words:
-            return checks.relation == "aligned"
+        if risk == "quantity" and quantity == "absent":
+            if "once" in actual_words | expected_words:
+                return checks.relation == "aligned"
+            if "one" in actual_words | expected_words:
+                return checks.object == "aligned"
         if risk == "ownership":
             return checks.actor == "aligned" or (
                 _words(request.rule.scoring_points[index].subject)

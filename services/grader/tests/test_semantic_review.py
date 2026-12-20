@@ -564,3 +564,59 @@ def test_subject_labels_do_not_mask_relationship_reversals(phrase, answer):
     result = reconcile(request, old, facts(finding(), finding(2)))
     assert "relation" in result.points[0].risks
     assert not result.points[1].risks
+
+
+@pytest.mark.parametrize(
+    "answer, protected",
+    [
+        ("The coach did not call the captain.", False),
+        ("The captain was the one that got no call from the coach.", False),
+        ("The captain did not call the coach.", True),
+        ("The captain made no call to the coach.", True),
+        ("The coach did not call the captain and never tried.", True),
+    ],
+)
+def test_a_negative_question_can_require_a_negative_answer(answer, protected):
+    request, old = snapshot(
+        answer,
+        "The coach did not call the captain.",
+        rubric(("", "the captain", "team captain")),
+        "Which player got no call from the coach?",
+    )
+    assert "negation" in old.points[0].risks
+    point = reconcile(request, old, facts(finding())).points[0]
+    assert bool(point.risks) == protected
+    assert (
+        "negation" in reconcile(request, old, facts(finding(action="irrelevant"))).points[0].risks
+    )
+
+
+@pytest.mark.parametrize(
+    "answer, protected",
+    [
+        ("It was something that caused the lights to go out.", True),
+        ("It was a power cut that caused the lights to go out.", False),
+        ("An interrupted electricity supply.", False),
+    ],
+)
+def test_a_repeated_question_needs_independent_detail_for_an_insufficient_point(answer, protected):
+    request, old = snapshot(
+        answer,
+        "A power cut stopped the lights.",
+        rubric(("", "A power cut", "a power outage")),
+        "What caused the lights to go out?",
+    )
+    old.points[0].risks = ["insufficient"]
+    result = reconcile(request, old, facts(finding())).points[0]
+    assert bool(result.risks) == protected
+
+
+def test_multiple_denials_remain_flagged_even_when_v2_only_reports_uncertainty():
+    request, old = snapshot(
+        "The coach did not call the captain or never tried.",
+        "The coach did not call the captain.",
+        rubric(("", "the captain", "team captain")),
+        "Which player got no call from the coach?",
+    )
+    assert old.points[0].risks == ["uncertain"]
+    assert reconcile(request, old, facts(finding())).points[0].risks == ["uncertain"]

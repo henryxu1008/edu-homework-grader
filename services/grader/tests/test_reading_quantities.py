@@ -18,6 +18,9 @@ def test_conjunctions_and_non_numeric_text_need_no_optional_dependencies(monkeyp
         "Once she'd sanded it",
         "once she’d sanded it",
         "The second runner finished",
+        "The painter kept the violet brush and returned the yellow one.",
+        "The red one was chosen.",
+        "The one that fell off the shelf",
     ):
         assert quantities.compare_quantities(phrase, "When she arrived") == "absent"
 
@@ -51,6 +54,20 @@ def test_invalid_unit_conversion_is_inconclusive(monkeypatch):
 @pytest.mark.parametrize(
     ("reference", "claim", "result"),
     [
+        ("three and a half kilometres", "3500 m", "equivalent"),
+        ("the walk lasted two and a half hours", "150 minutes", "equivalent"),
+        ("an hour and a half after lunch", "90 minutes after lunch", "equivalent"),
+        ("one and a quarter miles", "6600 feet", "equivalent"),
+        ("a day and a quarter", "30 hours", "equivalent"),
+        ("six and three quarters of a metre", "675 cm", "equivalent"),
+        ("two and a quarter kilograms", "2150 grams", "conflict"),
+        ("a mile and half an hour", "30 minutes and 5280 ft", "equivalent"),
+        ("two miles and half an hour", "2.5 miles", "unknown"),
+        ("nearly a day and a half", "36 hours", "unknown"),
+        ("the blue one was 30 cm long", "30 centimetres", "equivalent"),
+        ("the one that cost four coins", "five coins", "conflict"),
+        ("the one day they waited", "24 hours", "equivalent"),
+        ("the one day they waited", "48 hours", "conflict"),
         ("three hundred metres shorter", "300 m shorter.", "equivalent"),
         ("three hundred and twenty-five students", "325 students", "equivalent"),
         ("a quarter of an hour", "15 minutes", "equivalent"),

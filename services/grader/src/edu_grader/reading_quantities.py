@@ -9,7 +9,7 @@ from functools import cache
 from threading import Lock
 from typing import Literal, NamedTuple
 
-from .reading_assistance import _UNITS
+from .reading_assistance import _COLORS, _UNITS
 
 Comparison = Literal["equivalent", "conflict", "unknown", "absent"]
 
@@ -42,7 +42,12 @@ _UNSAFE = re.compile(
 )
 _NUMBER = re.compile(r"\d+(?:\.\d+|/\d+)?")
 _PERIOD = {"daily": "day", "weekly": "week", "monthly": "month", "yearly": "year"}
-_PART = {"quarter": "1/4", "half": "1/2", "3 quarters": "3/4", "3-quarters": "3/4"}
+_PART = {"quarter": "1/4", "half": "1/2"}
+_MIXED = re.compile(r"(?<![\w./])(\d+)(?: ([a-z]+))? and (1/2|[13]/4)\b(?= ([a-z]+)|[.,!?;:]|$)")
+_PROFORM = re.compile(
+    rf"\b(?:{'|'.join(sorted(_COLORS))}) one(?=$|[.,!?;:]| (?:that|which|is|was|had|has)\b)"
+    r"|\bthe one(?= that\b)"
+)
 
 
 class _Key(NamedTuple):
@@ -64,6 +69,8 @@ def _registry():
 
 def _prepare(text: str) -> str:
     text = " ".join(text.casefold().split())
+    # A pronoun can stand in for an object without introducing a count.
+    text = _PROFORM.sub("it", text)
     # Temporal conjunctions have no numerical content.
     return re.sub(r"\bonce (?=(?:the|he|she|it|we|they|i|you|his|her|their)\b)", "", text)
 
@@ -78,10 +85,21 @@ def _cardinal(match: re.Match[str]) -> str:
     return str(value)
 
 
+def _mixed_amount(match: re.Match[str]) -> str:
+    whole, before, part, after = match.groups()
+    if (before or after) not in _UNITS_BY_NAME:
+        return match[0]
+    # Keep different amounts separate, e.g. "a mile and half an hour".
+    if before and after not in {None, "before", "after", "later", "earlier", "late", "early"}:
+        return match[0]
+    return str(Fraction(whole) + Fraction(part)) + (f" {before}" if before else "")
+
+
 def _normalize(text: str) -> str:
-    # Resolve common fractions before articles so "half an hour" has one value.
+    # Resolve fractions first, before grouping cardinals in "six and three quarters".
+    text = re.sub(r"\b(?:three|3)[ -]quarters\b", "3/4", text)
+    text = re.sub(r"\b(?:(?:a|one|1) )?(quarter|half)\b", lambda m: _PART[m[1]], text)
     text = _SPELLED.sub(_cardinal, text)
-    text = re.sub(r"\b(?:a |1 )?(quarter|half|3[ -]quarters)\b", lambda m: _PART[m[1]], text)
     text = text.translate(str.maketrans({"¼": " 1/4", "½": " 1/2", "¾": " 3/4"}))
     text = re.sub(r"(?<=/\d) (?:of )?an? ", " ", text)
     text = re.sub(r"\ba dozen\b", "1 dozen", text)
@@ -95,6 +113,7 @@ def _normalize(text: str) -> str:
         r"\b(?:daily|weekly|monthly|yearly)\b", lambda m: "every 1 " + _PERIOD[m[0]], text
     )
     text = _ARTICLE.sub("1 ", text)
+    text = _MIXED.sub(_mixed_amount, text)
     if _UNSAFE.search(text) or re.search(r"\b(?:once|quarters?|dozen|half)\b|\d +\d", text):
         raise ValueError("Unresolved amount")
     return text
