@@ -28,6 +28,12 @@ _ALIAS = re.compile(
 )
 
 
+_NAMING_QUESTION = re.compile(
+    r"^(?:what|which|how)\b.*\b(?:called|named|known as|play as)(?: respectively)?$"
+    r"|^(?:what|which)\b.*\b(?:names?|nicknames?|aliases) (?:of|for)\b"
+)
+
+
 def _day(day: str, shift: int) -> str:
     return _DAYS[(_DAYS.index(day) + shift) % 7]
 
@@ -110,6 +116,7 @@ def link_passage(
             dates[n] = (_day(previous, 1), evidence | {n})
 
     subjects = [_words(p.subject) for p in request.rule.scoring_points]
+    asks_for_names = _NAMING_QUESTION.search(_words(request.prompt)) is not None
     labels: dict[str, str] = {}
     paths = []
     for point, old, subject in zip(
@@ -141,7 +148,11 @@ def link_passage(
         expected = _label(_words(point.evidence_phrases[0]))
         for n, pair in definitions.items():
             canonical, alias = pair
-            if line == n:
+            if line == n and asks_for_names:
+                # Here the alias is the answer itself. Replacing it with the
+                # subject would erase the very detail being checked.
+                names = pair
+            elif line == n:
                 actions = [
                     j
                     for j, text in enumerate(texts, 1)
@@ -170,7 +181,7 @@ def link_passage(
                 continue
             if any(other != pair and other[1] == alias for other in definitions.values()):
                 ambiguous = True
-            if _label(subject) in pair:
+            if _label(subject) in pair and not asks_for_names:
                 other = alias if _label(subject) == canonical else canonical
                 if other in subjects or labels.get(other, subject) != subject:
                     ambiguous = True

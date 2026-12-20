@@ -187,3 +187,39 @@ def test_a_name_is_not_enough_to_verify_the_action(continuation, ids):
     )
     point = reconcile(request, old, facts(finding(1, ids))).points[0]
     assert point.reason == "needs_check" and "insufficient" in point.risks
+
+
+@pytest.mark.parametrize("extra", ["", " The Falcons lost the final. The Lions won."])
+@pytest.mark.parametrize(
+    "prompt", ["What are North and South called?", "What are the names of North and South?"]
+)
+def test_names_are_complete_facts_when_the_question_requests_names(extra, prompt):
+    answer = "North is called the Falcons. South is called the Lions."
+    request, old = snapshot(
+        answer,
+        answer + extra,
+        rubric(
+            ("North", "is called the Falcons", "the Falcons"),
+            ("South", "is called the Lions", "the Lions"),
+        ),
+        prompt,
+    )
+    result = reconcile(request, old, facts(finding(1, [1]), finding(2, [2])))
+    assert [supported_quote(request, p) for p in result.points] == [
+        "North is called the Falcons",
+        "South is called the Lions",
+    ]
+
+
+def test_naming_question_cannot_transfer_a_name_between_teams():
+    request, old = snapshot(
+        "North is called the Lions. South is called the Falcons.",
+        "North is called the Falcons. South is called the Lions.",
+        rubric(
+            ("North", "is called the Falcons", "the Falcons"),
+            ("South", "is called the Lions", "the Lions"),
+        ),
+        "What are North and South called?",
+    )
+    result = reconcile(request, old, facts(finding(1, [1]), finding(2, [2])))
+    assert all(p.reason == "needs_check" for p in result.points)
