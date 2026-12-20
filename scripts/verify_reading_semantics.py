@@ -23,10 +23,11 @@ from edu_grader_processor_policy import assert_deidentified_text
 from edu_grader.contextual_reading import JointEvidence
 from edu_grader.reading_assistance import AssistanceRequest
 from edu_grader.semantic_review import (
-    Findings,
+    decode_findings,
     INSTRUCTIONS,
     LocalReviewer,
     PROMPT_VERSION,
+    _lines,
     content_for,
     reconcile,
     response_schema,
@@ -36,11 +37,13 @@ MODEL = "gpt-5.4-mini-2026-03-17"
 LOCAL_MODEL = "reading-review"
 SEALED = "53b247188992e279fff2984e97c9daedb2239ea006468c9911602239c7bb2653"
 LARGE_SEALED = "8f8cc361ce3b903b4056c71c360a714bf842335e41843e234ade955147556afb"
+CITATION_SEALED = "b9e39a79231c77685ec36fdeba273d1c8a733ef195e04e8edcb26b5f1f0a86db"
 REGISTERED = frozenset(
     {
         SEALED,
         "a1dafdb3c17ea76d35ffb444df2fe1a3ac3d539bcf4749c347dd32d99a81e55f",
         LARGE_SEALED,
+        CITATION_SEALED,
     }
 )
 GROUPS = ("A", "B", "C")
@@ -154,28 +157,49 @@ def official(content):
     (part,) = message["content"]
     if part["type"] != "output_text":
         raise RuntimeError("no_structured_output")
-    return Findings.model_validate_json(part["text"]), {
+    return decode_findings(content, part["text"]), {
         name: data["usage"][name] for name in ("input_tokens", "output_tokens")
     }
 
 
-def validate_large_fixture(items):
+def validate_large_fixture(items, *, annotated=False):
     """Check the registered design independently of any predictions."""
-    ids = {f"{group}{i:02d}" for group in GROUPS for i in range(1, 21)}
+    singles, pairs = (26, 18) if annotated else (12, 8)
+    ids = {f"{group}{i:02d}" for group in GROUPS for i in range(1, singles + pairs + 1)}
     if len(items) != len(ids) or {item["id"] for item in items} != ids:
         raise ValueError("Unexpected question IDs")
     counts = Counter()
+    partials = Counter()
     for item in items:
         facts = item["facts"]
         if len(facts) not in (1, 2):
             raise ValueError("Unexpected number of facts")
-        counts[item["id"][0], len(facts)] += 1
+        group = item["id"][0]
+        counts[group, len(facts)] += 1
+        if annotated:
+            if (int(item["id"][1:]) <= singles) != (len(facts) == 1):
+                raise ValueError("Unexpected question composition")
+            passage = [
+                item["material"][s.start : s.end] for s in _lines(item["material"])
+            ]
         for fact in facts:
             if (
                 not fact["answer"].strip()
                 or item["material"].count(fact["answer"]) != 1
             ):
                 raise ValueError("Missing or ambiguous literal anchor")
+            if annotated:
+                lines = fact.get("lines")
+                if (
+                    not isinstance(lines, list)
+                    or not 1 <= len(lines) <= 3
+                    or any(
+                        type(n) is not int or not 1 <= n <= len(passage) for n in lines
+                    )
+                    or lines != sorted(set(lines))
+                    or not any(fact["answer"] in passage[n - 1] for n in lines)
+                ):
+                    raise ValueError("Invalid required lines")
         labels = SINGLE_LABELS if len(facts) == 1 else PAIRED_LABELS
         answers = item["responses"]
         if len(answers) != len(labels) or {a["kind"] for a in answers} != labels.keys():
@@ -188,10 +212,13 @@ def validate_large_fixture(items):
             if answer["kind"] == "partial":
                 if type(index) is not int or index not in (0, 1):
                     raise ValueError("Wrong partial label")
+                partials[group, index] += 1
             elif index is not None:
                 raise ValueError("Unexpected partial label")
-    if any(counts[g, 1] != 12 or counts[g, 2] != 8 for g in GROUPS):
+    if any(counts[g, 1] != singles or counts[g, 2] != pairs for g in GROUPS):
         raise ValueError("Unexpected group composition")
+    if annotated and any(partials[g, i] != pairs // 2 for g in GROUPS for i in (0, 1)):
+        raise ValueError("Unbalanced partial labels")
 
 
 def read_inputs(fixture, baseline):
@@ -200,8 +227,8 @@ def read_inputs(fixture, baseline):
     if digest not in REGISTERED:
         raise ValueError("Unregistered synthetic fixture")
     items = json.loads(raw)
-    if digest == LARGE_SEALED:
-        validate_large_fixture(items)
+    if digest in (LARGE_SEALED, CITATION_SEALED):
+        validate_large_fixture(items, annotated=digest == CITATION_SEALED)
     recorded = json.loads(baseline.read_bytes())
     if recorded["input_sha256"] != digest:
         raise ValueError("Wrong baseline")
@@ -209,7 +236,7 @@ def read_inputs(fixture, baseline):
 
 
 def build_cases(items, recorded):
-    size = 468 if recorded["input_sha256"] == LARGE_SEALED else 184
+    size = {LARGE_SEALED: 468, CITATION_SEALED: 1032}.get(recorded["input_sha256"], 184)
     if len(recorded["rows"]) != size or sum(len(q["responses"]) for q in items) != size:
         raise ValueError("Unexpected fixture size")
     cases = []
@@ -240,8 +267,10 @@ def build_cases(items, recorded):
     return cases
 
 
-def read_cases(fixture, baseline):
-    _, items, recorded = read_inputs(fixture, baseline)
+def read_cases(fixture, baseline, model=None, local_sha256=None):
+    digest, items, recorded = read_inputs(fixture, baseline)
+    if digest == CITATION_SEALED and model == LOCAL_MODEL and local_sha256 is None:
+        raise ValueError("Annotated local runs require --local-sha256")
     return build_cases(items, recorded)
 
 
@@ -300,9 +329,9 @@ def main():
         parser.error("Official runs use the pinned model and 3–5 workers")
     if not args.official and args.workers not in (None, 1, 2, 3):
         parser.error("Local runs use 1–3 workers")
-    cases = read_cases(args.fixture, args.baseline)
-    local = None if args.official else LocalReviewer(args.local_port)
     model = MODEL if args.official else LOCAL_MODEL
+    cases = read_cases(args.fixture, args.baseline, model, args.local_sha256)
+    local = None if args.official else LocalReviewer(args.local_port)
     concurrency = args.workers or (3 if args.official else 1)
     args.output.mkdir(parents=True, exist_ok=True)
 

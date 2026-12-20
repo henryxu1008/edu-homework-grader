@@ -11,6 +11,7 @@ from statistics import median, quantiles
 from edu_grader.semantic_review import Findings, content_for, reconcile
 from edu_grader_api.services.reading_assistance import reading_assistance
 from verify_reading_semantics import (
+    CITATION_SEALED,
     GROUPS,
     LARGE_SEALED,
     LOCAL_MODEL,
@@ -77,12 +78,53 @@ def metrics(rows, key):
     }
 
 
+def citation_metrics(rows, provider, kind):
+    """Audit each multi-line positive point, including points that fell back to v2."""
+    total = complete = exact = accepted = accepted_complete = missing = 0
+    required = cited = correct = 0
+    for row in rows:
+        if row["kind"] not in ("standard", "paraphrase"):
+            continue
+        if kind != "combined" and row["kind"] != kind:
+            continue
+        for i, (expected, actual) in enumerate(
+            zip(row["required_lines"], row[provider + "_lines"], strict=True)
+        ):
+            if len(expected) < 2:
+                continue
+            needed, quoted = set(expected), set(actual)
+            full = needed <= quoted
+            safe = i in row[provider + "_hybrid"]
+            total += 1
+            complete += full
+            exact += needed == quoted
+            accepted += safe
+            accepted_complete += safe and full
+            missing += not quoted
+            required += len(needed)
+            cited += len(quoted)
+            correct += len(needed & quoted)
+    return {
+        "total": total,
+        "complete": complete,
+        "exact": exact,
+        "accepted": accepted,
+        "accepted_complete": accepted_complete,
+        "accepted_without_full": accepted - accepted_complete,
+        "missing": missing,
+        "required": required,
+        "cited": cited,
+        "correct": correct,
+        "precision": correct / cited if cited else None,
+    }
+
+
 def breakdown(rows):
     states = {
         name: Counter(row[name + "_state"] for row in rows)
         for name in ("official", "local")
     }
-    return {
+    result = {
         "questions": len({row["id"] for row in rows}),
         "answers": len(rows),
         "kinds": Counter(row["kind"] for row in rows),
@@ -100,6 +142,15 @@ def breakdown(rows):
             )
         },
     }
+    if rows and "required_lines" in rows[0]:
+        result["citations"] = {
+            provider: {
+                kind: citation_metrics(rows, provider, kind)
+                for kind in ("standard", "paraphrase", "combined")
+            }
+            for provider in ("official", "local")
+        }
+    return result
 
 
 def summarize(
@@ -112,6 +163,8 @@ def summarize(
     if local_sha256 is not None:
         model_digest(local_sha256)
     digest, items, recorded = read_inputs(fixture, baseline)
+    if digest == CITATION_SEALED and local_sha256 is None:
+        raise ValueError("Annotated local runs require --local-sha256")
     cases = build_cases(items, recorded)
     labels = [(item, ans) for item in items for ans in item["responses"]]
     timing = {
@@ -134,6 +187,8 @@ def summarize(
             "material": req.reading_material,
             "v2_risks": [p.risks for p in old.points],
         }
+        if digest == CITATION_SEALED:
+            row["required_lines"] = [fact["lines"] for fact in item["facts"]]
         for provider, folder, model, expected_digest in (
             ("official", official, MODEL, None),
             ("local", local, LOCAL_MODEL, local_sha256),
@@ -141,6 +196,8 @@ def summarize(
             raw, hybrid = provider, provider + "_hybrid"
             row[raw] = None
             row[hybrid] = row["baseline"]
+            if digest == CITATION_SEALED:
+                row[provider + "_lines"] = [[] for _ in old.points]
             try:
                 content = content_for(req, old)
             except ValueError:
@@ -155,10 +212,17 @@ def summarize(
                 tokens.update(entry.get("usage", {}))
             if entry["state"] != "ok":
                 continue
-            revised = reconcile(req, old, Findings.model_validate(entry["findings"]))
+            findings = Findings.model_validate(entry["findings"])
+            revised = reconcile(req, old, findings)
             if revised.model_dump() != entry["evidence"]:
                 raise ValueError("Evidence did not replay")
             validated = checked(req, revised)
+            if digest == CITATION_SEALED:
+                # reconcile binds each ID to its literal span. Only expose IDs
+                # after replay agrees with the cache and Core verifies the quotes.
+                row[provider + "_lines"] = [
+                    sorted(p.source_ids) for p in findings.points
+                ]
             row[provider + "_points"] = [p.model_dump() for p in validated.points]
             row[raw] = [
                 i
@@ -177,7 +241,7 @@ def summarize(
             p95 = quantiles(samples, n=20, method="inclusive")[-1]
         latency[name] = {"median": round(median(samples), 3), "p95": round(p95, 3)}
     groups = {}
-    if digest == LARGE_SEALED:
+    if digest in (LARGE_SEALED, CITATION_SEALED):
         for group in GROUPS:
             groups[group] = breakdown([r for r in rows if r["id"][0] == group])
     return {
