@@ -45,7 +45,8 @@ def test_two_answers_in_one_grade_publication_are_distinct_and_retries_are_idemp
     expected = replay_mastery([a, b, c], **SCOPE, as_of=NOW)
     (result,) = expected.values()
     assert result.attempt_count == 3 and result.mastery_percent == 50
-    assert result.model_version == "practice-mastery-v2" and result.evidence_level == "moderate"
+    assert result.model_version == "practice-mastery-v3" and result.evidence_level == "moderate"
+    assert result.correction_count == 0 and result.review_in_days == 0 and result.review_due
     for order in permutations([a, b, c]):
         assert replay_mastery([*order, a, c, b], **SCOPE, as_of=NOW) == expected
 
@@ -103,6 +104,48 @@ def test_late_correction_replaces_original_with_no_double_counting():
         assert replay(order, **SCOPE, as_of=NOW) == (first,)
         assert replay(order, **SCOPE, as_of=NOW + 3 * DAY) == (adjusted,)
         assert replay(order, **SCOPE, as_of=NOW + 4 * DAY) == (corrected,)
+        (before,) = replay_mastery(order, **SCOPE, as_of=NOW + 3 * DAY).values()
+        (after,) = replay_mastery([*order, corrected], **SCOPE, as_of=NOW + 4 * DAY).values()
+        assert before.attempt_count == after.attempt_count == 1
+        assert before.correction_count == 0 and after.correction_count == 1
+        assert after.review_in_days is None and not after.review_due
+
+
+def test_correction_discount_applies_to_evidence_only_and_expires_with_recency():
+    def correction(score):
+        return fact(
+            submitted_at=NOW,
+            reviewed_at=NOW,
+            score_ratio=score,
+            attempt_number=3,
+            event_type="correction_published",
+        )
+
+    def state(events, when=NOW):
+        (result,) = replay_mastery(events, **SCOPE, as_of=when).values()
+        return result
+
+    corrected = [correction(1), correction(1)]
+    independent = fact(score_ratio=0, submitted_at=NOW, reviewed_at=NOW)
+    mixed = [*corrected, independent]
+    # Two half weights and one full weight are sufficient exactly at the boundary.
+    result = state(mixed)
+    assert (result.attempt_count, result.correction_count) == (3, 2)
+    assert result.mastery_percent == 60 and result.review_in_days == 3
+    assert state(mixed, NOW + DAY).review_in_days is None
+    assert state([*corrected, correction(0)]).mastery_percent is None
+    assert state([correction(1) for _ in range(5)]).evidence_level == "moderate"
+    assert state([correction(1) for _ in range(10)]).evidence_level == "strong"
+    # New independent work on the same version replaces the correction.
+    newer = fact(
+        question_version_id=corrected[0].question_version_id,
+        submitted_at=NOW + DAY,
+        reviewed_at=NOW + DAY,
+        published_at=NOW + DAY,
+    )
+    fresh = state([newer, *mixed], NOW + DAY)
+    assert (fresh.attempt_count, fresh.correction_count) == (3, 1)
+    assert fresh.review_in_days == 3
 
 
 def test_ambiguous_or_conflicting_retries_fail_even_if_superseded():

@@ -1,0 +1,226 @@
+"""Bind explicit English aliases and adjacent-day references to numbered source lines.
+
+Only resolve unique, literal links. They are prerequisites for semantic support,
+never evidence that the student's entire assertion is correct.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+import re
+
+from .contextual_reading import JointEvidence, TextRange
+from .reading import _NEGATION, _contains, _content, _words
+from .reading_assistance import AssistanceRequest, _RELATIONS
+
+_DAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
+_DAY = re.compile(r"\b(?:" + "|".join(_DAYS) + r")\b")
+_NEXT = re.compile(r"\b(?:the )?(?:following day|next day|day after that)\b|^a day later\b")
+# Require the preceding text for an explicit discourse reference. Do not
+# assign a gender, infer an omitted name or authorize support from proximity.
+_ANTECEDENT = re.compile(
+    r"^(?:he|she|they|his|her|their|this|these|that|those|it|its|"
+    r"because of this|for this reason|as a result|therefore)\b"
+)
+_ALIAS = re.compile(
+    r"^(?:the )?(.{1,85}?) (?:is (?:also )?(?:called|known as|named)|"
+    r"also known as|plays? as|calls? (?:itself|themselves)) (?:the )?([\w ]{1,60})$"
+)
+
+
+_NAMING_QUESTION = re.compile(
+    r"^(?:what|which|how)\b.*\b(?:called|named|known as|play as)(?: respectively)?$"
+    r"|^(?:what|which)\b.*\b(?:names?|nicknames?|aliases) (?:of|for)\b"
+)
+
+
+def _day(day: str, shift: int) -> str:
+    return _DAYS[(_DAYS.index(day) + shift) % 7]
+
+
+def _label(text: str) -> str:
+    return text.removeprefix("the ")
+
+
+def _predicate(text: str, names: tuple[str, ...]) -> list[str]:
+    for name in names:
+        if _label(text).startswith(name + " "):
+            text = _label(text).removeprefix(name + " ")
+            break
+    return _content(text)
+
+
+def _polarity_conflict(source: str, fact: str, names: tuple[str, ...], prompt: str) -> bool:
+    # A trailing adjunct can negate a separate event. Ignore it only when
+    # the answer restates the leading predicate and does not answer the adjunct.
+    boundary = re.search(r"\b(?:without|except|instead of|but|although|even though)\b", source)
+    if boundary and _NEGATION.search(source, boundary.start()):
+        head, detail = source[: boundary.start()].strip(), source[boundary.end() :].strip()
+        predicate, answer = _predicate(head, names), _predicate(fact, names)
+        asked = set(_content(prompt)) & (set(_content(detail)) - set(predicate))
+        if not _NEGATION.search(head) and _NEGATION.search(fact) and not asked:
+            # A denial of the main action cannot borrow an unrelated negative.
+            if not set(answer).intersection(_content(detail)):
+                return True
+        if answer and predicate[: len(answer)] == answer and not asked:
+            source = head
+    return bool(_NEGATION.search(source)) != bool(_NEGATION.search(fact))
+
+
+@dataclass(frozen=True)
+class EvidencePath:
+    anchor: int
+    required: frozenset[int]
+    names: tuple[str, ...] = ()
+    assertion: str = ""
+    ambiguous: bool = False
+
+    def incomplete(self, ids: list[int], fact: str | None, prompt: str = "") -> bool:
+        if self.ambiguous or not self.required.issubset(ids):
+            return True
+        if self.names and not fact:
+            return True
+        if not self.assertion:
+            return False
+        if not fact:
+            return True
+        # The anchor may identify the team while a different sentence records
+        # its result. An alias match alone cannot rescue the opposite result.
+        if _polarity_conflict(self.assertion, fact, self.names, _words(prompt)):
+            return True
+        expected, actual = set(_content(self.assertion)), set(_content(fact))
+        return any(
+            len(group) == 2
+            and expected & group
+            and actual & group
+            and not (actual & expected & group)
+            for group in _RELATIONS
+        )
+
+
+@dataclass(frozen=True)
+class Links:
+    paths: tuple[EvidencePath, ...]
+    labels: dict[str, str]
+    relative: tuple[str, str] | None
+
+    def normalize(self, text: str) -> str:
+        value = _words(text)
+        for alias, name in self.labels.items():
+            value = re.sub(rf"\b{re.escape(alias)}\b", lambda _: name, value)
+        if self.relative:
+            day, other = self.relative
+            # "On Tuesday, a day after X did" assigns X to Monday. "A day
+            # later" instead moves forward. Only map a separate clause.
+            if _DAY.search(value):
+                return value
+            if _day(day, -1) == other:
+                value = re.sub(r"^(?:a|one|1) day after (?=\w)", other + " ", value)
+                value = re.sub(r"\b(?:a|one|1) day earlier$", other, value)
+            if _day(day, 1) == other:
+                value = re.sub(r"^(?:a|one|1) day before (?=\w)", other + " ", value)
+                value = re.sub(r"\b(?:a|one|1) day later$", other, value)
+        return value
+
+
+def link_passage(
+    request: AssistanceRequest, baseline: JointEvidence, lines: list[TextRange]
+) -> Links:
+    texts = [_words(request.reading_material[s.start : s.end]) for s in lines]
+    definitions = {}
+    dates = {}
+    for n, text in enumerate(texts, 1):
+        alias = _ALIAS.fullmatch(text)
+        if alias:
+            definitions[n] = alias.groups()
+        days = _DAY.findall(text)
+        if len(days) == 1:
+            dates[n] = (days[0], {n})
+        elif not days and n - 1 in dates and _NEXT.search(text):
+            previous, evidence = dates[n - 1]
+            dates[n] = (_day(previous, 1), evidence | {n})
+
+    subjects = [_words(p.subject) for p in request.rule.scoring_points]
+    asks_for_names = _NAMING_QUESTION.search(_words(request.prompt)) is not None
+    labels: dict[str, str] = {}
+    paths = []
+    for point, old, subject in zip(
+        request.rule.scoring_points, baseline.points, subjects, strict=True
+    ):
+        anchor = old.context.anchor
+        if not anchor:
+            raise ValueError("Unverified semantic reference")
+        line = next(
+            (
+                i
+                for i, span in enumerate(lines, 1)
+                if span.start <= anchor.start < anchor.end <= span.end
+            ),
+            None,
+        )
+        if line is None:
+            raise ValueError("Unverified semantic reference")
+        required = {line}
+        ambiguous = False
+        names = ()
+        assertion = ""
+        if line > 1 and _ANTECEDENT.search(texts[line - 1]):
+            required.add(line - 1)
+        if line in dates and len(dates[line][1]) > 1:
+            date, evidence = dates[line]
+            required.update(evidence)
+            ambiguous = subject in _DAYS and date != subject
+        expected = _label(_words(point.evidence_phrases[0]))
+        for n, pair in definitions.items():
+            canonical, alias = pair
+            if line == n and asks_for_names:
+                # Here the alias is the answer itself. Replacing it with the
+                # subject would erase the very detail being checked.
+                names = pair
+            elif line == n:
+                actions = [
+                    j
+                    for j, text in enumerate(texts, 1)
+                    if j not in definitions
+                    and _contains(text, alias)
+                    and (subject not in _DAYS or dates.get(j, (None,))[0] == subject)
+                ]
+                if len(actions) == 1:
+                    action = actions[0]
+                    assertion = texts[action - 1]
+                    required.update(dates[action][1] if action in dates else {action})
+                elif actions or subject in _DAYS or _label(subject) in pair:
+                    ambiguous = True
+                names = pair
+            elif _contains(texts[line - 1], alias) and (
+                _label(subject) in pair
+                or expected in pair
+                or _contains(_words(request.text), canonical)
+                or _contains(_words(request.prompt), canonical)
+            ):
+                if names and names != pair:
+                    ambiguous = True
+                required.add(n)
+                names = pair
+            else:
+                continue
+            if any(other != pair and other[1] == alias for other in definitions.values()):
+                ambiguous = True
+            if _label(subject) in pair and not asks_for_names:
+                other = alias if _label(subject) == canonical else canonical
+                if other in subjects or labels.get(other, subject) != subject:
+                    ambiguous = True
+                else:
+                    labels[other] = subject
+        paths.append(EvidencePath(line, frozenset(required), names, assertion, ambiguous))
+    if len(paths) == 2 and labels and set(paths[0].names) & set(paths[1].names):
+        # Co-referential subjects cannot be uniquely assigned.
+        labels.clear()
+        paths = [replace(p, ambiguous=True) for p in paths]
+    relative = None
+    if len(subjects) == 2 and all(day in _DAYS for day in subjects):
+        explicit = _DAY.findall(_words(request.text))
+        if len(explicit) == 1 and explicit[0] in subjects:
+            if re.search(r"\b(?:days? (?:after|before|earlier|later))\b", _words(request.text)):
+                relative = (explicit[0], subjects[1 - subjects.index(explicit[0])])
+    return Links(tuple(paths), labels, relative)

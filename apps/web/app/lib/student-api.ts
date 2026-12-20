@@ -26,13 +26,17 @@ export interface KnowledgeMastery {
   subject: 'mathematics' | 'english'
   knowledge_point: string
   attempt_count: number
+  correction_count?: number
   mastery_percent: number | null
   level: 'insufficient' | 'weak' | 'developing' | 'secure'
   review_due: boolean
+  review_in_days?: number | null
   days_since_last: number
 }
 
 export interface PracticeItem extends PracticeLocation {
+  practice_rank?: number | null
+  practice_reason?: 'due' | 'weak' | 'repeated' | 'retry' | null
   knowledge_point?: string | null
   review_due?: boolean
   subject: 'mathematics' | 'english'

@@ -8,8 +8,12 @@ const labels = { weak: '优先巩固', developing: '巩固中', secure: '掌握�
 
 const evidence = { limited: '证据有限', moderate: '证据适中', strong: '证据较充分' }
 
+function isV3(record: KnowledgeMastery) {
+  return record.model_version === 'practice-mastery-v3'
+}
+
 function hasEstimate(record: KnowledgeMastery) {
-  return record.model_version === 'practice-mastery-v2' && record.attempt_count >= 3
+  return (record.model_version === 'practice-mastery-v2' || isV3(record)) && record.attempt_count >= 3
     && (record.evidence_level === 'moderate' || record.evidence_level === 'strong')
     && record.level !== 'insufficient'
     && typeof record.mastery_percent === 'number' && record.mastery_percent >= 0 && record.mastery_percent <= 100
@@ -23,7 +27,8 @@ function hasEstimate(record: KnowledgeMastery) {
     <details>
       <summary>掌握度如何估算？</summary>
       <p>同一班级和学科下，每个知识点单独估算。同一道题只计最近一次，试做不计入。</p>
-      <p>数学记录每过 45 天、英语记录每过 30 天，权重减半。做过的题少于 3 道，或旧记录的总权重低于今天做的 2 道题时，暂不估算。</p>
+      <p>数学记录每过 45 天、英语记录每过 30 天，权重减半。做过的题少于 3 道，或证据量不足今天首次作答的 2 道题时，暂不估算。</p>
+      <p v-if="records.some(isV3)">订正后的得分按老师公布的分数计算。判断证据是否充分时，订正题只算首次作答的一半。</p>
       <p>近期有效记录越多、表现越稳定，证据越充分。即使证据充分，也可能需要优先巩固。</p>
     </details>
     <ul>
@@ -32,13 +37,18 @@ function hasEstimate(record: KnowledgeMastery) {
           <strong>{{ record.knowledge_point }}</strong>
           <span class="evidence">{{ hasEstimate(record) ? evidence[record.evidence_level] : evidence.limited }}</span>
           <p>
-            {{ record.class_name }} · {{ studentSubject(record.subject) }} · {{ record.attempt_count }} 题 ·
+            {{ record.class_name }} · {{ studentSubject(record.subject) }} · {{ record.attempt_count }} 题<template
+              v-if="isV3(record) && record.correction_count != null"
+            >（其中 {{ record.correction_count }} 题为订正）</template> ·
             {{ record.days_since_last ? record.days_since_last + ' 天前' : '今天' }}作答
           </p>
         </div>
         <div class="status">
           <template v-if="hasEstimate(record)">
-            <span v-if="record.review_due" class="tag warn">该复习了</span>
+            <span v-if="record.review_due || (isV3(record) && record.review_in_days === 0)" class="tag warn">该复习了</span>
+            <span v-else-if="isV3(record) && record.review_in_days && record.review_in_days > 0" class="tag neutral">
+              {{ record.review_in_days }} 天后复习
+            </span>
             <span>{{ labels[record.level] }}</span>
             <strong>{{ record.mastery_percent }}%</strong>
           </template>

@@ -82,6 +82,7 @@ async def lifespan(application: FastAPI):
     application.state.reading_nli = None
     application.state.reading_parser = None
     application.state.reading_lock = Lock()
+    application.state.reading_reviewer_lock = Lock()
     application.state.reading_reviewer = None
     if directory := os.environ.get("READING_NLI_MODEL_DIRECTORY"):
         try:
@@ -217,7 +218,7 @@ def reading_assistance(
     except ProcessorPolicyError:
         raise HTTPException(422, "invalid reading input") from None
     model = app.state.reading_nli
-    # Bound inference separately so optional reviews cannot queue up all workers.
+    # Only the baseline needs exclusive access to the parser and NLI model.
     if (
         model is None
         or app.state.reading_parser is None
@@ -228,11 +229,21 @@ def reading_assistance(
         baseline = joint_review(
             request, app.state.semantic_similarity, model, app.state.reading_parser
         )
-        return assisted_review(request, baseline, app.state.reading_reviewer)
     except Exception:
         raise HTTPException(503, "reading assistance is unavailable") from None
     finally:
         app.state.reading_lock.release()
+
+    # Allow one optional review per worker. Never queue or discard completed evidence.
+    reviewer = app.state.reading_reviewer
+    if reviewer is None or not app.state.reading_reviewer_lock.acquire(blocking=False):
+        return baseline
+    try:
+        return assisted_review(request, baseline, reviewer)
+    except Exception:
+        return baseline
+    finally:
+        app.state.reading_reviewer_lock.release()
 
 
 @app.post(

@@ -7,16 +7,17 @@ explicitly register a new synthetic set in code before any of its text can leave
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
+from queue import SimpleQueue
 import re
 import subprocess
 import time
 
 import httpx
-from edu_grader.semantic_review import LocalReviewer
 
 from edu_grader_processor_policy import assert_deidentified_text
 from edu_grader.contextual_reading import JointEvidence
@@ -24,6 +25,7 @@ from edu_grader.reading_assistance import AssistanceRequest
 from edu_grader.semantic_review import (
     Findings,
     INSTRUCTIONS,
+    LocalReviewer,
     PROMPT_VERSION,
     content_for,
     reconcile,
@@ -33,13 +35,40 @@ from edu_grader.semantic_review import (
 MODEL = "gpt-5.4-mini-2026-03-17"
 LOCAL_MODEL = "reading-review"
 SEALED = "53b247188992e279fff2984e97c9daedb2239ea006468c9911602239c7bb2653"
+LARGE_SEALED = "8f8cc361ce3b903b4056c71c360a714bf842335e41843e234ade955147556afb"
 REGISTERED = frozenset(
     {
         SEALED,
         "a1dafdb3c17ea76d35ffb444df2fe1a3ac3d539bcf4749c347dd32d99a81e55f",
+        LARGE_SEALED,
     }
 )
+GROUPS = ("A", "B", "C")
+SINGLE_LABELS = {
+    "standard": 1,
+    "paraphrase": 1,
+    "relation": 0,
+    "negation": 0,
+    "foil": 0,
+    "echo": 0,
+    "unrelated": 0,
+}
+PAIRED_LABELS = SINGLE_LABELS | {"swapped": 0, "partial": 0.5}
 TRANSPORT = Path(__file__).with_name("acceptance-responses.ps1")
+STOP_STATES = {
+    "http_400",
+    "http_401",
+    "http_403",
+    "http_404",
+    "http_429",
+    "transport_error",
+}
+PROVIDER_ERRORS = {
+    "transport_error",
+    "invalid_transport_response",
+    "incomplete_or_different_model",
+    "no_structured_output",
+}
 
 
 def model_digest(value: str) -> str:
@@ -85,6 +114,13 @@ def check_identity(entry, key, model, local_sha256=None):
         or entry.get("local_sha256") != local_sha256
     ):
         raise ValueError("Wrong prediction identity")
+    if entry["state"] not in PROVIDER_ERRORS | {
+        "ok",
+        "invalid_citation",
+        "invalid_response",
+        "timeout",
+    }:
+        raise ValueError("Unknown cached prediction state")
 
 
 def official(content):
@@ -123,18 +159,59 @@ def official(content):
     }
 
 
+def validate_large_fixture(items):
+    """Check the registered design independently of any predictions."""
+    ids = {f"{group}{i:02d}" for group in GROUPS for i in range(1, 21)}
+    if len(items) != len(ids) or {item["id"] for item in items} != ids:
+        raise ValueError("Unexpected question IDs")
+    counts = Counter()
+    for item in items:
+        facts = item["facts"]
+        if len(facts) not in (1, 2):
+            raise ValueError("Unexpected number of facts")
+        counts[item["id"][0], len(facts)] += 1
+        for fact in facts:
+            if (
+                not fact["answer"].strip()
+                or item["material"].count(fact["answer"]) != 1
+            ):
+                raise ValueError("Missing or ambiguous literal anchor")
+        labels = SINGLE_LABELS if len(facts) == 1 else PAIRED_LABELS
+        answers = item["responses"]
+        if len(answers) != len(labels) or {a["kind"] for a in answers} != labels.keys():
+            raise ValueError("Unexpected answer kinds")
+        for answer in answers:
+            score = answer.get("score")
+            index = answer.get("supported_index")
+            if type(score) not in (int, float) or score != labels[answer["kind"]]:
+                raise ValueError("Wrong answer label")
+            if answer["kind"] == "partial":
+                if type(index) is not int or index not in (0, 1):
+                    raise ValueError("Wrong partial label")
+            elif index is not None:
+                raise ValueError("Unexpected partial label")
+    if any(counts[g, 1] != 12 or counts[g, 2] != 8 for g in GROUPS):
+        raise ValueError("Unexpected group composition")
+
+
 def read_inputs(fixture, baseline):
     raw = fixture.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     if digest not in REGISTERED:
         raise ValueError("Unregistered synthetic fixture")
+    items = json.loads(raw)
+    if digest == LARGE_SEALED:
+        validate_large_fixture(items)
     recorded = json.loads(baseline.read_bytes())
     if recorded["input_sha256"] != digest:
         raise ValueError("Wrong baseline")
-    return digest, json.loads(raw), recorded
+    return digest, items, recorded
 
 
 def build_cases(items, recorded):
+    size = 468 if recorded["input_sha256"] == LARGE_SEALED else 184
+    if len(recorded["rows"]) != size or sum(len(q["responses"]) for q in items) != size:
+        raise ValueError("Unexpected fixture size")
     cases = []
     for item in items:
         facts = item["facts"]
@@ -160,14 +237,41 @@ def build_cases(items, recorded):
             )
             old = JointEvidence.model_validate(recorded["rows"][len(cases)]["evidence"])
             cases.append((req, old))
-    if len(cases) != 184 or len(recorded["rows"]) != 184:
-        raise ValueError("Unexpected fixture size")
     return cases
 
 
 def read_cases(fixture, baseline):
     _, items, recorded = read_inputs(fixture, baseline)
     return build_cases(items, recorded)
+
+
+def run_cases(run, count, concurrency, *, is_official):
+    """Keep a bounded window of independent requests. Stop before refilling on errors."""
+    with ThreadPoolExecutor(max_workers=concurrency) as workers:
+        # FIFO keeps the failure threshold in completion order, even if several
+        # calls finish while we are writing progress.
+        done = SimpleQueue()
+        submitted = completed = failures = 0
+        while completed < count:
+            while submitted < count and submitted - completed < concurrency:
+                workers.submit(run, submitted).add_done_callback(done.put)
+                submitted += 1
+            states = [done.get().result()]
+            while not done.empty():
+                states.append(done.get().result())
+            completed += len(states)
+            print(completed, *states, flush=True)
+            if STOP_STATES.intersection(states):
+                raise SystemExit("Acceptance stopped on provider error")
+            if is_official:
+                for state in states:
+                    # Only fresh provider attempts participate in the circuit
+                    # breaker. A missing v2 anchor can affect a whole question.
+                    if state == "unavailable_reference" or state.startswith("cached_"):
+                        continue
+                    failures = 0 if state == "ok" else failures + 1
+                    if failures == 3:
+                        raise SystemExit("Three consecutive failures")
 
 
 def main():
@@ -184,17 +288,22 @@ def main():
         help="Operator-supplied SHA-256 of the local model file (omit for legacy runs).",
     )
     parser.add_argument(
-        "--workers", type=int, choices=(1, 2, 3), help="Local concurrency (default 1)."
+        "--workers",
+        type=int,
+        choices=range(1, 6),
+        help="Local concurrency 1–3 (default 1), official 3–5 (default 3).",
     )
     args = parser.parse_args()
     if args.official and (
-        args.local_sha256 is not None or args.workers not in (None, 3)
+        args.local_sha256 is not None or args.workers not in (None, 3, 4, 5)
     ):
-        parser.error("Official runs use the pinned model and three workers")
+        parser.error("Official runs use the pinned model and 3–5 workers")
+    if not args.official and args.workers not in (None, 1, 2, 3):
+        parser.error("Local runs use 1–3 workers")
     cases = read_cases(args.fixture, args.baseline)
     local = None if args.official else LocalReviewer(args.local_port)
     model = MODEL if args.official else LOCAL_MODEL
-    concurrency = 3 if args.official else args.workers or 1
+    concurrency = args.workers or (3 if args.official else 1)
     args.output.mkdir(parents=True, exist_ok=True)
 
     def run(index):
@@ -208,7 +317,7 @@ def main():
         if path.exists():
             cached = json.loads(path.read_bytes())
             check_identity(cached, key, model, args.local_sha256)
-            return cached["state"]
+            return "cached_" + cached["state"]
         start = time.perf_counter()
         entry = dict(key=key, model=model, prompt_version=PROMPT_VERSION)
         if args.local_sha256 is not None:
@@ -230,39 +339,25 @@ def main():
             entry["state"] = "timeout"
         except httpx.HTTPStatusError as exc:
             entry["state"] = f"http_{exc.response.status_code}"
-        except httpx.HTTPError:
+        except (httpx.HTTPError, OSError):
             entry["state"] = "transport_error"
         except RuntimeError as exc:
-            entry["state"] = str(exc)
+            code = str(exc)
+            if code in PROVIDER_ERRORS or re.fullmatch(r"http_[1-5][0-9]{2}", code):
+                entry["state"] = code
+            else:
+                entry["state"] = "transport_error"
         except (ValueError, KeyError, TypeError, AttributeError):
             entry["state"] = "invalid_response"
         entry["seconds"] = round(time.perf_counter() - start, 3)
         state = entry["state"]
         if not state.startswith(("http_", "transport_error")):
-            path.write_text(json.dumps(entry), encoding="utf8")
+            pending = path.with_suffix(".tmp")
+            pending.write_text(json.dumps(entry), encoding="utf8")
+            pending.replace(path)
         return state
 
-    with ThreadPoolExecutor(max_workers=concurrency) as workers:
-        for start in range(0, len(cases), concurrency):
-            batch = list(
-                workers.map(run, range(start, min(start + concurrency, len(cases))))
-            )
-            print(start + len(batch), *batch, flush=True)
-            if any(
-                s
-                in {
-                    "http_401",
-                    "http_403",
-                    "http_400",
-                    "http_404",
-                    "http_429",
-                    "transport_error",
-                }
-                for s in batch
-            ):
-                raise SystemExit("Acceptance stopped on provider error")
-            if local is None and all(s != "ok" for s in batch) and len(batch) == 3:
-                raise SystemExit("Three consecutive failures")
+    run_cases(run, len(cases), concurrency, is_official=args.official)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,8 @@ from statistics import median, quantiles
 from edu_grader.semantic_review import Findings, content_for, reconcile
 from edu_grader_api.services.reading_assistance import reading_assistance
 from verify_reading_semantics import (
+    GROUPS,
+    LARGE_SEALED,
     LOCAL_MODEL,
     MODEL,
     build_cases,
@@ -65,12 +67,38 @@ def metrics(rows, key):
         "exact": sum(r[key] == r["expected"] for r in rows),
         "missed_zero": sum(not r["expected"] and bool(r[key]) for r in rows),
         "missed_relation": sum(r["kind"] == "relation" and bool(r[key]) for r in rows),
+        "missed_swapped": sum(r["kind"] == "swapped" and bool(r[key]) for r in rows),
         "no_decision": sum(r[key] is None for r in rows),
         "standard": count("standard"),
         "paraphrase": count("paraphrase"),
         "partial": count("partial"),
         "recovered": sum(r[key] == r["expected"] != r["baseline"] for r in rows),
         "regressions": sum(r[key] != r["expected"] == r["baseline"] for r in rows),
+    }
+
+
+def breakdown(rows):
+    states = {
+        name: Counter(row[name + "_state"] for row in rows)
+        for name in ("official", "local")
+    }
+    return {
+        "questions": len({row["id"] for row in rows}),
+        "answers": len(rows),
+        "kinds": Counter(row["kind"] for row in rows),
+        "zero": sum(not row["expected"] for row in rows),
+        "states": states,
+        "fallbacks": {k: len(rows) - counts["ok"] for k, counts in states.items()},
+        "metrics": {
+            k: metrics(rows, k)
+            for k in (
+                "baseline",
+                "official",
+                "official_hybrid",
+                "local",
+                "local_hybrid",
+            )
+        },
     }
 
 
@@ -91,7 +119,6 @@ def summarize(
         "official": [],
         "baseline": [r["seconds"] for r in recorded["rows"]],
     }
-    states = {"local": Counter(), "official": Counter()}
     tokens = Counter()
     rows = []
     for index, ((req, old), (item, a)) in enumerate(zip(cases, labels, strict=True)):
@@ -118,13 +145,11 @@ def summarize(
                 content = content_for(req, old)
             except ValueError:
                 row[provider + "_state"] = "unavailable_reference"
-                states[provider]["unavailable_reference"] += 1
                 continue
             entry = json.loads((folder / f"{index:03d}.json").read_bytes())
             key = prediction_key(model, content, expected_digest)
             check_identity(entry, key, model, expected_digest)
             row[provider + "_state"] = entry["state"]
-            states[provider][entry["state"]] += 1
             timing[provider].append(entry["seconds"])
             if provider == "official":
                 tokens.update(entry.get("usage", {}))
@@ -142,30 +167,27 @@ def summarize(
             ]
             row[hybrid] = matches(validated)
         rows.append(row)
-    latency = {
-        k: dict(
-            median=round(median(v), 3),
-            p95=round(quantiles(v, n=20, method="inclusive")[-1], 3),
-        )
-        for k, v in timing.items()
-    }
+    latency = {}
+    for name, samples in timing.items():
+        if not samples:
+            latency[name] = {"median": None, "p95": None}
+            continue
+        p95 = samples[0]
+        if len(samples) > 1:
+            p95 = quantiles(samples, n=20, method="inclusive")[-1]
+        latency[name] = {"median": round(median(samples), 3), "p95": round(p95, 3)}
+    groups = {}
+    if digest == LARGE_SEALED:
+        for group in GROUPS:
+            groups[group] = breakdown([r for r in rows if r["id"][0] == group])
     return {
         "input_sha256": digest,
         "local_sha256": local_sha256,
         "rows": rows,
         "timing": latency,
-        "states": states,
         "tokens": tokens,
-        "metrics": {
-            k: metrics(rows, k)
-            for k in (
-                "baseline",
-                "official",
-                "official_hybrid",
-                "local",
-                "local_hybrid",
-            )
-        },
+        "groups": groups,
+        **breakdown(rows),
     }
 
 

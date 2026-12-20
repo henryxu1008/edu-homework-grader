@@ -134,6 +134,13 @@ test('semantic review contrasts source and response without changing the teacher
   const first = assist.locator('li').first()
   const second = assist.locator('li').last()
   await expect(first.locator('.excerpt')).toHaveText([lines[0], lines[1], claims[0]])
+  await expect(first.locator('.citation-role')).toHaveText(['含关键短语', '关联原文'])
+  await first.locator('summary').click()
+  await expect(first.locator('.passage-text')).toHaveText(lines.join(' '))
+  await expect(first.locator('mark')).toHaveText(lines.slice(0, 2))
+  await second.locator('summary').click()
+  await expect(second.locator('mark')).toHaveText(lines[2])
+  await second.locator('summary').click()
   await expect(first.locator('.previous')).toContainText('人物或事物')
   await expect(first.locator('.alert')).toHaveCount(0)
   await expect(second.locator('.conflict')).toContainText('事实关系')
@@ -160,20 +167,26 @@ test('semantic review contrasts source and response without changing the teacher
 test('student sees review priorities, limited evidence and the exact assigned objective on mobile', async ({ page }) => {
   await signIn(page, 'student')
   const record = {
-    model_version: 'practice-mastery-v2', evidence_level: 'moderate', class_name: '初一（2）班',
+    model_version: 'practice-mastery-v3', evidence_level: 'moderate', class_name: '初一（2）班',
+    correction_count: 1, review_in_days: null,
     subject: 'mathematics', attempt_count: 5, review_due: false, days_since_last: 1,
   }
   await page.route('**/api/core/v1/student/practice', route => route.fulfill({ json: {
     mastery: [
-      { ...record, knowledge_point: '合并同类项', level: 'weak', mastery_percent: 42, review_due: true, days_since_last: 3 },
-      { ...record, knowledge_point: '有理数乘除法', level: 'secure', evidence_level: 'strong', mastery_percent: 87, attempt_count: 8 },
+      { ...record, knowledge_point: '合并同类项', level: 'weak', mastery_percent: 42, review_due: true, days_since_last: 3, review_in_days: 0 },
+      { ...record, knowledge_point: '有理数乘除法', level: 'secure', evidence_level: 'strong', mastery_percent: 87, attempt_count: 8, review_in_days: 6 },
       { ...record, knowledge_point: '阅读理解 · 细节', subject: 'english', level: 'insufficient', evidence_level: 'limited', mastery_percent: null, attempt_count: 2 },
     ],
     items: [{
       assignment_id: 'source', item_id: 'original', assignment_title: '整式与运算', position: 3,
+      practice_rank: 1, practice_reason: 'due',
       knowledge_point: '合并同类项', subject: 'mathematics', question_type: 'M2', review_due: true,
       prompt: '化简 3x + 2y − x + y。', miss_count: 2, can_check: false,
       target: { assignment_id: 'next', item_id: 'next-item', assignment_title: '整式化简专练', position: 2, kind: 'objective' },
+    }, {
+      assignment_id: 'old', item_id: 'essay', assignment_title: '阅读练习', position: 2,
+      practice_rank: null, practice_reason: null, subject: 'english', question_type: 'E4',
+      prompt: 'Where was Mia?', miss_count: 1, can_check: false, target: null,
     }],
   } }))
   await page.goto('/student')
@@ -187,6 +200,15 @@ test('student sees review priorities, limited evidence and the exact assigned ob
   await expect(practice).toContainText('42%')
   await practice.getByText('掌握度如何估算？').click()
   await page.setViewportSize({ width: 390, height: 844 })
+  await expect(practice.locator('li').first()).toContainText('其中 1 题为订正')
+  await expect(practice.getByText('6 天后复习')).toBeVisible()
+  await expect(practice.getByRole('article')).toContainText('推荐 1 · 该复习了')
+  await expect(practice.getByRole('status')).toHaveText('1 题需在作业中提交。')
   await expect(practice.getByRole('link', { name: '练习同知识点' })).toHaveAttribute('href', '/student/assignments/next?item=next-item')
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await practice.getByRole('button', { name: /查看错题列表/ }).click()
+  await expect(practice).toContainText('列表最多显示 20 题。')
+  await expect(practice.getByText('Where was Mia?')).toBeVisible()
+  await practice.getByRole('button', { name: '返回本轮推荐' }).click()
+  await expect(practice.getByText('Where was Mia?')).toHaveCount(0)
 })

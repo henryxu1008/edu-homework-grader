@@ -42,9 +42,11 @@ from edu_grader_api.services import personal_practice
 from edu_grader_api.services.ai_question_review import accept_review_draft
 from edu_grader_api.services.appeals import create_student_appeal, decide_appeal
 from edu_grader_api.services.assignment_results import current_review_tasks
+from edu_grader_api.services.grader import HttpGraderClient
 from edu_grader_api.services.personal_practice import get_practice, get_practice_items
 from edu_grader_api.services.practice_mastery import estimate
 from edu_grader_api.services.question_verification import VARIANT_CHECK_VERSION
+from edu_grader_api.services.questions import GradeResult
 from edu_grader_api.services.reviews import publish_attempt_results
 
 
@@ -136,6 +138,8 @@ def test_private_publication_no_grade_or_answer_leak(client, session):
                 "miss_count": 1,
                 "knowledge_point": None,
                 "review_due": False,
+                "practice_rank": 1,
+                "practice_reason": "retry",
                 "target": None,
             }
         ],
@@ -190,7 +194,8 @@ def test_correction_draft_blocks_trial_and_latest_published_result_wins(session,
     (version,) = _accepted_versions(session, assignment, 1)
     assignment = _assign(session, assignment, version).assignment
     (task,) = _grade(session, student, assignment)
-    assert _practice(session, student)["mastery"][0]["attempt_count"] == 1
+    (initial,) = _practice(session, student)["mastery"]
+    assert (initial["attempt_count"], initial["correction_count"]) == (1, 0)
     assert observed[-1][0].event_type == "grade_published"
     assert observed[-1][0].decision == "adjust_score"
     assert observed[-1][0].score_ratio == 0
@@ -233,7 +238,9 @@ def test_correction_draft_blocks_trial_and_latest_published_result_wins(session,
         attempt_id=attempt.id,
     )
     assert [row["miss_count"] for row in _list(session, student)] == ([] if full else [1])
-    assert _practice(session, student)["mastery"][0]["attempt_count"] == 1
+    (updated,) = _practice(session, student)["mastery"]
+    assert (updated["attempt_count"], updated["correction_count"]) == (1, 1)
+    assert updated["review_in_days"] is None
     (current_event,) = observed[-1]
     assert current_event.event_type == "correction_published"
     assert current_event.score_ratio == int(full)
@@ -265,6 +272,8 @@ def test_repeated_misses_prioritized_then_cleared_on_full_score(session):
         _grade(session, student, _assign(session, assignment, other).assignment)
     items = _list(session, student)
     assert [row["miss_count"] for row in items] == [2, 1, 1]
+    assert [row["practice_rank"] for row in items] == [1, 2, 3]
+    assert [row["practice_reason"] for row in items] == ["repeated", "retry", "retry"]
     assert items[0]["item_id"] == str(repeat.id)
     assert items[1]["prompt"] == "Prompt for Newest"
     _grade(session, student, _assign(session, assignment, version).assignment, full=True)
@@ -298,6 +307,7 @@ def test_only_assigned_accepted_direct_variant_precedes_repeat_and_clears_source
     draft.job.curriculum_objective_revision.status = CurriculumRevisionStatus.RETIRED
     row = _list(session, student)[0]
     assert row["can_check"] is False
+    assert row["practice_rank"] == 1 and row["practice_reason"] == "retry"
     assert row["target"] == {
         "assignment_id": str(followup.assignment_id),
         "item_id": str(followup.id),
@@ -348,6 +358,7 @@ def test_bounded_list_uses_bulk_queries_without_answer_content(session):
 
     rows = get_practice_items(session, **identity)
     assert [row["position"] for row in rows] == list(range(1, 21))
+    assert [row["practice_rank"] for row in rows] == [1, 2, 3] + [None] * 17
     assert len(statements) <= 4
     assert all(
         "answer_json" not in sql and "question_versions.rule_json" not in sql for sql in statements
@@ -391,6 +402,7 @@ def test_mastery_thresholds_and_review_clock(scores, level, percent, interval):
         state = estimate([(when, score) for score in scores], now=now, subject="mathematics")
         assert (state.level, state.mastery_percent) == (level, percent)
         assert state.review_due is (days == interval)
+        assert state.review_in_days == (interval - days if interval else None)
         assert state.days_since_last == days
 
 
@@ -405,11 +417,13 @@ def test_mastery_counts_distinct_latest_reviews_even_without_mistakes(client, se
             "subject": "mathematics",
             "knowledge_point": "Addition",
             "attempt_count": 2,
-            "model_version": "practice-mastery-v2",
+            "correction_count": 0,
+            "model_version": "practice-mastery-v3",
             "evidence_level": "limited",
             "mastery_percent": None,
             "level": "insufficient",
             "review_due": False,
+            "review_in_days": None,
             "days_since_last": 0,
         }
     ]
@@ -431,6 +445,7 @@ def test_mastery_counts_distinct_latest_reviews_even_without_mistakes(client, se
     assert response.json()["items"] == []
     assert response.json()["mastery"][0]["mastery_percent"] == 80
     assert response.json()["mastery"][0]["level"] == "secure"
+    assert response.json()["mastery"][0]["review_in_days"] == 7
 
 
 def test_objective_target_is_unique_scoped_and_lower_priority_than_repeat(session):
@@ -483,8 +498,75 @@ def test_review_due_precedes_frequent_errors_and_other_class_evidence_is_separat
         (other.name, "insufficient", 1),
     ]
     assert [row["review_due"] for row in practice["items"]] == [True, True, True, False]
+    assert [row["practice_rank"] for row in practice["items"]] == [1, 3, None, 2]
+    assert [row["practice_reason"] for row in practice["items"]] == [
+        "due",
+        "due",
+        None,
+        "repeated",
+    ]
     assert practice["items"][-1]["miss_count"] == 2
     assert practice["items"][-1]["knowledge_point"] is None
+
+
+def test_shortlist_diversifies_by_class_and_revision_without_changing_trial_access(
+    session, client, monkeypatch
+):
+    student, classroom, assignment, _, _ = published_assignment_for_student(session)
+    a, b, c, d = _accepted_versions(session, assignment, 4)
+    (e,) = _accepted_versions(session, assignment, 1)  # same label, different revision
+    other = Classroom(tenant=classroom.tenant, code="8B", name=classroom.name)
+    session.add(Enrollment(classroom=other, student=student))
+    session.add(ClassTeacher(classroom=other, teacher=assignment.created_by_user))
+    for version, group in [
+        (a, classroom),
+        (b, classroom),
+        (c, classroom),
+        (d, other),
+        (e, classroom),
+    ]:
+        item = _assign(session, assignment, version, classroom=group)
+        _grade(session, student, item.assignment)
+    session.commit()
+    headers = authorize(client, student)
+    before = client.get("/v1/student/practice", headers=headers).json()
+    rows = before["items"]
+    assert [r["practice_rank"] for r in rows] == [1, None, None, 2, 3]
+    assert [r["practice_reason"] for r in rows] == [
+        "weak",
+        None,
+        None,
+        "retry",
+        "retry",
+    ]
+
+    def grade(*args, **kwargs):
+        return GradeResult("auto_accepted", 1, {"max_score": 1}, "test")
+
+    monkeypatch.setattr(HttpGraderClient, "grade", grade)
+    for row in (rows[0], rows[1]):
+        assert row["can_check"]
+        response = client.post(
+            f"/v1/student/practice/{row['item_id']}/check",
+            json={"text": "4"},
+            headers=headers,
+        )
+        assert response.status_code == 200 and response.json()["outcome"] == "correct"
+    assert client.get("/v1/student/practice", headers=headers).json() == before
+
+
+def test_duplicate_question_across_classes_only_gets_one_practice_slot(session):
+    student, classroom, assignment, _, version = published_assignment_for_student(session)
+    _grade(session, student, assignment)
+    other = Classroom(tenant=classroom.tenant, code="8B", name="Other class")
+    session.add(Enrollment(classroom=other, student=student))
+    session.add(ClassTeacher(classroom=other, teacher=assignment.created_by_user))
+    item = _assign(session, assignment, version, classroom=other)
+    _grade(session, student, item.assignment)
+    rows = _list(session, student)
+    assert [r["practice_rank"] for r in rows] == [1, None]
+    assert [r["practice_reason"] for r in rows] == ["retry", None]
+    assert all(r["can_check"] for r in rows)
 
 
 def test_mastery_excludes_unpublished_unavailable_flagged_and_unresolved_grades(
@@ -515,6 +597,7 @@ def test_active_same_revision_target_revokes_cached_self_check(client, session):
     headers = authorize(client, student)
     practice = client.get("/v1/student/practice", headers=headers).json()
     assert practice["items"][0]["target"]["kind"] == "objective"
+    assert practice["items"][0]["practice_rank"] == 1
     assert b.prompt not in str(practice)
     for item in (original, alternative):
         response = client.post(
@@ -539,7 +622,10 @@ def test_legacy_read_only_mistake_cannot_displace_actionable_practice(session):
         title="Legacy",
     )
     _grade(session, student, _assign(session, assignment, version).assignment)
-    assert [row["can_check"] for row in _list(session, student)] == [True, False]
+    rows = _list(session, student)
+    assert [row["can_check"] for row in rows] == [True, False]
+    assert [row["practice_rank"] for row in rows] == [1, None]
+    assert [row["practice_reason"] for row in rows] == ["retry", None]
 
 
 @pytest.mark.parametrize("restriction", ["withdrawn", "requested", "legal_hold", "approved"])
@@ -599,7 +685,9 @@ def test_student_receives_summary_only_and_stale_work_has_no_weak_label(client, 
     assert res.status_code == 200
     body = res.json()
     (state,) = body["mastery"]
-    assert state["model_version"] == "practice-mastery-v2"
+    assert state["model_version"] == "practice-mastery-v3"
+    assert state["review_in_days"] is None and state["review_due"] is False
+    assert all(row["practice_reason"] in (None, "retry") for row in body["items"])
     assert state["attempt_count"] == 5 and state["evidence_level"] == "limited"
     assert state["level"] == "insufficient" and state["mastery_percent"] is None
     assert not any(row["review_due"] for row in body["items"])

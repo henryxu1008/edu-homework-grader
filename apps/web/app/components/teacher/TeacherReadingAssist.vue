@@ -5,12 +5,12 @@ import { fetchCurrentPrincipal } from '../../lib/student-api'
 import {
   fetchReadingAssistance, type ReadingAssistancePoint, type ReadingContext, type ReadingSemanticEvidence,
 } from '../../lib/teacher-api'
-import { checkGroups, riskLabels, validSemanticPoint } from '../../lib/teacher-reading-evidence'
+import { checkGroups, passageContext, riskLabels, validSemanticPoint } from '../../lib/teacher-reading-evidence'
 
 const props = defineProps<{
   taskId: string; version: number; disabled: boolean; passage?: string | null; answer?: string | null
 }>()
-const points = ref<Array<ReadingAssistancePoint & { warning: string; semantic?: ReadingSemanticEvidence }>>([])
+const points = ref<Array<ReadingAssistancePoint & { warning: string; semantic?: ReadingSemanticEvidence; original?: ReturnType<typeof passageContext> }>>([])
 const state = ref<'idle' | 'loading' | 'error' | 'stale'>('idle')
 let pending: AbortController | undefined
 
@@ -50,6 +50,15 @@ const semanticHints = {
   contradicted: '作答与原文可能有出入',
   insufficient: '现有片段不足以判断',
 } as const
+
+function semanticHint(result: ReadingSemanticEvidence) {
+  const values = Object.values(result.checks)
+  if (result.status === 'insufficient' && values.includes('aligned')
+    && !values.includes('unknown') && !values.includes('conflict')) {
+    return '片段之间的关系尚未核实，请对照全文检查指代、时间和动作归属'
+  }
+  return semanticHints[result.status]
+}
 
 const contextKeys = ['source', 'anchor', ...Object.keys(fields)] as (keyof ReadingContext)[]
 
@@ -110,7 +119,8 @@ async function analyse() {
     points.value = data.points.map((point, index) => {
       const { code, subject, evidence, reason, risks, context } = point
       const semantic = data.schema_version === 'reading-evidence-v3' ? data.points[index].semantic : undefined
-      return { code, subject, evidence, reason, risks, context, warning: warnings(point, semantic), semantic }
+      const original = semantic && props.passage ? passageContext(props.passage, semantic.source_quotes) : null
+      return { code, subject, evidence, reason, risks, context, warning: warnings(point, semantic), semantic, original }
     })
     state.value = 'idle'
   } catch (error) {
@@ -144,7 +154,7 @@ async function analyse() {
         </div>
         <template v-if="point.semantic">
           <p class="semantic-hint" :class="{ caution: point.semantic.status !== 'supported' }">
-            {{ semanticHints[point.semantic.status] }}
+            {{ semanticHint(point.semantic) }}
           </p>
           <div class="checks">
             <span v-for="group in checkGroups(point.semantic.checks)" :key="group.status" :class="group.status">
@@ -154,7 +164,12 @@ async function analyse() {
           <div class="excerpts">
             <div>
               <h4>原文依据</h4>
-              <p v-for="(quote, i) in point.semantic.source_quotes" :key="i" class="excerpt" lang="en">{{ quote }}</p>
+              <div v-for="(quote, i) in point.semantic.source_quotes" :key="i" class="citation">
+                <span v-if="point.semantic.source_quotes.length > 1" class="citation-role">
+                  {{ point.context.anchor && quote.includes(point.context.anchor) ? '含关键短语' : '关联原文' }}
+                </span>
+                <p class="excerpt" lang="en">{{ quote }}</p>
+              </div>
               <p v-if="!point.semantic.source_quotes.length" class="missing">未提取原文片段，请查看全文。</p>
             </div>
             <div>
@@ -163,6 +178,12 @@ async function analyse() {
               <p v-else class="missing">未提取相关片段，请查看完整作答。</p>
             </div>
           </div>
+          <details v-if="point.original?.partial" class="full-passage">
+            <summary>对照全文 · {{ point.semantic.source_quotes.length ? '检查引文之外的指代、时间与因果' : '查找相关原句' }}</summary>
+            <p v-if="point.original.ambiguous">原文有重复片段，无法唯一定位，请结合上下文核对。</p>
+            <p v-else-if="point.semantic.source_quotes.length">高亮处为本次引用。请核实前后句是否改变了含义。</p>
+            <p class="passage-text" lang="en"><template v-for="(part, n) in point.original.parts" :key="n"><mark v-if="part.cited">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></p>
+          </details>
         </template>
         <p v-else-if="point.context.source" class="quote"><span>原文</span>{{ point.context.source }}</p>
         <p v-if="point.context.anchor || point.evidence" class="anchor">
@@ -204,8 +225,14 @@ h3 { color: #374483; font-size: 15px; }
 .checks span { padding: 3px 8px; border-radius: 5px; background: #eaf0fa; }
 .checks .conflict, .checks .unknown { background: #fff1de; color: #834711; }
 .checks b { margin-right: 4px; }
+.citation + .citation { border-top: 1px solid #e5e9f3; margin-top: 8px; padding-top: 8px; }
+.citation-role { color: #52617b; font-weight: 600; font-size: 12px; }
 .excerpts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 10px 0; }
 .excerpts > div { padding: 12px; border-radius: 8px; border: 1px solid #dfe5f3; background: white; }
+.full-passage { margin: 10px 0; color: #394879; font-size: 13px; }
+.full-passage summary { padding: 7px 0; font-weight: 600; cursor: pointer; }
+.passage-text { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; margin-top: 6px; }
+.passage-text mark { background: #ffe8ac; color: #47330b; }
 .excerpts h4, .previous, .missing { font-size: 13px; color: #536588; }
 .excerpt { color: var(--ink); white-space: pre-wrap; margin-top: 5px; }
 .excerpt + .excerpt { padding-top: 6px; border-top: 1px dashed #dfe5f3; }
