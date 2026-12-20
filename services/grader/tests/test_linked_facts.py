@@ -191,7 +191,12 @@ def test_a_name_is_not_enough_to_verify_the_action(continuation, ids):
 
 @pytest.mark.parametrize("extra", ["", " The Falcons lost the final. The Lions won."])
 @pytest.mark.parametrize(
-    "prompt", ["What are North and South called?", "What are the names of North and South?"]
+    "prompt",
+    [
+        "What are North and South called?",
+        "What are the names of North and South?",
+        "What nicknames do North and South use?",
+    ],
 )
 def test_names_are_complete_facts_when_the_question_requests_names(extra, prompt):
     answer = "North is called the Falcons. South is called the Lions."
@@ -270,3 +275,68 @@ def test_linked_polarity_is_scoped_to_the_requested_action(source, answer, promp
     )
     point = reconcile(request, old, facts(finding(1, [1, 2]))).points[0]
     assert (point.semantic.status == "supported") == supported
+
+
+@pytest.mark.parametrize(
+    "action,claim,reference",
+    [
+        ("won 3 medals", "won 9 medals", "is called the Falcons"),
+        ("won the final", "did not win the final", "won the final"),
+        ("won the final but did not win the cup", "did not win the final", "is called the Falcons"),
+    ],
+)
+def test_reviewing_an_alias_checks_the_action_even_when_the_original_risk_was_only_ownership(
+    action, claim, reference
+):
+    request, old = snapshot(
+        f"The Falcons {claim}. The Lions lost their semifinal.",
+        f"North is called the Falcons. South plays as the Lions. The Falcons {action}. The Lions lost the semifinal.",
+        rubric(
+            ("North", reference, "won their final"),
+            ("South", "plays as the Lions", "lost the semifinal"),
+        ),
+        "How did North and South each do?",
+    )
+    assert old.points[0].risks == ["ownership"]
+    first, second = reconcile(request, old, facts(finding(1, [1, 3]), finding(2, [2, 4]))).points
+    assert first.reason == "needs_check"
+    assert set(first.risks) == {"ownership", "insufficient"}
+    assert not second.risks
+
+
+def test_source_bundles_bind_to_the_question_and_the_correct_point():
+    from edu_grader.semantic_review import decode_findings, response_schema
+
+    request, old = teams()
+    content = content_for(request, old)
+    refs = json.loads(content)["points"]
+    assert refs[0]["citation_options"][0] == "1+3"
+    assert refs[1]["citation_options"][0] == "2+4"
+    raw = [
+        dict(point=i, line_set=ref["citation_options"][0], checks=finding()["checks"])
+        for i, ref in enumerate(refs, 1)
+    ]
+    result = decode_findings(content, json.dumps({"points": raw}))
+    assert [v.source_ids for v in result.points] == [[1, 3], [2, 4]]
+    schema = response_schema(content)["$defs"]["LineDecision"]["properties"]["line_set"]
+    assert "1+3" in schema["enum"] and "2+4" in schema["enum"]
+    for invalid in ("2+4", "1+3+3", "1", "9", ""):
+        with pytest.raises(ValueError):
+            decode_findings(
+                content, json.dumps({"points": [raw[0] | {"line_set": invalid}, raw[1]]})
+            )
+    with pytest.raises(ValueError):
+        decode_findings(content, json.dumps({"points": raw[1:]}))
+
+
+def test_retrieval_uses_the_question_and_not_the_answer():
+    material = "The shop called its old van the Rocket. A gate was locked. The Rocket carried the tent. The wind dropped."
+    rule = rubric(("", "carried the tent", "delivered a tent"))
+
+    def options(text):
+        return json.loads(
+            content_for(*snapshot(text, material, rule, "What did the old van carry?"))
+        )["points"][0]["citation_options"]
+
+    assert options("The tent.")[0] == "1+3"
+    assert options("The tent.") == options("The wind dropped.")

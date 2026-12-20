@@ -8,10 +8,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import re
+from collections import Counter
+from itertools import combinations
 
 from .contextual_reading import JointEvidence, TextRange
-from .reading import _NEGATION, _contains, _content, _words
-from .reading_assistance import AssistanceRequest, _RELATIONS
+from .reading import _NEGATION, _contains, _content, _numbers, _words
+from .reading_assistance import AssistanceRequest, _RELATIONS, _terms
+from .reading_quantities import compare_quantities
 
 _DAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
 _DAY = re.compile(r"\b(?:" + "|".join(_DAYS) + r")\b")
@@ -30,7 +33,7 @@ _ALIAS = re.compile(
 
 _NAMING_QUESTION = re.compile(
     r"^(?:what|which|how)\b.*\b(?:called|named|known as|play as)(?: respectively)?$"
-    r"|^(?:what|which)\b.*\b(?:names?|nicknames?|aliases) (?:of|for)\b"
+    r"|^(?:what|which)\b.*\b(?:names?|nicknames?|aliases) (?:of|for|do|does|did|are|were)\b"
 )
 
 
@@ -60,7 +63,9 @@ def _polarity_conflict(source: str, fact: str, names: tuple[str, ...], prompt: s
         asked = set(_content(prompt)) & (set(_content(detail)) - set(predicate))
         if not _NEGATION.search(head) and _NEGATION.search(fact) and not asked:
             # A denial of the main action cannot borrow an unrelated negative.
-            if not set(answer).intersection(_content(detail)):
+            if set(answer) & set(predicate) or not (
+                set(answer) - {"not", "no", "never"}
+            ).intersection(_content(detail)):
                 return True
         if answer and predicate[: len(answer)] == answer and not asked:
             source = head
@@ -87,6 +92,14 @@ class EvidencePath:
         # The anchor may identify the team while a different sentence records
         # its result. An alias match alone cannot rescue the opposite result.
         if _polarity_conflict(self.assertion, fact, self.names, _words(prompt)):
+            return True
+        quantity = compare_quantities(self.assertion, fact)
+        if quantity == "conflict":
+            return True
+        # Optional converters may be unavailable. A changed count in a
+        # linked action cannot then inherit support from a name definition.
+        counts, claimed = _numbers(self.assertion.split()), _numbers(fact.split())
+        if quantity == "unknown" and counts and claimed and counts != claimed:
             return True
         expected, actual = set(_content(self.assertion)), set(_content(fact))
         return any(
@@ -195,12 +208,12 @@ def link_passage(
             elif _contains(texts[line - 1], alias) and (
                 _label(subject) in pair
                 or expected in pair
-                or _contains(_words(request.text), canonical)
                 or _contains(_words(request.prompt), canonical)
             ):
                 if names and names != pair:
                     ambiguous = True
                 required.add(n)
+                assertion = texts[line - 1]
                 names = pair
             else:
                 continue
@@ -224,3 +237,79 @@ def link_passage(
             if re.search(r"\b(?:days? (?:after|before|earlier|later))\b", _words(request.text)):
                 relative = (explicit[0], subjects[1 - subjects.index(explicit[0])])
     return Links(tuple(paths), labels, relative)
+
+
+# Retrieval is independent of the student answer and its score. Question
+# terms absent from the anchor identify facts that another line may supply.
+_LINK_BACK = re.compile(
+    r"\b(?:this|that|these|those|it|its|their|them|they|he|she|his|her|there|then|"
+    r"for that reason|as a result|in turn|so did|did so|the same|following|later|earlier)\b"
+)
+_BACKGROUND = frozenset(
+    "who what where when which why how did does were was give state answer each both and or for with from about into have had than their this that they some other".split()
+)
+
+
+def citation_options(
+    request: AssistanceRequest, links: Links, spans: list[TextRange]
+) -> list[list[str]]:
+    """Rank short citation paths without inserting any quotation into the verdict."""
+    if not 3 <= len(spans) <= 8:
+        return [[] for _ in links.paths]
+    texts = [_words(request.reading_material[s.start : s.end]) for s in spans]
+
+    def keys(t: str) -> set[str]:
+        return {w for w in _terms(t) if len(w) > 2} - _BACKGROUND
+
+    terms = list(map(keys, texts))
+    frequency = Counter(w for words in terms for w in words)
+    question = keys(_words(request.prompt))
+    subjects = [keys(_words(p.subject)) for p in request.rule.scoring_points]
+    ordered = []
+    for i, path in enumerate(links.paths):
+        required = path.required if len(path.required) <= 3 else frozenset({path.anchor})
+        other = set().union(*(words for n, words in enumerate(subjects) if n != i)) - subjects[i]
+        missing = (question | subjects[i]) - set().union(*(terms[n - 1] for n in required)) - other
+        candidates = {}
+        for n, words in enumerate(terms, 1):
+            if n in required:
+                continue
+            # A later clause may supply the *effect* of a quoted cause or
+            # establish an identity. Both directions matter.
+            shared = missing & words
+            value = sum(1 / frequency[w] for w in sorted(shared))
+            if shared & subjects[i]:
+                value += 1.5
+            if words & other and not words & subjects[i]:
+                value -= 1
+            if any(n == ref + 1 for ref in required) and _LINK_BACK.search(texts[n - 1]):
+                value += 1.1
+            if any(n + 1 == ref and _LINK_BACK.search(texts[ref - 1]) for ref in required):
+                value += 1.1
+            if any(a.anchor == n and j != i for j, a in enumerate(links.paths)):
+                value -= 1.5
+            candidates[n] = value - 0.95
+        # Require the reviewer to examine the best matching context, not
+        # just the literal anchor. It can mark any dimension unknown. If
+        # there is a tie at the boundary, leave the choice to the reviewer.
+        ranked = sorted(
+            (n for n, score in candidates.items() if score > 0), key=candidates.get, reverse=True
+        )
+        limit = 3 - len(required)
+        if len(ranked) > limit and limit:
+            threshold = candidates[ranked[limit]]
+            ranked = [n for n in ranked if candidates[n] > threshold]
+        # A second extra line needs more than a single topical word.
+        # Keep a weaker candidate available to the semantic reviewer.
+        if len(ranked) > 1 and candidates[ranked[1]] < 0.5:
+            ranked = ranked[:1]
+        for n in ranked[:limit]:
+            required = required.union({n})
+            candidates.pop(n)
+        choices = {}
+        for size in range(4 - len(required)):
+            for extra in combinations(candidates, size):
+                ids = sorted(required.union(extra))
+                choices["+".join(map(str, ids))] = sum(candidates[n] for n in extra)
+        ordered.append(sorted(choices, key=choices.get, reverse=True))
+    return ordered

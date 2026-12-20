@@ -163,7 +163,13 @@ def test_evidence_is_reconstructed_from_unicode_offsets_and_only_known_fields_ar
     body = json.loads(content_for(request, old))
     assert set(body) == {"passage", "question", "answer", "points"}
     assert body["points"] == [
-        {"point": 1, "subject": "", "reference": "the bell rope had snapped", "anchor_line": 1}
+        {
+            "point": 1,
+            "subject": "",
+            "reference": "the bell rope had snapped",
+            "anchor_line": 1,
+            "citation_options": ["1+2", "1+2+3"],
+        }
     ]
     assert body["answer"] == request.text and body["question"] == request.prompt
     reviewed = reconcile(request, old, facts(finding(source_ids=[2, 1])))
