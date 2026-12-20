@@ -223,3 +223,50 @@ def test_naming_question_cannot_transfer_a_name_between_teams():
     )
     result = reconcile(request, old, facts(finding(1, [1]), finding(2, [2])))
     assert all(p.reason == "needs_check" for p in result.points)
+
+
+@pytest.mark.parametrize(
+    "source,answer,prompt,supported",
+    [
+        ("won the final without conceding a goal", "won the final", "How did North do?", True),
+        (
+            "won the final but did not win the cup",
+            "won the final",
+            "How did North do in the final?",
+            True,
+        ),
+        (
+            "did not win the final without conceding a goal",
+            "won the final",
+            "How did North do?",
+            False,
+        ),
+        (
+            "won the final without conceding a goal",
+            "did not win the final",
+            "How did North do?",
+            False,
+        ),
+        (
+            "won the final without conceding a goal",
+            "conceded a goal",
+            "Did North concede a goal?",
+            False,
+        ),
+        (
+            "won the final without conceding a goal",
+            "won the final",
+            "Did North win without conceding a goal?",
+            False,
+        ),
+    ],
+)
+def test_linked_polarity_is_scoped_to_the_requested_action(source, answer, prompt, supported):
+    request, old = snapshot(
+        f"North {answer}.",
+        f"North is called the Falcons. The Falcons {source}.",
+        rubric(("", "North is called the Falcons", "won the final")),
+        prompt,
+    )
+    point = reconcile(request, old, facts(finding(1, [1, 2]))).points[0]
+    assert (point.semantic.status == "supported") == supported

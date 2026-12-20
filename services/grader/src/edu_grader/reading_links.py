@@ -42,6 +42,31 @@ def _label(text: str) -> str:
     return text.removeprefix("the ")
 
 
+def _predicate(text: str, names: tuple[str, ...]) -> list[str]:
+    for name in names:
+        if _label(text).startswith(name + " "):
+            text = _label(text).removeprefix(name + " ")
+            break
+    return _content(text)
+
+
+def _polarity_conflict(source: str, fact: str, names: tuple[str, ...], prompt: str) -> bool:
+    # A trailing adjunct can negate a separate event. Ignore it only when
+    # the answer restates the leading predicate and does not answer the adjunct.
+    boundary = re.search(r"\b(?:without|except|instead of|but|although|even though)\b", source)
+    if boundary and _NEGATION.search(source, boundary.start()):
+        head, detail = source[: boundary.start()].strip(), source[boundary.end() :].strip()
+        predicate, answer = _predicate(head, names), _predicate(fact, names)
+        asked = set(_content(prompt)) & (set(_content(detail)) - set(predicate))
+        if not _NEGATION.search(head) and _NEGATION.search(fact) and not asked:
+            # A denial of the main action cannot borrow an unrelated negative.
+            if not set(answer).intersection(_content(detail)):
+                return True
+        if answer and predicate[: len(answer)] == answer and not asked:
+            source = head
+    return bool(_NEGATION.search(source)) != bool(_NEGATION.search(fact))
+
+
 @dataclass(frozen=True)
 class EvidencePath:
     anchor: int
@@ -50,7 +75,7 @@ class EvidencePath:
     assertion: str = ""
     ambiguous: bool = False
 
-    def incomplete(self, ids: list[int], fact: str | None) -> bool:
+    def incomplete(self, ids: list[int], fact: str | None, prompt: str = "") -> bool:
         if self.ambiguous or not self.required.issubset(ids):
             return True
         if self.names and not fact:
@@ -61,7 +86,7 @@ class EvidencePath:
             return True
         # The anchor may identify the team while a different sentence records
         # its result. An alias match alone cannot rescue the opposite result.
-        if bool(_NEGATION.search(self.assertion)) != bool(_NEGATION.search(fact)):
+        if _polarity_conflict(self.assertion, fact, self.names, _words(prompt)):
             return True
         expected, actual = set(_content(self.assertion)), set(_content(fact))
         return any(

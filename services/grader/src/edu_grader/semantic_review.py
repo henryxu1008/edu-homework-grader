@@ -207,7 +207,7 @@ def reconcile(
         checks = verdict.checks
         status = checks.status()
         claim = claim_for(request, i, links)
-        if status == "supported" and links.paths[i].incomplete(ids, claim.fact):
+        if status == "supported" and links.paths[i].incomplete(ids, claim.fact, request.prompt):
             # Incomplete cross-sentence evidence is local to this point. Preserve
             # the original model checks for inspection without endorsing them.
             status = "insufficient"
