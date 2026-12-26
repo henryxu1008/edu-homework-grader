@@ -26,12 +26,21 @@ _UNITS_BY_NAME = {
     "h": "hour",
     "s": "second",
     "mi": "mile",
-    "ml": "milliliter",
-    "millilitres": "milliliter",
-    "milliliters": "milliliter",
-    "mm": "millimeter",
+    "kilo": "kilogram",
+    "kilos": "kilogram",
 }
-_SINGULAR = set(_UNITS.values()) | {"meter", "liter", "kilometer", "centimeter"}
+_SINGULAR = set(_UNITS.values()) | {"meter", "liter", "kilometer", "centimeter", "kilo"}
+for _symbol, _unit in (
+    ("ml", "milliliter"),
+    ("cl", "centiliter"),
+    ("dl", "deciliter"),
+    ("mm", "millimeter"),
+):
+    _UNITS_BY_NAME[_symbol] = _unit
+    for _name in (_unit, _unit[:-2] + "re"):
+        _SINGULAR.add(_name)
+        _UNITS_BY_NAME[_name] = _UNITS_BY_NAME[_name + "s"] = _unit
+_UNIT_NAME = "(?:" + "|".join(sorted(_UNITS_BY_NAME)) + r")\b"
 _ARTICLE = re.compile(r"\ban? (?=(?:" + "|".join(sorted(_SINGULAR)) + r")\b)")
 _DENOMINATORS = [
     "third",
@@ -46,8 +55,10 @@ _DENOMINATORS = [
     "twelfth",
 ]
 _FRACTION = re.compile(
-    rf"\b(a|{_WORD}|\d+)[ -]({'|'.join(_DENOMINATORS)})(s?)\b(?= (?:of|as|and)\b|[.,;]|$)"
+    rf"\b(a|{_WORD}|\d+)[ -]({'|'.join(_DENOMINATORS)})(s?)\b"
+    rf"(?= (?:of|as|and)\b| {_UNIT_NAME}|[.,;!?]|$)"
 )
+_PERCENT = re.compile(r"(?<![\w./])(\d+(?:\.\d+)?) *(?:%(?!\w)|percent\b)")
 _SIGNAL = re.compile(rf"\d|[¼½¾]|\b(?:{_WORD}|once|twice|half|quarters?|dozen)\b")
 _UNSAFE = re.compile(
     r"[+−–—<>≈~%$£€]|-\s*\d|\d[:,]\d|\d\.\d+\.\d|(?<!\d)/|/(?!\d)|(?<!\d)\.\d|"
@@ -56,12 +67,20 @@ _UNSAFE = re.compile(
     r"more than|less than|fewer than|under|over|up to|minus|negative|plus|point) +\d"
 )
 _NUMBER = re.compile(r"\d+(?:\.\d+|/\d+)?")
+_RATE_MARKER = re.compile(r"\b(?:every|per|each) (?=\d)")
 _PERIOD = {"daily": "day", "weekly": "week", "monthly": "month", "yearly": "year"}
 _PART = {"quarter": "1/4", "half": "1/2"}
-_MIXED = re.compile(r"(?<![\w./])(\d+)(?: ([a-z]+))? and (1/2|[13]/4)\b(?= ([a-z]+)|[.,!?;:]|$)")
+_MIXED = re.compile(r"(?<![\w./])(\d+)(?:(?: ([a-z]+))? and | )(\d+/\d+)\b(?= ([a-z]+)|[.,!?;:]|$)")
+_MEASURE_PAIR = re.compile(
+    rf"(?<![\w./])({_NUMBER.pattern}) *({_UNIT_NAME})"
+    rf"( and | plus | *\+ *| )({_NUMBER.pattern}) *({_UNIT_NAME})"
+)
 _PROFORM = re.compile(
     rf"\b(?:{'|'.join(sorted(_COLORS))}) one(?=$|[.,!?;:]| (?:that|which|is|was|had|has)\b)"
-    r"|\bthe one(?= (?:that|full of|with|where|which|for|by|at|in|on)\b)"
+    rf"|\bthe one(?! in (?:\d|{_WORD}\b))(?= (?:that|who|whom|whose|full of|with|where|which|for|by|at|in|on|"
+    r"near|beside|behind|under|above|below|from|he|she|we|they|you|i|is|was|called|named|shaped|colou?red|showing)\b|[.,!?;:]|$)"
+    r"|\b(?:this|that|which|the (?:other|same|first|last|next|new|old|smaller|larger)) one"
+    r"(?=$|[.,!?;:]| (?:that|which|with|is|was|had|has)\b)"
     r"|\bone(?= (?:up|away|back) (?:from|at|in|to|by|where)\b)"
 )
 
@@ -87,8 +106,20 @@ def _prepare(text: str) -> str:
     text = " ".join(text.casefold().split())
     # A pronoun can stand in for an object without introducing a count.
     text = _PROFORM.sub("it", text)
+    text = re.sub(r"\b(?:at once|once more)\b", "", text)
     # Temporal conjunctions have no numerical content.
     return re.sub(r"\bonce (?=(?:the|he|she|it|we|they|i|you|his|her|their)\b)", "", text)
+
+
+def starts_with_quantity(text: str) -> bool:
+    """Check the local position of an amount already verified by compare_quantities."""
+    text = _prepare(text)
+    return bool(
+        _SIGNAL.match(text)
+        or _ARTICLE.match(text)
+        or _FRACTION.match(text)
+        or re.match(r"a (?:half|quarter|dozen)\b", text)
+    )
 
 
 def _cardinal(match: re.Match[str]) -> str:
@@ -103,11 +134,25 @@ def _cardinal(match: re.Match[str]) -> str:
 
 def _mixed_amount(match: re.Match[str]) -> str:
     whole, before, part, after = match.groups()
-    if (before or after) not in _UNITS_BY_NAME:
+    if (before or after) and (before or after) not in _UNITS_BY_NAME:
         return match[0]
     # Keep different amounts separate, e.g. "a mile and half an hour".
-    if before and after not in {None, "before", "after", "later", "earlier", "late", "early"}:
+    if before and after not in {
+        None,
+        "before",
+        "after",
+        "later",
+        "earlier",
+        "late",
+        "early",
+        "long",
+        "wide",
+        "high",
+        "deep",
+    }:
         return match[0]
+    if not 0 < Fraction(part) < 1:
+        raise ValueError("Uncertain mixed fraction")
     return str(Fraction(whole) + Fraction(part)) + (f" {before}" if before else "")
 
 
@@ -121,13 +166,58 @@ def _fraction(match: re.Match[str]) -> str:
     return str(Fraction(value, denominator))
 
 
-def _normalize(text: str) -> str:
+def _percentage(match: re.Match[str]) -> str:
+    # Preserve ratio notation even for 100%, which is not a count of one item.
+    ratio = Fraction(match[1]) / 100
+    return f"{ratio.numerator}/{ratio.denominator}"
+
+
+def _joined_measure(text: str, registry) -> str:
+    """Combine adjacent components of one measure, never a list of observations or a rate."""
+    if len(_NUMBER.findall(text)) != 2 or _RATE_MARKER.search(text):
+        return text
+    match = _MEASURE_PAIR.search(text)
+    if not match:
+        return text
+    prefix, suffix = text[: match.start()], text[match.end() :]
+    if re.search(
+        r"\b(?:and|or|both|each|respectively|were|are|between)\b"
+        r"|\b[a-z]{3,}(?<!s)s (?:measured|weighed|took|lasted)\b",
+        prefix,
+    ):
+        return text
+    if not re.fullmatch(
+        r"(?: (?:long|wide|high|deep|tall|thick|later|earlier|altogether|in total))?[.,;!?]*",
+        suffix,
+    ):
+        return text
+    a, first, join, b, second = match.groups()
+    left, right = _UNITS_BY_NAME[first], _UNITS_BY_NAME[second]
+    if left == right or {left, right} & {"month", "year"}:
+        return text
+    item = registry.Quantity(Fraction(b), right)
+    if not item.is_compatible_with(left):
+        return text
+    extra = item.to(left).magnitude
+    # A juxtaposition or "and" denotes a smaller remainder. Only explicit
+    # addition can reverse unit order or carry a full unit.
+    if join.strip() not in {"+", "plus"} and (
+        extra >= 1 or registry.Quantity(1, right).to(left).magnitude >= 1
+    ):
+        return text
+    return f"{prefix}{Fraction(a) + extra} {first}{suffix}"
+
+
+def _normalize(text: str, registry=None) -> str:
     # Resolve fractions first, before grouping cardinals in "six and three quarters".
+    text = re.sub(rf"\b({_WORD}|\d+)-and-a-(half|quarter)\b-?", r"\1 and a \2 ", text)
+    text = re.sub(r"\ba (?=(?:hundred|thousand|million|billion)\b)", "one ", text)
     text = _FRACTION.sub(_fraction, text)
     text = re.sub(r"\b(?:three|3)[ -]quarters\b", "3/4", text)
     text = re.sub(r"\b(?:(?:a|one|1) )?(quarter|half)\b", lambda m: _PART[m[1]], text)
     text = _SPELLED.sub(_cardinal, text)
-    text = text.translate(str.maketrans({"¼": " 1/4", "½": " 1/2", "¾": " 3/4"}))
+    text = " ".join(text.translate(str.maketrans({"¼": " 1/4", "½": " 1/2", "¾": " 3/4"})).split())
+    text = re.sub(r"\bper cent\b", "percent", text)
     text = re.sub(r"(/\d+) (?:of )?an? ", r"\1 ", text)
     for adjective, dimension in (("long", "length"), ("wide", "width"), ("high", "height")):
         text = re.sub(
@@ -141,7 +231,16 @@ def _normalize(text: str) -> str:
     text = re.sub(r"\bonce(?= (?:a |an |each |every |per |\w+ly\b)|[.,!?;]|$)", "1 time", text)
     text = re.sub(r"\btwice\b", "2 times", text)
     text = re.sub(r"\btimes? an? ", "times every 1 ", text)
-    text = re.sub(r"\b(?:each|per|every) (?=[a-z])", "every 1 ", text)
+
+    # A distributive subject or recipient before a quantity ("each child
+    # received ...") is not a denominator like "each minute". Do not
+    # create an extra numeric observation in front of the actual amount.
+    def denominator(m: re.Match[str]) -> str:
+        if m[1] == "each" and m[2] not in _UNITS_BY_NAME and not _NUMBER.search(text[: m.start()]):
+            return m[0]
+        return "every 1 "
+
+    text = re.sub(r"\b(each|per|every) (?=([a-z]+)\b)", denominator, text)
     text = re.sub(
         r"\b(?:daily|weekly|monthly|yearly)\b", lambda m: "every 1 " + _PERIOD[m[0]], text
     )
@@ -153,7 +252,23 @@ def _normalize(text: str) -> str:
         text,
     )
     text = _ARTICLE.sub("1 ", text)
+    # A counted object can include modifiers ("a paper crane per minute").
+    # Resolve cardinals first so an earlier article cannot absorb the numerator.
+    text = re.sub(r"\ban? ([a-z]+(?: [a-z]+)*) (?=(?:per|each|every) \d)", r"1 \1 ", text)
     text = _MIXED.sub(_mixed_amount, text)
+    # A percentage following a quantity is a separate observation, not the
+    # fractional part of a mixed number ("1 kg and 50 percent").
+    text = _PERCENT.sub(_percentage, text)
+    # Scale only an explicit measurement. Never transfer a proportion to a
+    # nearby count or to a second amount that belongs to another object.
+    text = re.sub(
+        rf"(?<![\w./])(\d+/\d+) of (\d+(?:\.\d+)?) *(?={_UNIT_NAME})",
+        lambda m: f"{Fraction(m[1]) * Fraction(m[2])} ",
+        text,
+    )
+    text = re.sub(rf"(/\d+) of (?:an? )?(?={_UNIT_NAME})", r"\1 ", text)
+    if registry is not None:
+        text = _joined_measure(text, registry)
     if _UNSAFE.search(text) or re.search(r"\b(?:once|quarters?|dozen|half)\b|\d +\d", text):
         raise ValueError("Unresolved amount")
     return text
@@ -209,10 +324,19 @@ def _composition(left: str, right: str) -> Comparison | None:
     return "equivalent" if shares == expected else "conflict"
 
 
+def _rate_object(suffix: str) -> str:
+    """Keep the whole numerator, including modifiers, outside Pint's unit vocabulary."""
+    noun = _RATE_MARKER.split(suffix, maxsplit=1)[0].strip(" .,!?;:")
+    if not re.fullmatch(r"[a-z]+(?:[ -][a-z]+)*", noun):
+        raise ValueError("Unresolved count per period")
+    return re.sub(r"(?<=[a-z]{3})(?<!s)s$", "", noun)
+
+
 def _amounts(text: str, registry) -> dict[_Key, list[Fraction]]:
-    text = _normalize(text)
+    text = _normalize(text, registry)
     amounts: dict[_Key, list[Fraction]] = {}
-    for match in _NUMBER.finditer(text):
+    matches = list(_NUMBER.finditer(text))
+    for match in matches:
         prefix, suffix = text[: match.start()], text[match.end() :]
         if re.search(r"[\w/.:]$", prefix) or re.match(r"[/\d]|[a-z]+\d", suffix):
             raise ValueError("Malformed number")
@@ -220,6 +344,7 @@ def _amounts(text: str, registry) -> dict[_Key, list[Fraction]]:
         word = re.match(r"[ -]?([a-z]+)\b", suffix)
         label = word[1] if word else ""
         unit = _UNITS_BY_NAME.get(label)
+        per = bool(re.search(r"\b(?:every|per|each) $", prefix))
         if unit and unit not in {"month", "year"}:
             # Only whitelisted unit names reach Pint. Calendar periods have
             # variable durations, so never infer a fixed number of days.
@@ -227,11 +352,22 @@ def _amounts(text: str, registry) -> dict[_Key, list[Fraction]]:
             kind, key, value = "measure", quantity.units, quantity.magnitude
         elif unit:
             kind, key = "calendar", unit
+        elif (
+            len(matches) == 1
+            and ("/" in match[0] or "." in match[0])
+            and (label in {"of", "to", "in", "for", "on"} or not suffix.strip(" .,;!?"))
+        ):
+            kind, key = "share", _count_detail(suffix) if label == "of" else None
+            if label == "of" and not key:
+                raise ValueError("Unresolved share referent")
+        elif not per and _RATE_MARKER.search(text):
+            kind, key = "count", _rate_object(suffix)
         elif label in {"time", "times"}:
             kind, key = "count", "times"
+        elif len(matches) == 1 and (detail := _count_detail(suffix)):
+            kind, key = "count", detail
         else:
             kind, key = "count", label
-        per = prefix.endswith(("every ", "per ", "each "))
         amounts.setdefault(_Key(per, kind, key), []).append(value)
     return amounts
 
@@ -245,30 +381,13 @@ def _rate(amounts: dict[_Key, list[Fraction]], registry) -> tuple[_Key, _Key, Fr
         return None
     # A count is meaningful only for the same counted object per time.
     # Do not silently identify distance/time with a count, or rates with totals.
-    if top.kind == "count" and (not top.unit or bottom.unit != registry.second):
+    if top.kind != "measure" and (top.kind != "count" or bottom.unit != registry.second):
         return None
     return top, bottom, amounts[top][0] / amounts[bottom][0]
 
 
-def _per_object(text: str) -> str:
-    """Canonicalise only the count noun of an explicit frequency, before parsing."""
-    text = re.sub(r"\b(?:a|an) ([a-z]+) (?=(?:per|each|every) )", r"one \1 ", text)
-    return re.sub(
-        r"\b([a-z]{3,})(?<!s)s (?=(?:per|each|every|a|an) (?:\w+ )?(?:seconds?|minutes?|hours?|days?|weeks?)\b)",
-        r"\1 ",
-        text,
-    )
-
-
-def _count_detail(text: str) -> tuple[Fraction, tuple[str, ...]] | None:
+def _count_detail(suffix: str) -> tuple[str, ...] | None:
     """Isolate an explicit counted noun phrase, keeping its modifiers in order."""
-    matches = list(_NUMBER.finditer(text))
-    if len(matches) != 1:
-        return None
-    m = matches[0]
-    if re.search(r"[\w/.:]$", text[: m.start()]):
-        return None
-    suffix = text[m.end() :]
     words = []
     for word in re.findall(r"[a-z]+", suffix):
         if word in {"of", "the"} and not words:
@@ -301,24 +420,26 @@ def _count_detail(text: str) -> tuple[Fraction, tuple[str, ...]] | None:
         if word in _UNITS_BY_NAME:
             return None
         words.append(word)
-        if len(words) == 3:
-            break
     if not words or any(
         w in {"percent", "more", "fewer", "less", "before", "after"} for w in words
     ):
         return None
-    return Fraction(m[0]), tuple(words)
+    return tuple(words)
 
 
-def _same_counted_object(left: str, right: str) -> Comparison:
+def _same_counted_object(
+    left: dict[_Key, list[Fraction]], right: dict[_Key, list[Fraction]]
+) -> Comparison:
     """Permit 'bread rolls' for 'rolls', never 'red rolls' for 'blue rolls'."""
-    a, b = _count_detail(_normalize(left)), _count_detail(_normalize(right))
-    if not a or not b:
+    if len(left) != 1 or len(right) != 1:
         return "unknown"
-    shorter, longer = sorted((a[1], b[1]), key=len)
+    a, b = next(iter(left)), next(iter(right))
+    if not isinstance(a.unit, tuple) or not isinstance(b.unit, tuple):
+        return "unknown"
+    shorter, longer = sorted((a.unit, b.unit), key=len)
     if longer[-len(shorter) :] != shorter:
         return "unknown"
-    return "equivalent" if a[0] == b[0] else "conflict"
+    return "equivalent" if left[a] == right[b] else "conflict"
 
 
 def compare_quantities(reference: str, claim: str) -> Comparison:
@@ -340,8 +461,15 @@ def compare_quantities(reference: str, claim: str) -> Comparison:
         composition = _composition(left, right)
         if composition:
             return composition
-        left, right = _per_object(left), _per_object(right)
         expected, actual = _amounts(left, registry), _amounts(right, registry)
+        # A short answer can omit the referent of a share. If both sides
+        # name it, require the same noun phrase before comparing the values.
+        if len(expected) == len(actual) == 1:
+            x, y = next(iter(expected)), next(iter(actual))
+            if x.kind == y.kind == "share" and x.per == y.per:
+                if x.unit and y.unit and x.unit != y.unit:
+                    return "unknown"
+                return "equivalent" if expected[x] == actual[y] else "conflict"
         a, b = _rate(expected, registry), _rate(actual, registry)
         if a and b and a[:2] == b[:2]:
             return "equivalent" if a == b else "conflict"
@@ -351,7 +479,7 @@ def compare_quantities(reference: str, claim: str) -> Comparison:
             and expected.keys() != actual.keys()
             and all(key.kind == "count" and not key.per for key in expected.keys() | actual.keys())
         ):
-            return _same_counted_object(left, right)
+            return _same_counted_object(expected, actual)
     except ImportError:
         return "unknown"
     except (PintError, ValueError, ArithmeticError):

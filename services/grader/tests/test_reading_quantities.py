@@ -21,6 +21,12 @@ def test_conjunctions_and_non_numeric_text_need_no_optional_dependencies(monkeyp
         "The painter kept the violet brush and returned the yellow one.",
         "The red one was chosen.",
         "The one that fell off the shelf",
+        "The one who won the race",
+        "She kept the one he chose.",
+        "They picked the smaller one.",
+        "This one was louder.",
+        "Once more, she waved.",
+        "Go at once!",
     ):
         assert quantities.compare_quantities(phrase, "When she arrived") == "absent"
 
@@ -130,6 +136,75 @@ def test_invalid_unit_conversion_is_inconclusive(monkeypatch):
     ],
 )
 def test_quantity_comparison(reference, claim, result):
+    pytest.importorskip("number_parser")
+    pytest.importorskip("pint")
+    assert quantities.compare_quantities(reference, claim) == result
+    assert quantities.compare_quantities(claim, reference) == result
+
+
+@pytest.mark.parametrize(
+    ("reference", "claim", "result"),
+    [
+        ("one kilo and two hundred grams", "1200 g", "equivalent"),
+        ("one kilo plus a hundred grams", "1100 g", "equivalent"),
+        ("The parcel weighed 2 kg 75 g.", "2.075 kilos", "equivalent"),
+        ("two metres and seven centimetres", "207 cm", "equivalent"),
+        ("three minutes plus twenty seconds", "200 seconds", "equivalent"),
+        ("1 min + 4 s", "65 seconds", "conflict"),
+        ("one metre fifty centimetres", "105 cm", "conflict"),
+        ("two kilos", "200 grams", "conflict"),
+        ("one decilitre", "10 centiliters", "equivalent"),
+        ("three deciliters", "300 ml", "equivalent"),
+        ("two centilitres", "0.2 dl", "equivalent"),
+        ("4 cl", "400 ml", "conflict"),
+        ("a deciliter every minute", "6 litres per hour", "equivalent"),
+        ("one kilo of rice and 200 g of oats", "1200 grams", "unknown"),
+        ("The hat and bag weighed 1 kg and 250 g.", "1250 grams", "unknown"),
+        ("The lengths were 1 m and 50 cm.", "150 cm", "unknown"),
+        ("The bags weighed 2 kg and 500 g.", "2.5 kg", "unknown"),
+        ("two minutes then twenty seconds", "140 seconds", "unknown"),
+        ("two minutes and three minutes", "5 minutes", "unknown"),
+        ("1 km and 500 m per hour", "1.5 km", "unknown"),
+        ("2 km per hour and 300 m", "2.3 km", "unknown"),
+        ("2 metres plus 4 seconds", "6 metres", "unknown"),
+        ("about one kilo and 200 grams", "1200 g", "unknown"),
+        ("1 1/2 hours", "90 minutes", "equivalent"),
+        ("1½ litres", "150 cl", "equivalent"),
+        ("1 and 1/2", "1.5", "equivalent"),
+        ("one and a half", "1.5", "equivalent"),
+        ("one-and-a-half hours", "90 minutes", "equivalent"),
+        ("one and two thirds of an hour", "100 minutes", "equivalent"),
+        ("one fifth of a kilo", "200 grams", "equivalent"),
+        ("three tenths litre", "30 cl", "equivalent"),
+        ("seven-tenths of a metre", "70 cm", "equivalent"),
+        ("two thirds of a minute", "40 seconds", "equivalent"),
+        ("one third of 30 minutes", "10 minutes", "equivalent"),
+        ("60 percent of 1.5 kilograms", "900 grams", "equivalent"),
+        ("60 percent of 1.5 kilograms", "600 grams", "conflict"),
+        ("one third of 30 minutes per day", "10 minutes", "unknown"),
+        ("three fifths", "60 per cent", "equivalent"),
+        ("one tenth", "10%", "equivalent"),
+        ("40 percent of a kilo", "400 g", "equivalent"),
+        ("three fifths of the pupils", "60%", "equivalent"),
+        ("one third", "33.33%", "conflict"),
+        ("five tenths", "5 percent", "conflict"),
+        ("one fifth of the pears", "20% of the apples", "unknown"),
+        ("one kilo and 50%", "1.5 kg", "unknown"),
+        ("5%0", "1/200", "unknown"),
+        ("100%", "one", "unknown"),
+        ("1 3/2 hours", "150 minutes", "unknown"),
+        ("1 1/0 litres", "1 litre", "unknown"),
+        ("The one she picked was one metre long.", "100 cm", "equivalent"),
+        ("at once, he walked one kilometre", "2 km", "conflict"),
+        ("once more he lifted one kilo", "1000 g", "equivalent"),
+        ("one more cup", "two more cups", "conflict"),
+        ("one of the boxes", "two of the boxes", "conflict"),
+        ("one", "two", "conflict"),
+        ("the one day she worked", "48 hours", "conflict"),
+        ("once a week", "twice a week", "conflict"),
+    ],
+)
+def test_exact_measures_and_proportions(reference, claim, result):
     pytest.importorskip("number_parser")
     pytest.importorskip("pint")
     assert quantities.compare_quantities(reference, claim) == result
