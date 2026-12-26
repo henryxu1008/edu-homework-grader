@@ -389,7 +389,8 @@ def _rate(amounts: dict[_Key, list[Fraction]], registry) -> tuple[_Key, _Key, Fr
 def _count_detail(suffix: str) -> tuple[str, ...] | None:
     """Isolate an explicit counted noun phrase, keeping its modifiers in order."""
     words = []
-    for word in re.findall(r"[a-z]+", suffix):
+    clause = re.split(r"[.,;:!?]", suffix, maxsplit=1)[0]
+    for word in re.findall(r"[a-z]+", clause):
         if word in {"of", "the"} and not words:
             continue
         if word in {
@@ -420,6 +421,15 @@ def _count_detail(suffix: str) -> tuple[str, ...] | None:
         if word in _UNITS_BY_NAME:
             return None
         words.append(word)
+    # At a clause boundary, a regular past predicate after a plural head
+    # ("blue eggs remained") is outside the counted phrase. Never trim a
+    # pre-nominal modifier ("painted eggs") or assume the first noun is the head.
+    if (
+        len(words) >= 2
+        and re.fullmatch(r"[a-z]+(?<!s)s", words[-2])
+        and re.fullmatch(r"[a-z]{3,}ed", words[-1])
+    ):
+        words.pop()
     if not words or any(
         w in {"percent", "more", "fewer", "less", "before", "after"} for w in words
     ):
