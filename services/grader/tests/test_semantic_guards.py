@@ -286,6 +286,11 @@ def test_owner_must_govern_the_measurement_even_if_the_value_is_equivalent(first
     "location,ok",
     [
         ("north of the old mill", True),
+        ("north of the mill", True),
+        ("to the north of the mill", True),
+        ("south of the mill", False),
+        ("north of the castle", False),
+        ("near a shed north of the mill", False),
         ("to the north of the old mill", True),
         ("to the north of the old school", False),
         ("to the south of the old mill", False),

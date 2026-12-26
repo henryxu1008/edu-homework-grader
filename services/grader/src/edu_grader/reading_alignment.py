@@ -93,7 +93,7 @@ def _linked_location(subject: str, predicate: str, source: str, citations: tuple
 
 
 def _same_location(
-    reference: str,
+    references: list[str],
     predicate: str,
     text: str,
     source: str,
@@ -109,11 +109,21 @@ def _same_location(
     # "To the north of" can start the owner's complement. An embedded
     # direction (e.g. "near a tower to the north of") still belongs elsewhere.
     predicate = re.sub(r"^to the (?=(?:north|south|east|west) of )", "", predicate)
-    expected, actual = _LOCATION.search(reference), _LOCATION.search(predicate)
+    expected, actual = _LOCATION.search(references[0]), _LOCATION.search(predicate)
     if not expected or not actual or expected[1] != actual[1]:
         return False
-    landmark = _without_articles(expected[2])
-    if not landmark or landmark != _without_articles(actual[2]):
+    # Only accept a shorter landmark when the same point explicitly lists
+    # that complement. An alternative cannot change direction or add an owner.
+    landmark = _without_articles(actual[2])
+    if not landmark or (
+        landmark != _without_articles(expected[2])
+        and not any(
+            (option := _LOCATION.fullmatch(phrase))
+            and option[1] == expected[1]
+            and _without_articles(option[2]) == landmark
+            for phrase in references[1:]
+        )
+    ):
         return False
     if direct and not actual.start() and not _PLACEMENT.search(source):
         return True
@@ -174,13 +184,14 @@ def _comparison_bound(subject: str, text: str, source: str, answer: str) -> bool
 def _property_binding(
     subject: str,
     text: str,
-    reference: str,
+    references: list[str],
     prompt: str,
     amount: Comparison,
     source: str,
     citations: tuple[str, ...],
 ) -> Binding:
     """Distinguish a checked property from a role claim and from an unresolved attachment."""
+    reference = references[0]
     if not subject:
         return "other"
     matches = list(re.finditer(rf"\b{re.escape(subject)}\b", text))
@@ -190,7 +201,7 @@ def _property_binding(
     before, after = text[: match.start()].strip(), text[match.end() :].strip()
     direct = before in {"", "the"}
     if amount == "absent" and _LOCATION.search(reference) and _LOCATION.search(text):
-        if not _same_location(reference, after, text, source, direct, subject, citations):
+        if not _same_location(references, after, text, source, direct, subject, citations):
             return "unverified"
         return "location"
     if amount != "equivalent" or _AGENCY.search(text):
@@ -256,7 +267,7 @@ def align_point(
     """Compare only an already attributed clause. Never use a second answer to fill a gap."""
     point = request.rule.scoring_points[index]
     reference = point.evidence_phrases[0]
-    phrase, subject = _words(reference), _words(point.subject)
+    subject = _words(point.subject)
     actual, raw = claim.fact or "", claim.owner_text or _words(claim.text)
     # Resolve an attested "the blue one" before interpreting numerical
     # signals. Keep the literal predicate (including fractions and units).
@@ -285,7 +296,7 @@ def align_point(
             source = local[0].original
     source = _words(source)
     binding = _property_binding(
-        subject, raw, phrase, _words(request.prompt), amount, source, citations
+        subject, raw, point.phrases, _words(request.prompt), amount, source, citations
     )
     if (
         amount == "equivalent"
