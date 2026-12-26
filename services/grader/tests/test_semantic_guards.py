@@ -314,6 +314,10 @@ def test_spatial_ownership_requires_the_whole_landmark(location, ok, actor):
     "answer,ok",
     [
         ("The ribbon was 50 cm long. The rope measured 2 meters.", True),
+        ("The ribbon is exactly 50 cm long. The rope measured precisely 2 meters.", True),
+        ("The ribbon box is exactly 50 cm long. The rope measured 2 meters.", False),
+        ("The ribbon is exactly 50 cm wide. The rope measured 2 meters.", False),
+        ("The ribbon is about 50 cm long. The rope measured 2 meters.", False),
         ("The ribbon measured 2 meters. The rope was 50 cm long.", False),
         ("The ribbon was 50 cm long. The rope measured 4 meters.", False),
     ],

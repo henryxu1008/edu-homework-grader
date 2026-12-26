@@ -50,6 +50,17 @@ def test_inserting_and_removing_are_opposite_events():
         "the little key was removed from the lock",
     )
     assert not reversed_movement("what fit the lock", "the small key", "the short key")
+    assert not reversed_movement(
+        "which key fitted the lock",
+        "the small key",
+        "the small key she pulled out of her pocket fitted the lock",
+    )
+    assert reversed_movement(
+        "which key fitted the lock", "the small key", "the little key was pulled out of the lock"
+    )
+    assert not reversed_movement(
+        "what went into the tin", "rice", "the rice was taken out of the sack and put into the tin"
+    )
 
 
 def test_calendar_terms_require_a_matching_rubric_and_no_extra_values():

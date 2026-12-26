@@ -7,6 +7,8 @@ from .reading import _contains, _words
 from .reading_assistance import _terms
 from .reading_quantities import compare_quantities
 
+_DAYS = {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
+
 # Generic descriptions identify the field, but do not fill it. Exclude them
 # only for a question actually requesting that field. An explicitly accepted
 # rubric phrase (e.g. "another place") takes precedence over a generic pattern.
@@ -63,7 +65,7 @@ def missing_detail(prompt: str, actual: str, phrases: list[str]) -> bool:
             if len(fresh - {"around", "day", "date", "time", "month", "of", "on", "at"}) > 1:
                 continue
             return not _has_amount(slot) and not set(slot.split()).intersection(
-                "monday tuesday wednesday thursday friday saturday sunday next last before after".split()
+                _DAYS | {"next", "last", "before", "after"}
             )
         if kind == "price":
             return any(_has_amount(ref) for ref in refs) and not _has_amount(actual)
@@ -82,12 +84,29 @@ def missing_detail(prompt: str, actual: str, phrases: list[str]) -> bool:
 
 def reversed_movement(prompt: str, reference: str, actual: str) -> bool:
     """An identity-only answer is fine. A stated removal is not an insertion."""
-    if not prompt.startswith(("what ", "which ")) or not re.search(
-        r"\b(?:fits?|fitted|filled|fills?|put into|placed in|went into)\b", prompt
-    ):
+    entering = re.compile(r"\b(?:fits?|fitted|filled|fills?|put into|placed in|went into)\b")
+    target = entering.search(prompt)
+    if not prompt.startswith(("what ", "which ")) or not target:
         return False
-    leaving = r"\b(?:(?:comes?|came|coming|go|goes|went|moved?|pull(?:ed)?) out of|removed from|taken out)\b"
-    return bool(re.search(leaving, actual) and not re.search(leaving, prompt + " " + reference))
+    leaving = re.compile(
+        r"\b(?:(?:comes?|came|coming|go|goes|went|moved?|pull(?:ed)?) out of"
+        r"|removed from|taken out(?: of)?)\b"
+    )
+    if leaving.search(prompt) or leaving.search(reference):
+        return False
+
+    def complement(text: str) -> list[str]:
+        # Stop at the next event. "Pulled out of her pocket fitted the lock"
+        # names two different objects even with the punctuation removed.
+        phrase = entering.split(text, maxsplit=1)[0]
+        return _terms(re.split(r"\b(?:and|but|then|when|before|after|while)\b", phrase, maxsplit=1)[0])
+
+    destination = complement(prompt[target.end() :])
+    for event in leaving.finditer(actual):
+        origin = complement(actual[event.end() :])
+        if not destination or not origin or destination[-1] in origin:
+            return True
+    return False
 
 
 def calendar_equivalent(expected: str, actual: str, phrases: list[str]) -> bool:
@@ -104,7 +123,7 @@ def calendar_equivalent(expected: str, actual: str, phrases: list[str]) -> bool:
         return bool(index and 1 <= index <= 12 and calendar.month_name[index].lower() == expected)
     if not re.search(r"\bday of\b", expected):
         return False
-    days = set("monday tuesday wednesday thursday friday saturday sunday".split())
+    days = _DAYS
     asked = set(expected.split()) & {"dawn", "dusk", "noon", "midnight", "sunrise", "sunset"}
     weekday = set(actual.split()) & days
     if len(weekday) != 1 or len(asked) != 1:

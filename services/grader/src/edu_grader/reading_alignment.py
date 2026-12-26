@@ -32,6 +32,7 @@ _MEASUREMENT = re.compile(
     r"(?:(?:measures?|measured|weighed|weighs?|stood|was|were|is|are|had|has|"
     r"costs?|contains?|contained|takes?|took|lasts?|lasted|held|holds?) )?"
     rf"(?:(?:a |the )?{_PROPERTY} of )?"
+    r"(?:(?:exactly|precisely) )?"
 )
 _AGENCY = re.compile(
     r"\b(?:gave|gives?|given|told|showed|sent|sends?|handed|taught|asked|"
