@@ -276,7 +276,10 @@ def reconcile(
             status = "insufficient"
         if status == "supported":
             try:
-                risks = remaining_risks(request, i, old, checks, claim)
+                citations = tuple(
+                    request.reading_material[lines[n - 1].start : lines[n - 1].end] for n in ids
+                )
+                risks = remaining_risks(request, i, old, checks, claim, citations)
             except UnverifiedClaim:
                 status = "insufficient"
         if status != "supported":

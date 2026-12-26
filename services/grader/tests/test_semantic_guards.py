@@ -334,3 +334,105 @@ def test_measurements_can_belong_to_properties_but_must_not_migrate(answer, ok):
             req, old, facts(finding(actor="irrelevant", quantity="irrelevant"), finding(2))
         )
         assert "ownership" in unchecked.points[0].risks and "quantity" in unchecked.points[0].risks
+
+
+@pytest.mark.parametrize("actor", ["aligned", "irrelevant"])
+@pytest.mark.parametrize(
+    "answer,ok",
+    [
+        ("Pat left a basket beside the brass bell", True),
+        ("Pat left the basket beside the brass bell", True),
+        ("Pat left a basket beside the brass lamp", False),
+        ("Pat left a basket beside her brass bell", False),
+        ("Pat left a kite beside the brass bell", False),
+        ("Pat found a basket beside the brass bell", False),
+        ("Pat was beside the brass bell", False),
+        ("Pat's friend left a basket beside the brass bell", False),
+        ("Pat did not leave a basket beside the brass bell", False),
+    ],
+)
+def test_location_preserves_actor_placement_and_object(answer, ok, actor):
+    req, old = snapshot(
+        f"Roy sits behind the drummer and {answer}.",
+        "Pat left a basket beside the brass bell. Roy sat behind the drummer.",
+        rubric(
+            ("Pat", "beside the brass bell", "by the bell"),
+            ("Roy", "behind the drummer", "at the drummer's back"),
+        ),
+        "Where did Pat leave the basket and where did Roy sit?",
+    )
+    for point in old.points:
+        point.risks = ["ownership"]
+    first, second = reconcile(req, old, facts(finding(actor=actor), finding(2, actor=actor))).points
+    assert (not first.risks) == ok
+    assert not second.risks
+    if not ok:
+        old.points[0].risks = []
+        assert reconcile(req, old, facts(finding(), finding(2))).points[0].risks
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("swapped", [False, True])
+@pytest.mark.parametrize(
+    "topics,subjects",
+    [
+        (("Lemons", "Limes"), ("the lemons", "the limes")),
+        (("Lemons", "Limes"), ("the lemon", "the lime")),
+        (("First crate", "Second crate"), ("the first crate", "the second crate")),
+    ],
+)
+def test_only_an_explicit_topic_can_disambiguate_details_from_the_question(
+    topics, subjects, reverse, swapped
+):
+    details = ("warm", "cold") if swapped else ("cold", "warm")
+    claims = [f"{name}: {detail}" for name, detail in zip(topics, details, strict=True)]
+    req, old = snapshot(
+        ". ".join(reversed(claims) if reverse else claims) + ".",
+        f"{subjects[0].capitalize()} felt cold. {subjects[1].capitalize()} felt warm.",
+        rubric((subjects[0], "cold", "chilly"), (subjects[1], "warm", "hot")),
+        "Which felt cold and which felt warm?",
+    )
+    for actor in ("aligned", "irrelevant"):
+        result = reconcile(req, old, facts(finding(actor=actor), finding(2, actor=actor)))
+        for claim, point in zip(claims, result.points, strict=True):
+            assert "ownership" in point.semantic.previous_risks
+            assert bool(point.risks) == swapped
+            span = point.semantic.answer_quote
+            assert req.text[span.start : span.end] == claim
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    "predicate,ok",
+    [
+        ("carried a lantern", True),
+        ("carried a rope", False),
+        ("carried a lantern and a rope", False),
+        ("dropped a lantern", False),
+        ("never carried a lantern", False),
+        ("had a crew that carried a lantern", False),
+    ],
+)
+def test_colour_proform_requires_same_noun_and_action(reverse, predicate, ok):
+    first, second = "the pink raft carried a rope", f"the blue one {predicate}"
+    req, old = snapshot(
+        f"{second} and {first}." if reverse else f"{first} and {second}.",
+        "The pink raft carried a rope. The blue raft carried a lantern.",
+        rubric(("the pink raft", "a rope", "some rope"), ("the blue raft", "a lantern", "a lamp")),
+        "What did each raft carry?",
+    )
+    for actor in ("aligned", "irrelevant"):
+        one, two = reconcile(req, old, facts(finding(actor=actor), finding(2, actor=actor))).points
+        assert not one.risks
+        assert (not two.risks) == ok
+        quote = two.semantic.answer_quote
+        assert req.text[quote.start : quote.end] == second
+    if ok:
+        unchecked = finding(2, actor="irrelevant", action="irrelevant", relation="irrelevant")
+        assert "ownership" in reconcile(req, old, facts(finding(), unchecked)).points[1].risks
+        original = req.text
+        req.text = original.replace("pink raft carried", "pink raft's crew carried")
+        assert reconcile(req, old, facts(finding(), finding(2))).points[0].risks
+        req.text = original
+        req.text = req.text.replace("pink raft", "pink train")
+        assert reconcile(req, old, facts(finding(), finding(2))).points[1].risks
