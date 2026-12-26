@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 ENGINE_VERSION = "1.5.0"
-SHADOW_VERSION = "practice-bkt-shadow-v2"
+SHADOW_VERSION = "practice-bkt-shadow-v3"
 PARAMETERS = {"prior": 0.2, "learns": 0.15, "forgets": 0.0, "guesses": 0.2, "slips": 0.1}
 
 
@@ -67,6 +67,11 @@ class _Trial:
 
 def _summarize(trials: list[_Trial]) -> dict:
     paired = [row for row in trials if row.v3 is not None]
+
+    def mean_error(rows: list[_Trial], prediction: Callable[[_Trial], float]) -> float | None:
+        # Signed error on exactly the population being compared. Opposing errors can cancel.
+        return fmean(prediction(row) - row.full for row in rows) if rows else None
+
     return {
         "count": len(trials),
         "full_count": sum(row.full for row in trials),
@@ -76,7 +81,19 @@ def _summarize(trials: list[_Trial]) -> dict:
         else None,
         "paired_count": len(paired),
         "paired_bkt_brier": fmean((row.bkt - row.full) ** 2 for row in paired) if paired else None,
+        "paired_frequency_brier": fmean((row.frequency - row.full) ** 2 for row in paired)
+        if paired
+        else None,
         "paired_v3_brier": fmean((row.v3 - row.full) ** 2 for row in paired) if paired else None,
+        "mean_error": {
+            "bkt": mean_error(trials, lambda row: row.bkt),
+            "frequency": mean_error(trials, lambda row: row.frequency),
+        },
+        "paired_mean_error": {
+            "bkt": mean_error(paired, lambda row: row.bkt),
+            "frequency": mean_error(paired, lambda row: row.frequency),
+            "v3": fmean(row.v3 - row.full for row in paired) if paired else None,
+        },
     }
 
 
