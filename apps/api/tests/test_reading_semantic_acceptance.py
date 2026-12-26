@@ -625,6 +625,9 @@ def test_followup_study_requires_unique_inputs_and_registered_annotations(runner
         for a in t["responses"]:
             a["text"] = f"{t['id']} {a['kind']}"
     assert runner.FOLLOWUP_SEALED in runner.REGISTERED
+    assert runner.STRUCTURED_SEALED in runner.REGISTERED
+    assert runner.STRUCTURED_SEALED != runner.FOLLOWUP_SEALED
+    assert set(runner.EXPANDED_SEALED) == {runner.FOLLOWUP_SEALED, runner.STRUCTURED_SEALED}
     assert runner.model_digest(runner.FOLLOWUP_SEALED)
     runner.validate_large_fixture(items, annotated=True, expanded=True)
     assert sum(len(item["responses"]) for item in items) == 2064
