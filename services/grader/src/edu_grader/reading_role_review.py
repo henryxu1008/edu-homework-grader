@@ -9,6 +9,8 @@ from .contextual_reading import JointEvidence
 from .reading import _NEGATION, _contains, _words
 from .reading_alignment import _AGENCY, Alignment, align_point
 from .reading_assistance import AssistanceRequest, _terms
+from .reading_dependencies import DependencyEvidence
+from .reading_event_alignment import EventDecision, assess_event
 from .reading_facts import PointFact, SourceFact, prepare_facts
 from .reading_quantities import (
     _NUMBER,
@@ -338,3 +340,45 @@ def review_roles(
         for fact, point in zip(plan.points, result.points, strict=True)
     ]
     return result, reasons
+
+
+def review_with_events(
+    request: AssistanceRequest,
+    baseline: JointEvidence,
+    findings: Findings,
+    dependencies: DependencyEvidence | None = None,
+) -> tuple[ReviewedEvidence, list[str], tuple[EventDecision, ...] | None]:
+    """Offline comparison with optional, previously validated dependency evidence.
+
+    Absence means legacy replay. Never manufacture syntax from the text of an
+    archived response. A supplied but invalid record must raise before review.
+    """
+    if dependencies is not None:
+        dependencies.validate_request(request)
+    result, reasons = review_roles(request, baseline, findings)
+    if dependencies is None:
+        return result, reasons, None
+
+    audit = []
+    for index, point in enumerate(result.points):
+        quote = point.semantic.answer_quote
+        decision = (
+            assess_event(
+                request,
+                dependencies,
+                index,
+                source_quotes=point.semantic.source_quotes,
+                answer_quote=quote,
+            )
+            if quote is not None
+            else EventDecision("insufficient", "answer_quote")
+        )
+        audit.append(decision)
+        # Keep the underlying model's checks and citations intact. An independent
+        # conflict can put support on hold, but an incomplete parse alone cannot
+        # override a prior decision. Neither case grants credit.
+        if point.semantic.status == "supported" and (
+            decision.state == "conflict" or decision.reason in {"unbound_event", "different_event"}
+        ):
+            reasons[index] = _hold(point, f"{decision.state}/{decision.reason}")
+    return result, reasons, tuple(audit)

@@ -68,7 +68,8 @@ jobs:
             services/grader/tests/test_semantic_review.py services/grader/tests/test_semantic_guards.py \
             services/grader/tests/test_reading_answer_slots.py services/grader/tests/test_linked_facts.py \
             services/grader/tests/test_reading_facts.py services/grader/tests/test_reading_local.py \
-            services/grader/tests/test_reading_role_review.py scripts/tests/test_diagnose_reading_roles.py
+            services/grader/tests/test_reading_role_review.py scripts/tests/test_diagnose_reading_roles.py \
+            services/grader/tests/test_dependency_archive.py services/grader/tests/test_reading_event_alignment.py
       - name: Test rollback schema compatibility
         if: needs.changes.outputs.non_docs == 'true'
         run: python -m pytest -q scripts/k8s/test_check_rollback_schema.py

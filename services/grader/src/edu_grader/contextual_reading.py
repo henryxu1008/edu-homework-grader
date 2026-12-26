@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from spacy.pipeline import Lemmatizer
     from spacy.tokens import Doc, Span, Token
 
+    from .reading_dependencies import DependencyEvidence
+
 
 Focus = Literal["cause", "purpose", "sequence", "place", "quantity", "comparison", "detail"]
 
@@ -64,9 +66,28 @@ class Parser(Protocol):
 def joint_review(
     request: AssistanceRequest, similarity: SemanticSimilarity, model: Entailment, parser: Parser
 ) -> JointEvidence:
+    return _assemble(request, similarity, model, parser.extract(request))
+
+
+def joint_review_with_dependencies(
+    request: AssistanceRequest,
+    similarity: SemanticSimilarity,
+    model: Entailment,
+    parser: ContextParser,
+) -> tuple[JointEvidence, DependencyEvidence]:
+    """Opt-in for new offline captures only. Neither result embeds the other."""
+    observations, evidence = parser.extract_with_dependencies(request)
+    return _assemble(request, similarity, model, observations), evidence
+
+
+def _assemble(
+    request: AssistanceRequest,
+    similarity: SemanticSimilarity,
+    model: Entailment,
+    context: list[Observation],
+) -> JointEvidence:
     # The joint checks may add reasons for manual inspection. They cannot
     # override a warning from the original per-fact analysis.
-    context = parser.extract(request)
     baseline = assist_reading(request.rule, request.text, similarity, model)
     points = []
     for item, obs in zip(baseline.points, context, strict=True):
@@ -436,10 +457,27 @@ class ContextParser:
             return self.nlp(matches[0].original, disable=["ner"])
         return ref
 
-    def extract(self, request: AssistanceRequest) -> list[Observation]:
-        material = request.reading_material
-        source = self.nlp(material)
+    def _documents(self, request: AssistanceRequest) -> tuple[Doc, Doc, Doc]:
+        source = self.nlp(request.reading_material)
         question, answer = self.nlp.pipe([request.prompt, request.text], disable=["ner"])
+        return question, source, answer
+
+    def extract(self, request: AssistanceRequest) -> list[Observation]:
+        return self._observe(request, *self._documents(request))
+
+    def extract_with_dependencies(
+        self, request: AssistanceRequest
+    ) -> tuple[list[Observation], DependencyEvidence]:
+        """Offline, opt-in capture. Only full original documents have valid global offsets."""
+        from .reading_dependencies import DependencyEvidence
+
+        docs = self._documents(request)
+        return self._observe(request, *docs), DependencyEvidence.capture(request, *docs)
+
+    def _observe(
+        self, request: AssistanceRequest, question: Doc, source: Doc, answer: Doc
+    ) -> list[Observation]:
+        material = request.reading_material
         focus = _focus(request.prompt)
         points = request.rule.scoring_points
         subjects = [_words(p.subject) for p in points]
