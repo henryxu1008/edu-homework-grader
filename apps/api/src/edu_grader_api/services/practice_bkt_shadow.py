@@ -9,7 +9,7 @@ from statistics import fmean
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from .practice_events import replay
+from .practice_events import replay_items
 from .practice_follow_up import Work, follow_up
 from .practice_mastery import MODEL_VERSION, estimate
 
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 ENGINE_VERSION = "1.5.0"
-SHADOW_VERSION = "practice-bkt-shadow-v1"
+SHADOW_VERSION = "practice-bkt-shadow-v2"
 PARAMETERS = {"prior": 0.2, "learns": 0.15, "forgets": 0.0, "guesses": 0.2, "slips": 0.1}
 
 
@@ -84,30 +84,44 @@ def _evaluate(
     history: Iterable[Work], *, tenant_id: UUID, student_id: UUID, as_of: datetime
 ) -> dict:
     """Evaluate the authorized first-attempt projection at each new assignment's opening."""
-    fresh = {}
+    by_event = {}
     for work in history:
-        if work.fresh:
-            if work.first.attempt_number != 1 or fresh.setdefault(work.first, work) != work:
-                raise ValueError("Invalid first-attempt history")
+        if work.first.attempt_number != 1 or by_event.setdefault(work.first, work) != work:
+            raise ValueError("Invalid first-attempt history")
     groups = defaultdict(list)
-    for event in replay(fresh, tenant_id=tenant_id, student_id=student_id, as_of=as_of):
-        groups[event.class_id, event.subject, event.objective_revision_id].append(fresh[event])
+    for event in replay_items(by_event, tenant_id=tenant_id, student_id=student_id, as_of=as_of):
+        groups[event.class_id, event.subject, event.objective_revision_id].append(by_event[event])
 
     predict = None
     trials = []
     for group in groups.values():
+        # Submission timestamps belong to the entire paper. Within a paper, use the
+        # assigned order, never random item IDs (or outcomes), for BKT transitions.
+        group.sort(
+            key=lambda w: (
+                w.first.submitted_at,
+                w.opened_at,
+                w.feedback_at,
+                w.assignment_id,
+                w.position,
+            )
+        )
         # Score each item separately. Parallel assignments or questions on a single
         # paper cannot teach the model about each other before their first opening.
         for target in group:
-            prior = [
+            if not target.fresh:
+                continue
+            visible = [
                 work
                 for work in group
                 if work.assignment_id != target.assignment_id
                 and work.feedback_at < target.opened_at
             ]
+            # A repeat miss can start a cycle, but cannot be a fresh label or
+            # become an additional observation for any of the three predictors.
+            prior = [work for work in visible if work.fresh]
             if not prior:
                 continue
-            prior.sort(key=lambda w: (w.first.submitted_at, w.first.assignment_item_id))
             prefix = tuple(work.full for work in prior)
             if predict is None:
                 predict = _load_predictor()
@@ -119,7 +133,7 @@ def _evaluate(
             ).mastery_percent
             # Classify the opportunity using only the prior feedback. Selecting the
             # worst score on a mixed paper, as the UI does, would bias the evaluation.
-            loop = follow_up(prior)
+            loop = follow_up(visible)
             stage = "other"
             if loop and not loop.complete:
                 if loop.due_at is None:

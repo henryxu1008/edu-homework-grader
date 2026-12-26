@@ -149,6 +149,16 @@ describe('student practice', () => {
     wrapper.unmount()
   })
 
+  it('keeps a completed source available without marking it as a priority when no ranks remain', async () => {
+    const { wrapper } = await practice([{ ...item, practice_rank: null, practice_reason: null }], [{
+      ...record, follow_up: { ...followUp, new_question: newQuestion, retest: { ...retest, full_score: true } }
+    }])
+    expect(wrapper.text()).toContain('本轮复测已完成')
+    expect(wrapper.get('article').text()).toContain('立即试做')
+    expect(wrapper.text()).not.toMatch(/本轮推荐|推荐 1|再练一次|优先练习/)
+    wrapper.unmount()
+  })
+
   it('hides missing and unsupported follow-up records without changing v2 and v3 estimates', async () => {
     const { wrapper } = await practice([], [
       { ...record, follow_up: null },

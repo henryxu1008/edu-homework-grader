@@ -48,7 +48,7 @@ from .assignment_results import current_review_tasks, final_decision, fully_revi
 from .assignments import SUBJECT_QUESTION_TYPES
 from .generation import GenerationServiceError, job_variant_source
 from .practice_events import PracticeEvent, as_utc
-from .practice_follow_up import FOLLOW_UP_VERSION, FollowUp, Work, days_until, follow_up
+from .practice_follow_up import FOLLOW_UP_VERSION, FollowUp, Work, days_until, replay_follow_up
 from .practice_mastery import Mastery, replay_mastery
 from .question_fingerprints import FINGERPRINT_VERSION
 
@@ -521,7 +521,9 @@ def _load_practice(session: Session, tenant_id: UUID, student_id: UUID) -> _Prac
             and current.submitted_at <= current.reviewed_at <= current.published_at
         ):
             history[objective].append(
-                Work(item.assignment_id, opened, first, current, item.item_id in fresh)
+                Work(
+                    item.assignment_id, opened, first, current, item.item_id in fresh, item.position
+                )
             )
 
     return _PracticeSnapshot(now, items, outcomes, objectives, sources, snapshot, history, fresh)
@@ -631,7 +633,9 @@ class _Recommendation(NamedTuple):
 
 
 def _practice_ranks(
-    actionable: list[_Recommendation], objectives: dict[UUID, _Objective]
+    actionable: list[_Recommendation],
+    objectives: dict[UUID, _Objective],
+    completed_sources: set[UUID],
 ) -> dict[UUID, int]:
     """Annotate the authorized list without reordering it or changing eligibility."""
     ranks = {}
@@ -641,7 +645,7 @@ def _practice_ranks(
         for item, _, _ in actionable:
             # Formal targets are already unique. A source question may also
             # occur in several classes, so reserve it only when selected.
-            if item.version_id in versions:
+            if item.item_id in completed_sources or item.version_id in versions:
                 continue
             objective = objectives.get(item.item_id)
             group = item.class_id, item.subject, objective.revision_id if objective else None
@@ -671,6 +675,7 @@ def _recommendations(
     sources: dict[UUID, Row],
     mastery: dict[_Objective, Mastery],
     missed_retests: set[UUID],
+    completed_sources: set[UUID],
 ) -> list[dict]:
     blocked = set()
     mistakes = {}
@@ -743,7 +748,7 @@ def _recommendations(
             ).where(QuestionVersion.id.in_([item.version_id for item, _, _ in result]))
         )
     }
-    ranks = _practice_ranks(actionable, objectives)
+    ranks = _practice_ranks(actionable, objectives, completed_sources)
     rows = []
     for recommendation in result:
         item, count, target = recommendation
@@ -779,7 +784,13 @@ def get_practice(session: Session, *, tenant_id: UUID, student_id: UUID) -> dict
     )
     labels = {(o.class_id, o.subject, o.revision_id): o for o in snapshot.objectives.values()}
     mastery = {labels[key]: state for key, state in states.items()}
-    loops = {key: loop for key, rows in snapshot.history.items() if (loop := follow_up(rows))}
+    loops = {}
+    completed_sources = set()
+    for key, rows in snapshot.history.items():
+        loop, completed = replay_follow_up(rows)
+        if loop:
+            loops[key] = loop
+        completed_sources.update(completed)
     summaries = _follow_up_summaries(
         snapshot.items, snapshot.objectives, loops, snapshot.fresh, snapshot.now
     )
@@ -804,6 +815,7 @@ def get_practice(session: Session, *, tenant_id: UUID, student_id: UUID) -> dict
             snapshot.sources,
             mastery,
             set(misses.values()),
+            completed_sources,
         ),
         "mastery": [
             {

@@ -593,6 +593,8 @@ def test_real_bkt_compares_published_retest_only_after_feedback(session):
         _assign(session, assignment, version) for version in versions
     ]
     start = utc_now() - timedelta(days=20)
+    original = _assign(session, assignment, versions[0])
+    _dated_grade(session, student, original, start - timedelta(days=1), full=True)
     _dated_grade(session, student, source, start, full=False)
     win = _dated_grade(session, student, new, start + timedelta(days=1), full=True)
     _dated_grade(session, student, early, start + timedelta(days=2), full=True)
@@ -600,6 +602,7 @@ def test_real_bkt_compares_published_retest_only_after_feedback(session):
     attempt = _dated_grade(session, student, delayed, due, full=False, publish=False)
     pending = practice_bkt_shadow.compare_practice(session, **identity)
     assert pending["next_fresh"]["count"] == 2
+    assert pending["after_miss"]["full_count"] == 1
     assert pending["retest_14d"]["count"] == 0
     publish_attempt_results(
         session,
@@ -616,10 +619,11 @@ def test_real_bkt_compares_published_retest_only_after_feedback(session):
     assert report["retest_14d"]["paired_count"] == 1
     assert report["retest_14d"]["full_count"] == 0
     assert report["retest_14d"]["bkt_brier"] == pytest.approx(
-        practice_bkt_shadow._load_predictor()((False, True, True)) ** 2
+        practice_bkt_shadow._load_predictor()((True, True, True)) ** 2
     )
     assert _practice(session, student) == before
     follow_up = before["mastery"][0]["follow_up"]
+    assert follow_up["source"]["item_id"] == str(source.id)
     assert follow_up["retest"]["interval_days"] == 14
     assert follow_up["target"]["item_id"] == str(next_item.id)
 
@@ -677,6 +681,11 @@ def test_follow_up_only_counts_a_separate_new_question_after_fourteen_full_days(
     assert e.prompt not in response.text
     if passed:
         assert result["target"] is None
+        (history,) = body["items"]
+        assert history["item_id"] == str(source.id)
+        assert history["practice_rank"] is None and history["practice_reason"] is None
+        assert history["target"]["item_id"] == str(next_item.id)
+        assert history["target"]["kind"] == "objective" and not history["can_check"]
         # Later whole-assignment corrections must not erase an existing observation.
         teacher = {"tenant_id": student.tenant_id, "teacher_id": assignment.created_by_user_id}
         for prior, field in ((original, None), (win, "new_question"), (attempt, "retest")):
@@ -722,6 +731,49 @@ def test_follow_up_only_counts_a_separate_new_question_after_fourteen_full_days(
         assert restarted["source"]["item_id"] == str(delayed.id)
         assert restarted["new_question"]["item_id"] == str(next_item.id)
         assert restarted["retest"] is None and restarted["retest_in_days"] == 14
+
+
+def test_completed_source_stays_in_history_without_consuming_a_practice_slot(
+    session, client, monkeypatch
+):
+    student, _, assignment, _, _ = published_assignment_for_student(session)
+    a, b, c, d = _accepted_versions(session, assignment, 4, distinct=True)
+    source, new, delayed = [_assign(session, assignment, version) for version in (a, b, c)]
+    start = utc_now() - timedelta(days=20)
+    _dated_grade(session, student, source, start, full=False)
+    win = _dated_grade(session, student, new, start + timedelta(days=1), full=True)
+    due = win.grade_publication.published_at + timedelta(days=14)
+    _dated_grade(session, student, delayed, due, full=True)
+    session.commit()
+    (closed,) = _list(session, student)
+    assert closed["item_id"] == str(source.id)
+    assert closed["practice_rank"] is None and closed["practice_reason"] is None
+    assert closed["can_check"] and closed["target"] is None
+
+    def grade(*args, **kwargs):
+        return GradeResult("auto_accepted", 1, {"max_score": 1}, "test")
+
+    monkeypatch.setattr(HttpGraderClient, "grade", grade)
+    response = client.post(
+        f"/v1/student/practice/{source.id}/check",
+        json={"text": "4"},
+        headers=authorize(client, student),
+    )
+    assert response.status_code == 200 and response.json()["outcome"] == "correct"
+    (other_version,) = _accepted_versions(session, assignment, 1, label="Other")
+    unrelated = _assign(session, assignment, other_version)
+    _grade(session, student, unrelated.assignment)
+    later = _assign(session, assignment, d)
+    _grade(session, student, later.assignment)
+    by_id = {row["item_id"]: row for row in _list(session, student)}
+    assert by_id[str(source.id)]["practice_rank"] is None
+    assert {by_id[str(item.id)]["practice_rank"] for item in (unrelated, later)} == {1, 2}
+    # Reusing the original version for a later assignment produces a new mistake.
+    repeat = _assign(session, assignment, a)
+    _grade(session, student, repeat.assignment)
+    by_id = {row["item_id"]: row for row in _list(session, student)}
+    assert by_id[str(repeat.id)]["practice_rank"] in (1, 2, 3)
+    assert by_id[str(repeat.id)]["practice_reason"] is not None
 
 
 @pytest.mark.parametrize("duplicate", ["prompt", "question"])

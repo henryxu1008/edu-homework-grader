@@ -65,10 +65,10 @@ class PracticeEvent(BaseModel):
         return self.tenant_id, self.publication_id, self.attempt_answer_id, self.decision_version
 
 
-def replay(
+def replay_items(
     snapshot: Iterable[PracticeEvent], *, tenant_id: UUID, student_id: UUID, as_of: datetime
 ) -> tuple[PracticeEvent, ...]:
-    """Resolve revisions before collapsing repeated versions within each objective."""
+    """Resolve revisions per assignment item, preserving repeat exposures for follow-up."""
     cutoff = as_utc(as_of)
     seen = {}
     for raw in snapshot:
@@ -93,11 +93,17 @@ def replay(
             raise ValueError("Ambiguous publication revision")
         by_item[event.assignment_item_id] = event
 
+    return tuple(by_item.values())
+
+
+def replay(
+    snapshot: Iterable[PracticeEvent], *, tenant_id: UUID, student_id: UUID, as_of: datetime
+) -> tuple[PracticeEvent, ...]:
+    """Resolve revisions before collapsing repeated versions within each objective."""
+    by_item = replay_items(snapshot, tenant_id=tenant_id, student_id=student_id, as_of=as_of)
     # Business time, not delivery order, selects the latest distinct work.
     latest = {}
-    for event in sorted(
-        by_item.values(), key=lambda e: (e.submitted_at, e.published_at, e.event_key)
-    ):
+    for event in sorted(by_item, key=lambda e: (e.submitted_at, e.published_at, e.event_key)):
         key = (
             event.class_id,
             event.subject,
