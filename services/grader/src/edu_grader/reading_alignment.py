@@ -105,6 +105,9 @@ def _same_location(
     predicate = re.sub(
         r"^(?:(?:is|was|were|are|stood|lay|located|situated|due|directly) )+", "", predicate
     )
+    # "To the north of" can start the owner's complement. An embedded
+    # direction (e.g. "near a tower to the north of") still belongs elsewhere.
+    predicate = re.sub(r"^to the (?=(?:north|south|east|west) of )", "", predicate)
     expected, actual = _LOCATION.search(reference), _LOCATION.search(predicate)
     if not expected or not actual or expected[1] != actual[1]:
         return False
