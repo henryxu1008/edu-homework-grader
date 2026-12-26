@@ -27,11 +27,20 @@ _UNITS_BY_NAME = {
     "s": "second",
     "mi": "mile",
     "ml": "milliliter",
+    "millilitre": "milliliter",
+    "milliliter": "milliliter",
     "millilitres": "milliliter",
     "milliliters": "milliliter",
     "mm": "millimeter",
 }
-_SINGULAR = set(_UNITS.values()) | {"meter", "liter", "kilometer", "centimeter"}
+_SINGULAR = set(_UNITS.values()) | {
+    "meter",
+    "liter",
+    "kilometer",
+    "centimeter",
+    "millilitre",
+    "milliliter",
+}
 _ARTICLE = re.compile(r"\ban? (?=(?:" + "|".join(sorted(_SINGULAR)) + r")\b)")
 _DENOMINATORS = [
     "third",
@@ -56,6 +65,7 @@ _UNSAFE = re.compile(
     r"more than|less than|fewer than|under|over|up to|minus|negative|plus|point) +\d"
 )
 _NUMBER = re.compile(r"\d+(?:\.\d+|/\d+)?")
+_RATE_MARKER = re.compile(r"\b(?:every|per|each) (?=\d)")
 _PERIOD = {"daily": "day", "weekly": "week", "monthly": "month", "yearly": "year"}
 _PART = {"quarter": "1/4", "half": "1/2"}
 _MIXED = re.compile(r"(?<![\w./])(\d+)(?: ([a-z]+))? and (1/2|[13]/4)\b(?= ([a-z]+)|[.,!?;:]|$)")
@@ -89,6 +99,17 @@ def _prepare(text: str) -> str:
     text = _PROFORM.sub("it", text)
     # Temporal conjunctions have no numerical content.
     return re.sub(r"\bonce (?=(?:the|he|she|it|we|they|i|you|his|her|their)\b)", "", text)
+
+
+def starts_with_quantity(text: str) -> bool:
+    """Check the local position of an amount already verified by compare_quantities."""
+    text = _prepare(text)
+    return bool(
+        _SIGNAL.match(text)
+        or _ARTICLE.match(text)
+        or _FRACTION.match(text)
+        or re.match(r"a (?:half|quarter|dozen)\b", text)
+    )
 
 
 def _cardinal(match: re.Match[str]) -> str:
@@ -153,6 +174,9 @@ def _normalize(text: str) -> str:
         text,
     )
     text = _ARTICLE.sub("1 ", text)
+    # A counted object can include modifiers ("a paper crane per minute").
+    # Resolve cardinals first so an earlier article cannot absorb the numerator.
+    text = re.sub(r"\ban? ([a-z]+(?: [a-z]+)*) (?=(?:per|each|every) \d)", r"1 \1 ", text)
     text = _MIXED.sub(_mixed_amount, text)
     if _UNSAFE.search(text) or re.search(r"\b(?:once|quarters?|dozen|half)\b|\d +\d", text):
         raise ValueError("Unresolved amount")
@@ -209,10 +233,19 @@ def _composition(left: str, right: str) -> Comparison | None:
     return "equivalent" if shares == expected else "conflict"
 
 
+def _rate_object(suffix: str) -> str:
+    """Keep the whole numerator, including modifiers, outside Pint's unit vocabulary."""
+    noun = _RATE_MARKER.split(suffix, maxsplit=1)[0].strip(" .,!?;:")
+    if not re.fullmatch(r"[a-z]+(?:[ -][a-z]+)*", noun):
+        raise ValueError("Unresolved count per period")
+    return re.sub(r"(?<=[a-z]{3})(?<!s)s$", "", noun)
+
+
 def _amounts(text: str, registry) -> dict[_Key, list[Fraction]]:
     text = _normalize(text)
     amounts: dict[_Key, list[Fraction]] = {}
-    for match in _NUMBER.finditer(text):
+    matches = list(_NUMBER.finditer(text))
+    for match in matches:
         prefix, suffix = text[: match.start()], text[match.end() :]
         if re.search(r"[\w/.:]$", prefix) or re.match(r"[/\d]|[a-z]+\d", suffix):
             raise ValueError("Malformed number")
@@ -220,6 +253,7 @@ def _amounts(text: str, registry) -> dict[_Key, list[Fraction]]:
         word = re.match(r"[ -]?([a-z]+)\b", suffix)
         label = word[1] if word else ""
         unit = _UNITS_BY_NAME.get(label)
+        per = prefix.endswith(("every ", "per ", "each "))
         if unit and unit not in {"month", "year"}:
             # Only whitelisted unit names reach Pint. Calendar periods have
             # variable durations, so never infer a fixed number of days.
@@ -227,11 +261,14 @@ def _amounts(text: str, registry) -> dict[_Key, list[Fraction]]:
             kind, key, value = "measure", quantity.units, quantity.magnitude
         elif unit:
             kind, key = "calendar", unit
+        elif not per and _RATE_MARKER.search(text):
+            kind, key = "count", _rate_object(suffix)
         elif label in {"time", "times"}:
             kind, key = "count", "times"
+        elif len(matches) == 1 and (detail := _count_detail(suffix)):
+            kind, key = "count", detail
         else:
             kind, key = "count", label
-        per = prefix.endswith(("every ", "per ", "each "))
         amounts.setdefault(_Key(per, kind, key), []).append(value)
     return amounts
 
@@ -245,30 +282,13 @@ def _rate(amounts: dict[_Key, list[Fraction]], registry) -> tuple[_Key, _Key, Fr
         return None
     # A count is meaningful only for the same counted object per time.
     # Do not silently identify distance/time with a count, or rates with totals.
-    if top.kind == "count" and (not top.unit or bottom.unit != registry.second):
+    if top.kind != "measure" and (top.kind != "count" or bottom.unit != registry.second):
         return None
     return top, bottom, amounts[top][0] / amounts[bottom][0]
 
 
-def _per_object(text: str) -> str:
-    """Canonicalise only the count noun of an explicit frequency, before parsing."""
-    text = re.sub(r"\b(?:a|an) ([a-z]+) (?=(?:per|each|every) )", r"one \1 ", text)
-    return re.sub(
-        r"\b([a-z]{3,})(?<!s)s (?=(?:per|each|every|a|an) (?:\w+ )?(?:seconds?|minutes?|hours?|days?|weeks?)\b)",
-        r"\1 ",
-        text,
-    )
-
-
-def _count_detail(text: str) -> tuple[Fraction, tuple[str, ...]] | None:
+def _count_detail(suffix: str) -> tuple[str, ...] | None:
     """Isolate an explicit counted noun phrase, keeping its modifiers in order."""
-    matches = list(_NUMBER.finditer(text))
-    if len(matches) != 1:
-        return None
-    m = matches[0]
-    if re.search(r"[\w/.:]$", text[: m.start()]):
-        return None
-    suffix = text[m.end() :]
     words = []
     for word in re.findall(r"[a-z]+", suffix):
         if word in {"of", "the"} and not words:
@@ -301,24 +321,26 @@ def _count_detail(text: str) -> tuple[Fraction, tuple[str, ...]] | None:
         if word in _UNITS_BY_NAME:
             return None
         words.append(word)
-        if len(words) == 3:
-            break
     if not words or any(
         w in {"percent", "more", "fewer", "less", "before", "after"} for w in words
     ):
         return None
-    return Fraction(m[0]), tuple(words)
+    return tuple(words)
 
 
-def _same_counted_object(left: str, right: str) -> Comparison:
+def _same_counted_object(
+    left: dict[_Key, list[Fraction]], right: dict[_Key, list[Fraction]]
+) -> Comparison:
     """Permit 'bread rolls' for 'rolls', never 'red rolls' for 'blue rolls'."""
-    a, b = _count_detail(_normalize(left)), _count_detail(_normalize(right))
-    if not a or not b:
+    if len(left) != 1 or len(right) != 1:
         return "unknown"
-    shorter, longer = sorted((a[1], b[1]), key=len)
+    a, b = next(iter(left)), next(iter(right))
+    if not isinstance(a.unit, tuple) or not isinstance(b.unit, tuple):
+        return "unknown"
+    shorter, longer = sorted((a.unit, b.unit), key=len)
     if longer[-len(shorter) :] != shorter:
         return "unknown"
-    return "equivalent" if a[0] == b[0] else "conflict"
+    return "equivalent" if left[a] == right[b] else "conflict"
 
 
 def compare_quantities(reference: str, claim: str) -> Comparison:
@@ -340,7 +362,6 @@ def compare_quantities(reference: str, claim: str) -> Comparison:
         composition = _composition(left, right)
         if composition:
             return composition
-        left, right = _per_object(left), _per_object(right)
         expected, actual = _amounts(left, registry), _amounts(right, registry)
         a, b = _rate(expected, registry), _rate(actual, registry)
         if a and b and a[:2] == b[:2]:
@@ -351,7 +372,7 @@ def compare_quantities(reference: str, claim: str) -> Comparison:
             and expected.keys() != actual.keys()
             and all(key.kind == "count" and not key.per for key in expected.keys() | actual.keys())
         ):
-            return _same_counted_object(left, right)
+            return _same_counted_object(expected, actual)
     except ImportError:
         return "unknown"
     except (PintError, ValueError, ArithmeticError):

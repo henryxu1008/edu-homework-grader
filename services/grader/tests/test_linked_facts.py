@@ -436,3 +436,44 @@ def test_topical_words_do_not_crowd_out_an_alternative_evidence_path():
     assert {"1+3+4", "2+3+4", "1+2+4"} <= set(choices)
     assert "4" not in choices
     assert all("4" in item.split("+") for item in choices)
+
+
+@pytest.mark.parametrize("definition", ["Ari was the medal winner.", "The medal winner was Ari."])
+def test_unique_title_is_evidence_for_a_named_action_across_a_distractor(definition):
+    request, old = snapshot(
+        "A toy plane.",
+        f"{definition} A dog slept outside. Ari repaired a toy plane.",
+        rubric(("", "a toy plane", "a model plane")),
+        "What did the medal winner repair?",
+    )
+    point = json.loads(content_for(request, old))["points"][0]
+    assert point["required_lines"] == [1, 3]
+    assert set(point["citation_options"]) == {"1+3", "1+2+3"}
+    missing = reconcile(request, old, facts(finding(1, [2, 3])))
+    assert missing.points[0].semantic.status == "insufficient"
+    assert not reconcile(request, old, facts(finding(1, [1, 3]))).points[0].risks
+
+
+def test_shared_title_is_not_a_unique_identity_and_pronouns_are_not_names():
+    for definition, ambiguous in (
+        ("Kai was the medal winner.", True),
+        ("She was the medal winner.", False),
+    ):
+        request, old = snapshot(
+            "A toy plane.",
+            f"Ari was the medal winner. {definition} Ari repaired a toy plane.",
+            rubric(("", "a toy plane", "a model plane")),
+            "What did the medal winner repair?",
+        )
+        point = reconcile(request, old, facts(finding(1, [1, 3]))).points[0]
+        assert bool(point.risks) is ambiguous
+
+
+def test_direct_name_in_the_question_needs_no_extra_title_evidence():
+    request, old = snapshot(
+        "A toy plane.",
+        "Ari was the medal winner. A dog slept outside. Ari repaired a toy plane.",
+        rubric(("", "a toy plane", "a model plane")),
+        "What did Ari, the medal winner, repair?",
+    )
+    assert "required_lines" not in json.loads(content_for(request, old))["points"][0]

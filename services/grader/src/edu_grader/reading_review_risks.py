@@ -10,10 +10,10 @@ from typing import TYPE_CHECKING
 
 from .contextual_reading import JointPoint, TextRange
 from .reading import _NEGATION, _clauses, _contains, _content, _owned_fact, _words
+from .reading_alignment import align_point
 from .reading_assistance import _ATTRIBUTES, _COLORS, _RELATIONS, AssistanceRequest, Risk, _terms
 from .reading_links import _DAY, Links
 from .reading_nli import _DENIAL
-from .reading_alignment import align_point
 
 if TYPE_CHECKING:
     from .semantic_review import Checks
@@ -338,8 +338,9 @@ def remaining_risks(
         or _reversed(expected, actual)
     ):
         return _unverified(old)
-    alignment = align_point(request, index, claim, checks)
-    if alignment.wrong_owner:
+    alignment = align_point(request, index, claim)
+    # Positive reviewer checks cannot supply a missing property attachment.
+    if alignment.wrong_owner or alignment.binding == "unverified":
         return _unverified(old)
     quantity = alignment.quantity
     if quantity == "conflict":
@@ -391,7 +392,10 @@ def remaining_risks(
         if risk == "role" and quantity == "equivalent" and " parts " in expected:
             return checks.quantity == checks.object == checks.relation == "aligned"
         if risk == "ownership":
-            if alignment.property_bound:
+            if checks.object == "aligned" and (
+                (alignment.binding == "measurement" and checks.quantity == "aligned")
+                or (alignment.binding == "location" and checks.relation == "aligned")
+            ):
                 return True
             return checks.actor == "aligned" or (
                 _words(request.rule.scoring_points[index].subject)

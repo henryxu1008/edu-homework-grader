@@ -178,6 +178,30 @@ class Links:
         return value
 
 
+# An explicit title can be the only bridge between a question about a
+# role and an action attributed to a proper name. Never infer it from a
+# nearby noun or the article alone.
+_ROLE_NAME = r"(?P<name>[A-Z][a-z]+(?: [A-Z][a-z]+){0,2})"
+_ROLE_TITLE = r"(?P<title>[a-z]+(?: [a-z]+){0,3})"
+_ROLE_PAIRS = (
+    re.compile(rf"{_ROLE_NAME} (?:is|was) the {_ROLE_TITLE}"),
+    re.compile(rf"[Tt]he {_ROLE_TITLE} (?:is|was) {_ROLE_NAME}"),
+)
+
+
+def _titles(material: str, lines: list[TextRange]) -> dict[str, dict[str, int]]:
+    titles: dict[str, dict[str, int]] = {}
+    for number, span in enumerate(lines, 1):
+        text = material[span.start : span.end].strip().rstrip(".!")
+        for pattern in _ROLE_PAIRS:
+            if match := pattern.fullmatch(text):
+                name = _words(match["name"])
+                if name not in {"it", "he", "she", "this", "that", "there", "who"}:
+                    titles.setdefault(match["title"], {}).setdefault(name, number)
+                break
+    return titles
+
+
 def link_passage(
     request: AssistanceRequest, baseline: JointEvidence, lines: list[TextRange]
 ) -> Links:
@@ -196,7 +220,9 @@ def link_passage(
             dates[n] = (_day(previous, 1), evidence | {n})
 
     subjects = [_words(p.subject) for p in request.rule.scoring_points]
-    asks_for_names = _NAMING_QUESTION.search(_words(request.prompt)) is not None
+    titles = _titles(request.reading_material, lines)
+    question = _words(request.prompt)
+    asks_for_names = _NAMING_QUESTION.search(question) is not None
     labels: dict[str, str] = {}
     paths = []
     for point, old, subject in zip(
@@ -225,6 +251,19 @@ def link_passage(
             date, evidence = dates[line]
             required.update(evidence)
             ambiguous = subject in _DAYS and date != subject
+        anchor_text = texts[line - 1]
+        for title, people in titles.items():
+            if _contains(anchor_text, title):
+                continue
+            if not (_label(subject) == title or _contains(question, "the " + title)):
+                continue
+            for person, evidence in people.items():
+                if not _contains(anchor_text, person) or _contains(question, person):
+                    continue
+                if len(people) != 1:
+                    ambiguous = True
+                else:
+                    required.add(evidence)
         expected = _label(_words(point.evidence_phrases[0]))
         for n, pair in definitions.items():
             canonical, alias = pair
