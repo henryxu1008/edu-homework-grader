@@ -43,12 +43,14 @@ function resultText(result: FollowUpResult) {
     <p v-if="last?.correction === 'full' && !last?.full_score">已订正至满分。下次做一道不同的新题，再检验一次。</p>
     <p v-else-if="last?.correction === 'miss'">最近一次订正仍未满分，请先查看老师的反馈。</p>
     <p v-else-if="record.retest && !record.retest.full_score">先回看复测题的反馈，找出错因后再练习。</p>
+    <p v-else-if="record.retest?.full_score">本轮复测已完成。试着说说这次是怎样避开原来那个错误的。</p>
     <p v-else-if="record.new_question && !record.new_question.full_score">先回看新题的反馈，找出错因后再练习。</p>
     <p v-else-if="!record.new_question && record.correction !== 'full'">对照老师的反馈，检查原题中出错的步骤。</p>
     <p v-else-if="record.retest_in_days != null && record.retest_in_days > 0">请照常完成其他作业。</p>
+    <p v-else-if="record.retest_in_days === 0 && !record.target">下次用另一份作业里的新题复测。如果已经提交，请等老师公布结果。</p>
     <p v-else-if="!record.retest && !record.target">下次遇到同一知识点的新题时再试一试。</p>
     <NuxtLink v-if="record.target" class="button secondary compact" :to="questionLink(record.target)">
-      去做新题{{ locationText(record.target) }}
+      {{ record.retest_in_days === 0 ? '去做复测题' : '去做新题' }}{{ locationText(record.target) }}
     </NuxtLink>
   </div>
 </template>

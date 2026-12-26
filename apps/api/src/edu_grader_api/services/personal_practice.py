@@ -455,16 +455,25 @@ def _fresh_items(items: list[Row]) -> set[UUID]:
     }
 
 
-def _progress(
-    session: Session,
-    items: list[Row],
-    outcomes: dict[UUID, _Outcome],
-    objectives: dict[UUID, _Objective],
-    *,
-    tenant_id: UUID,
-    student_id: UUID,
-    now: datetime,
-) -> tuple[dict[_Objective, Mastery], dict[_Objective, FollowUp], set[UUID]]:
+class _PracticeSnapshot(NamedTuple):
+    now: datetime
+    items: list[Row]
+    outcomes: dict[UUID, _Outcome]
+    objectives: dict[UUID, _Objective]
+    sources: dict[UUID, Row]
+    events: list[PracticeEvent]
+    history: dict[_Objective, list[Work]]
+    fresh: set[UUID]
+
+
+def _load_practice(session: Session, tenant_id: UUID, student_id: UUID) -> _PracticeSnapshot:
+    """One authorization, freshness and correction path for practice and offline replay."""
+    items = _visible_items(session, tenant_id, student_id)
+    now = utc_now()
+    outcomes = _published_outcomes(session, items, now=now)
+    if not outcomes:
+        return _PracticeSnapshot(now, items, {}, {}, {}, [], {}, set())
+    objectives, sources = _accepted_links(session, tenant_id, items)
     originals = _original_grades(
         session, items, outcomes, objectives, tenant_id=tenant_id, student_id=student_id, now=now
     )
@@ -515,11 +524,15 @@ def _progress(
                 Work(item.assignment_id, opened, first, current, item.item_id in fresh)
             )
 
-    states = replay_mastery(snapshot, tenant_id=tenant_id, student_id=student_id, as_of=now)
-    labels = {(o.class_id, o.subject, o.revision_id): o for o in objectives.values()}
-    mastery = {labels[key]: state for key, state in states.items()}
-    loops = {key: loop for key, rows in history.items() if (loop := follow_up(rows))}
-    return mastery, loops, fresh
+    return _PracticeSnapshot(now, items, outcomes, objectives, sources, snapshot, history, fresh)
+
+
+def practice_history(
+    session: Session, *, tenant_id: UUID, student_id: UUID
+) -> tuple[datetime, tuple[Work, ...]]:
+    """Expose only verified work, never labels or assignment metadata, to offline replay."""
+    snapshot = _load_practice(session, tenant_id, student_id)
+    return snapshot.now, tuple(work for group in snapshot.history.values() for work in group)
 
 
 def _key(item: Row) -> tuple[UUID, str, UUID]:
@@ -758,16 +771,18 @@ def _recommendations(
 
 
 def get_practice(session: Session, *, tenant_id: UUID, student_id: UUID) -> dict[str, list[dict]]:
-    items = _visible_items(session, tenant_id, student_id)
-    now = utc_now()
-    outcomes = _published_outcomes(session, items, now=now)
-    if not outcomes:
+    snapshot = _load_practice(session, tenant_id, student_id)
+    if not snapshot.outcomes:
         return {"items": [], "mastery": []}
-    objectives, sources = _accepted_links(session, tenant_id, items)
-    mastery, loops, fresh = _progress(
-        session, items, outcomes, objectives, tenant_id=tenant_id, student_id=student_id, now=now
+    states = replay_mastery(
+        snapshot.events, tenant_id=tenant_id, student_id=student_id, as_of=snapshot.now
     )
-    summaries = _follow_up_summaries(items, objectives, loops, fresh, now)
+    labels = {(o.class_id, o.subject, o.revision_id): o for o in snapshot.objectives.values()}
+    mastery = {labels[key]: state for key, state in states.items()}
+    loops = {key: loop for key, rows in snapshot.history.items() if (loop := follow_up(rows))}
+    summaries = _follow_up_summaries(
+        snapshot.items, snapshot.objectives, loops, snapshot.fresh, snapshot.now
+    )
     misses = {
         key: loop.retest.first.assignment_item_id
         for key, loop in loops.items()
@@ -776,13 +791,19 @@ def get_practice(session: Session, *, tenant_id: UUID, student_id: UUID) -> dict
 
     def priority(pair):
         key, state = pair
-        due = key in loops and loops[key].due_at is not None and loops[key].due_at <= now
+        due = key in loops and loops[key].due_at is not None and loops[key].due_at <= snapshot.now
         return key in misses, due, state.priority
 
-    scores = {key: outcome.ratio for key, outcome in outcomes.items()}
+    scores = {key: outcome.ratio for key, outcome in snapshot.outcomes.items()}
     return {
         "items": _recommendations(
-            session, items, scores, objectives, sources, mastery, set(misses.values())
+            session,
+            snapshot.items,
+            scores,
+            snapshot.objectives,
+            snapshot.sources,
+            mastery,
+            set(misses.values()),
         ),
         "mastery": [
             {

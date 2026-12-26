@@ -39,7 +39,7 @@ from edu_grader_api.models import (
     VersionStatus,
     utc_now,
 )
-from edu_grader_api.services import personal_practice
+from edu_grader_api.services import personal_practice, practice_bkt_shadow
 from edu_grader_api.services.ai_question_review import accept_review_draft, create_review_revision
 from edu_grader_api.services.appeals import create_student_appeal, decide_appeal
 from edu_grader_api.services.assignment_results import current_review_tasks
@@ -549,6 +549,81 @@ def _dated_grade(session, student, item, opened, *, full, publish=True):
     return attempt
 
 
+def test_offline_shadow_uses_published_fresh_work_without_changing_practice(session, monkeypatch):
+    student, _, assignment, _, _ = published_assignment_for_student(session)
+    a, b, copy = _accepted_versions(session, assignment, 3)
+    assert copy.id != b.id and copy.normalized_prompt_hash == b.normalized_prompt_hash
+    start = utc_now() - timedelta(days=20)
+    for day, version in enumerate((a, b, a, copy)):
+        item = _assign(session, assignment, version)
+        _dated_grade(session, student, item, start + timedelta(days=day), full=day > 0)
+    pending = _assign(session, assignment, a)
+    _grade(session, student, pending.assignment, full=True, publish=False)
+    session.commit()
+    identity = {"tenant_id": student.tenant_id, "student_id": student.id}
+
+    def unavailable():
+        raise RuntimeError("Offline only")
+
+    monkeypatch.setattr(practice_bkt_shadow, "_load_predictor", unavailable)
+    before = _practice(session, student)
+    with pytest.raises(RuntimeError, match="Offline only"):
+        practice_bkt_shadow.compare_practice(session, **identity)
+    assert _practice(session, student) == before
+    calls = []
+
+    def predict(prefix):
+        calls.append(prefix)
+        return 0.5
+
+    monkeypatch.setattr(practice_bkt_shadow, "_load_predictor", lambda: predict)
+    report = practice_bkt_shadow.compare_practice(session, **identity)
+    assert calls == [(False,)]
+    assert report["next_fresh"]["count"] == report["after_miss"]["full_count"] == 1
+    assert _practice(session, student) == before
+    assert not (session.new or session.dirty or session.deleted)
+
+
+def test_real_bkt_compares_published_retest_only_after_feedback(session):
+    pytest.importorskip("pyBKT")
+    student, _, assignment, _, _ = published_assignment_for_student(session)
+    identity = {"tenant_id": student.tenant_id, "student_id": student.id}
+    versions = _accepted_versions(session, assignment, 5, distinct=True)
+    source, new, early, delayed, next_item = [
+        _assign(session, assignment, version) for version in versions
+    ]
+    start = utc_now() - timedelta(days=20)
+    _dated_grade(session, student, source, start, full=False)
+    win = _dated_grade(session, student, new, start + timedelta(days=1), full=True)
+    _dated_grade(session, student, early, start + timedelta(days=2), full=True)
+    due = win.grade_publication.published_at + timedelta(days=14)
+    attempt = _dated_grade(session, student, delayed, due, full=False, publish=False)
+    pending = practice_bkt_shadow.compare_practice(session, **identity)
+    assert pending["next_fresh"]["count"] == 2
+    assert pending["retest_14d"]["count"] == 0
+    publish_attempt_results(
+        session,
+        tenant_id=student.tenant_id,
+        teacher_id=assignment.created_by_user_id,
+        assignment_id=delayed.assignment_id,
+        attempt_id=attempt.id,
+    )
+    session.commit()
+    before = _practice(session, student)
+    report = practice_bkt_shadow.compare_practice(session, **identity)
+    assert report["engine"] == "pyBKT==1.5.0"
+    assert report["next_fresh"]["count"] == 3
+    assert report["retest_14d"]["paired_count"] == 1
+    assert report["retest_14d"]["full_count"] == 0
+    assert report["retest_14d"]["bkt_brier"] == pytest.approx(
+        practice_bkt_shadow._load_predictor()((False, True, True)) ** 2
+    )
+    assert _practice(session, student) == before
+    follow_up = before["mastery"][0]["follow_up"]
+    assert follow_up["retest"]["interval_days"] == 14
+    assert follow_up["target"]["item_id"] == str(next_item.id)
+
+
 @pytest.mark.parametrize("passed", [True, False])
 def test_follow_up_only_counts_a_separate_new_question_after_fourteen_full_days(
     session, client, monkeypatch, passed
@@ -906,6 +981,11 @@ def test_restriction_blocks_source_projection_even_when_called_without_router(
         pytest.fail("Restricted student reached replay")
 
     monkeypatch.setattr(personal_practice, "replay_mastery", blocked)
+    monkeypatch.setattr(practice_bkt_shadow, "_load_predictor", blocked)
+    report = practice_bkt_shadow.compare_practice(
+        session, tenant_id=student.tenant_id, student_id=student.id
+    )
+    assert report["next_fresh"]["count"] == 0
     assert _practice(session, student) == {"mastery": [], "items": []}
     assert client.get("/v1/student/practice", headers=authorize(client, student)).status_code == 403
 
