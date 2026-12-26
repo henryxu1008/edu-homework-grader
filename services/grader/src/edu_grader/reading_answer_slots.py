@@ -99,7 +99,9 @@ def reversed_movement(prompt: str, reference: str, actual: str) -> bool:
         # Stop at the next event. "Pulled out of her pocket fitted the lock"
         # names two different objects even with the punctuation removed.
         phrase = entering.split(text, maxsplit=1)[0]
-        return _terms(re.split(r"\b(?:and|but|then|when|before|after|while)\b", phrase, maxsplit=1)[0])
+        return _terms(
+            re.split(r"\b(?:and|but|then|when|before|after|while)\b", phrase, maxsplit=1)[0]
+        )
 
     destination = complement(prompt[target.end() :])
     for event in leaving.finditer(actual):
