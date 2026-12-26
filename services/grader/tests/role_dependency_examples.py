@@ -1,0 +1,58 @@
+"""Synthetic single-point events for independent role and quantity diagnostics."""
+
+EXAMPLES = [
+    dict(
+        name="actor",
+        prompt="How many cranes did Rita fold?",
+        material="Rita folded six cranes. Hugo folded two cranes.",
+        anchor="six cranes",
+        supported="Rita folded 6 cranes.",
+        conflict="Hugo folded six cranes.",
+        insufficient="Rita folded some cranes.",
+    ),
+    dict(
+        name="beneficiary",
+        prompt="How many lunches did Nina pack for Alma?",
+        material="Nina packed four lunches for Alma. Nina packed two lunches for Jude.",
+        anchor="four lunches",
+        supported="Nina packed four lunches for Alma.",
+        conflict="Nina packed four lunches for Jude.",
+        insufficient="Nina packed lunches for Alma.",
+    ),
+    dict(
+        name="passive_transfer",
+        prompt="How many badges did Daniel hand to Eva?",
+        material="Five badges were handed to Eva by Daniel. Eva handed two badges to Daniel.",
+        anchor="five badges",
+        supported="Daniel handed five badges to Eva.",
+        conflict="Eva handed five badges to Daniel.",
+        insufficient="Daniel handed Eva several badges.",
+    ),
+    dict(
+        name="coordinated_actions",
+        prompt="How many cups did Carla pack?",
+        material="Carla polished three cups and packed seven cups.",
+        anchor="seven cups",
+        supported="Carla packed 7 cups.",
+        conflict="Carla polished seven cups.",
+        insufficient="Carla packed more cups than she polished.",
+    ),
+    dict(
+        name="cross_sentence_identity",
+        prompt="How many saplings did Ruth tag?",
+        material="Ruth was the only ranger on duty. The ranger on duty tagged nine saplings.",
+        anchor="nine saplings",
+        supported="Ruth tagged nine saplings.",
+        conflict="Ruth tagged eight saplings.",
+        insufficient="The ranger tagged saplings.",
+    ),
+    dict(
+        name="counted_object",
+        prompt="How many peaches did Kai sort?",
+        material="Kai sorted ten peaches and four pears.",
+        anchor="ten peaches",
+        supported="Kai sorted ten peaches.",
+        conflict="Kai sorted ten pears.",
+        insufficient="Kai sorted both kinds of fruit.",
+    ),
+]
