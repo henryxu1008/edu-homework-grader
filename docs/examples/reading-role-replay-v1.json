@@ -1,0 +1,128 @@
+{
+  "archive_sha256": "9b35192744d45751854d7627d4820a3f440f00f4422456b18f6a959f5f75c62b",
+  "development_revision": "328f8c930a24e436059d0d62194e79b16b08e88a",
+  "fixture_sha256": "02535c79f913b20ebaecff5a9e31a62a409bc2d05ca9cfd9326bc64478756ddd",
+  "frozen_revision": "d7279237749b4bdb88703810fb28ad5a890c1546",
+  "hash_seeds": [
+    42,
+    97
+  ],
+  "new_model_requests": 0,
+  "providers": {
+    "local": {
+      "all": {
+        "after_exact": 1664,
+        "after_zero_errors": 59,
+        "answers": 2064,
+        "before_exact": 1663,
+        "before_zero_errors": 59,
+        "changed": 1,
+        "fixed_zero_errors": 0,
+        "new_zero_errors": 0,
+        "recovered": 1,
+        "regressed": 0,
+        "zero": 1428
+      },
+      "corrected_points": {
+        "verified/subject": 1
+      },
+      "point_reasons": {
+        "conflict/rate": 1,
+        "conflict/value": 1,
+        "insufficient/cardinality": 7,
+        "insufficient/claim": 255,
+        "insufficient/missing": 13,
+        "insufficient/owner": 4,
+        "insufficient/rate_structure": 1,
+        "insufficient/referent": 18,
+        "insufficient/role": 11,
+        "insufficient/unresolved": 2,
+        "unchanged/contradicted": 227,
+        "unchanged/equivalent": 83,
+        "unchanged/insufficient": 1938,
+        "unchanged/non_numeric": 445,
+        "unchanged/out_of_scope": 21,
+        "verified/subject": 1
+      },
+      "point_states": {
+        "conflict": 2,
+        "insufficient": 311,
+        "unchanged": 2714,
+        "verified": 1
+      },
+      "previously_blocked_points/B": {
+        "insufficient/cardinality": 4,
+        "insufficient/claim": 38,
+        "insufficient/owner": 4,
+        "insufficient/rate_structure": 1,
+        "insufficient/referent": 13,
+        "insufficient/role": 6,
+        "insufficient/unresolved": 2,
+        "verified/subject": 1
+      },
+      "states": {
+        "ok": 2060,
+        "timeout": 4
+      }
+    },
+    "official": {
+      "all": {
+        "after_exact": 1925,
+        "after_zero_errors": 10,
+        "answers": 2064,
+        "before_exact": 1924,
+        "before_zero_errors": 10,
+        "changed": 1,
+        "fixed_zero_errors": 0,
+        "new_zero_errors": 0,
+        "recovered": 1,
+        "regressed": 0,
+        "zero": 1428
+      },
+      "corrected_points": {
+        "verified/subject": 1
+      },
+      "point_reasons": {
+        "conflict/value": 1,
+        "insufficient/cardinality": 11,
+        "insufficient/claim": 52,
+        "insufficient/identifier": 1,
+        "insufficient/missing": 3,
+        "insufficient/owner": 7,
+        "insufficient/rate_structure": 1,
+        "insufficient/referent": 23,
+        "insufficient/role": 8,
+        "insufficient/unresolved": 4,
+        "unchanged/contradicted": 1254,
+        "unchanged/equivalent": 156,
+        "unchanged/insufficient": 948,
+        "unchanged/non_numeric": 537,
+        "unchanged/out_of_scope": 29,
+        "verified/subject": 1
+      },
+      "point_states": {
+        "conflict": 1,
+        "insufficient": 110,
+        "unchanged": 2924,
+        "verified": 1
+      },
+      "previously_blocked_points/B": {
+        "insufficient/cardinality": 11,
+        "insufficient/claim": 47,
+        "insufficient/identifier": 1,
+        "insufficient/owner": 7,
+        "insufficient/rate_structure": 1,
+        "insufficient/referent": 23,
+        "insufficient/role": 8,
+        "insufficient/unresolved": 4,
+        "verified/subject": 1
+      },
+      "states": {
+        "ok": 2064
+      }
+    }
+  },
+  "replay_sha256_lf": "fe4ecfde54a26954a98245807f084f7ca8d0ade3e326b54fbfbc586f6a05fda6",
+  "stage": "development replay only, v8 already unblinded",
+  "study": "reading-roles-development-v1"
+}
