@@ -144,6 +144,9 @@ def _same_location(
     # A placement also names the action and its object. Require the complete
     # source frame, not just any occurrence of the same prepositional phrase.
     def frame(value: str) -> list[str]:
+        # Only an auxiliary immediately governing a progressive verb may
+        # disappear. Preserve negation, intervening terms and the full frame.
+        value = re.sub(r"\b(?:am|is|are|was|were) (?=[a-z]+ing\b)", "", value)
         value = re.sub(r"\b(?:sits?|sat|sitting)\b", "sit", value)
         return _without_articles(value)
 

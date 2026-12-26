@@ -388,9 +388,10 @@ def test_bare_location_can_inherit_the_requested_object_only(object_name, place,
         ("Pat did not leave a basket beside the brass bell", False),
     ],
 )
-def test_location_preserves_actor_placement_and_object(answer, ok, actor):
+@pytest.mark.parametrize("posture", ["sits", "was sitting"])
+def test_location_preserves_actor_placement_and_object(answer, ok, actor, posture):
     req, old = snapshot(
-        f"Roy sits behind the drummer and {answer}.",
+        f"Roy {posture} behind the drummer and {answer}.",
         "Pat left a basket beside the brass bell. Roy sat behind the drummer.",
         rubric(
             ("Pat", "beside the brass bell", "by the bell"),
