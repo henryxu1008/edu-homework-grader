@@ -44,3 +44,20 @@ if ($LASTEXITCODE -ne 0) { throw '归档校验失败' }
 如果校验失败，保留原包。将独立备份按原文件名放入新目录，用先前保存的整包摘要再次执行 `verify`。若字节摘要一致但重放失败，先核对评测时使用的代码和依赖。校验可发现损坏，无法修复已丢失的字节。不要用受损文件重新计算的摘要代替原始回执。
 
 归档包含合成题、答案和标签，明文 ZIP 应按盲测材料管理。固定文件名单、结构校验及常见凭据和个人标识检测只能降低误收风险，尤其要人工确认两份 Markdown 和模型说明不含真实学生文本、配置、日志或凭据。Git 版本和运行时型号由操作者提供，工具不读取权重验证其实际加载情况。独立摘要用于发现文件改动，无法防止有权同时改写 ZIP 和回执的人伪造两者。
+
+## 区分检索遗漏、选句遗漏和误拦
+
+有逐点评注的评测可从已验证的 ZIP 重新生成诊断文件。以下命令沿用上面的目录和回执变量。
+
+```powershell
+& $python scripts/audit_reading_paths.py (Join-Path $vault $file) --sha256 $sha |
+    Set-Content -Encoding utf8 (Join-Path $run 'reachability.json')
+if ($LASTEXITCODE -ne 0) { throw '候选路径复算失败' }
+```
+
+`paths` 下的分母为标准与正确改写中需要多句证据的评分点。每个点只与自己的候选集和必要句比较。按题组、句数和作答类别分列，同一评分点可以进入多张分表。
+
+- `reachable` 表示至少有一项能覆盖必要句，允许多引。仅计列举出的选项，未提供选项时以 `no_options` 单列，不能解释成自由选句的上限。`exact_possible` 表示能恰好匹配。
+- `first_complete` 表示首选已覆盖。`forced_complete` 表示非空的候选集中每项都覆盖，尚需模型成功返回有效结构。`voluntary_complete` 只计实际引全、同时存在不完整选项的点。
+- `added_to_first` 和 `lost_from_first` 分别记录模型相对首选补全和损失的点。缺失或回退也可能造成损失。`missed_reachable` 包含所有能引全却未引全的点。`accepted_incomplete` 包含混合方案保留但引文不足的点，含回退。
+- `safeguards` 按整份作答统计。有效回答中对照语义判定与混合判定的正确性。无有效判定的回退另计。`paraphrase_risks_by_answer` 仅统计语义全对、混合丢分的正确改写，按每种残留提示每份至多一次统计，同一回答可有多种提示。残留提示不能直接归因于某一条代码。
