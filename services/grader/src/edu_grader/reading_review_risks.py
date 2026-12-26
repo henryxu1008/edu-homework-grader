@@ -10,10 +10,16 @@ from typing import TYPE_CHECKING
 
 from .contextual_reading import JointPoint, TextRange
 from .reading import _NEGATION, _clauses, _contains, _content, _owned_fact, _words
+from .reading_alignment import align_point
+from .reading_answer_slots import (
+    calendar_equivalent,
+    matches_option,
+    missing_detail,
+    reversed_movement,
+)
 from .reading_assistance import _ATTRIBUTES, _COLORS, _RELATIONS, AssistanceRequest, Risk, _terms
 from .reading_links import _DAY, Links
 from .reading_nli import _DENIAL
-from .reading_quantities import compare_quantities
 
 if TYPE_CHECKING:
     from .semantic_review import Checks
@@ -28,6 +34,42 @@ class Claim:
     text: str
     quote: TextRange
     fact: str | None
+    owner_text: str = ""
+    restored: bool = False
+
+
+def _subject_forms(request: AssistanceRequest, subjects: list[str]) -> dict[str, str]:
+    """Only expand unambiguous subject prefixes, never words inside a predicate."""
+    names = [s.removeprefix("the ") for s in subjects]
+    if len(set(names)) != 2:
+        return {}
+    forms = dict(zip(names, subjects, strict=True))
+    passage, answer = _words(request.reading_material), _words(request.text)
+    for name, subject in zip(names, subjects, strict=True):
+        # A marked topic can use the plural of a category in the passage.
+        # Do not conflate counts or guess the name of a person.
+        if (
+            re.fullmatch(r"[a-z]{3,}", name)
+            and not name.endswith("s")
+            and (_contains(passage, name + "s") or _contains(passage, "the " + name))
+            and name + "s" not in names
+            and re.search(rf"\b{name}s\s*:", request.text, re.IGNORECASE)
+        ):
+            forms[name + "s"] = subject
+    first, second = [s.split() for s in names]
+    if (
+        len(first) == len(second) == 2
+        and first[1] == second[1]
+        and {first[0], second[0]} <= _COLORS
+        and all(_contains(passage, name) for name in names)
+    ):
+        # "the blue one" needs the same explicit head noun in the other
+        # phrase. A pair of bare colours or two different nouns is ambiguous.
+        for i, name in enumerate(names):
+            pronoun = name.split()[0] + " one"
+            if _contains(answer, names[1 - i]) and _contains(answer, pronoun):
+                forms[pronoun] = subjects[i]
+    return forms
 
 
 def claim_for(request: AssistanceRequest, index: int, links: Links) -> Claim:
@@ -39,6 +81,7 @@ def claim_for(request: AssistanceRequest, index: int, links: Links) -> Claim:
         return Claim(answer, full, _words(answer))
 
     subjects = [_words(p.subject) for p in points]
+    forms = _subject_forms(request, subjects)
     aliases = {}
     for pair in ({"daybreak", "dawn"}, {"midday", "noon"}):
         # Do not collapse distinct rubric labels or rewrite a person's name.
@@ -83,7 +126,12 @@ def claim_for(request: AssistanceRequest, index: int, links: Links) -> Claim:
                     label,
                     value,
                 )
-        return " ".join(aliases.get(w, w) for w in value.split())
+        value = " ".join(aliases.get(w, w) for w in value.split())
+        bare = value.removeprefix("the ")
+        for name, subject in forms.items():
+            if bare == name or bare.startswith(name + " "):
+                return subject + bare[len(name) :]
+        return value
 
     clauses = _clauses(answer, subjects, normalize=normalize)
     matches = [c for c in clauses if c.mentions(subjects[index])]
@@ -108,9 +156,28 @@ def claim_for(request: AssistanceRequest, index: int, links: Links) -> Claim:
             error = "other_fact"
         if links.relative and len(clauses) != 2:
             error = "ambiguous_date"
-    raw = original.partition(":")[2] if matches[0].label else original
+    clause = matches[0]
+    raw = original.partition(":")[2] if clause.label else original
+    owner_text = f"{clause.label} {clause.text}" if clause.label else clause.text
+    # Expanding a pronoun can also make an otherwise unsplittable sentence
+    # look like two claims. Verify the explicit noun's own predicate too.
+    literal = _words(original.partition(":")[0])
+    original_topic = literal.removeprefix("the ")
+    restored = any(
+        name.endswith(" one") and name != subject.removeprefix("the ")
+        for name, subject in forms.items()
+    ) or any(
+        subject == subjects[index]
+        and (original_topic == name or original_topic.startswith(name + " "))
+        and (literal != subject if clause.label else not _contains(literal, subject))
+        for name, subject in forms.items()
+    )
     return Claim(
-        raw, TextRange(start=start, end=start + len(original)), None if error or not fact else fact
+        raw,
+        TextRange(start=start, end=start + len(original)),
+        None if error or not fact else fact,
+        owner_text,
+        restored,
     )
 
 
@@ -215,7 +282,7 @@ def _unsupported_restatement(prompt: str, claim: str, phrases: list[str], source
     words = _terms(claim)
     fresh = set(words) - set(question)
     anchor = {w for phrase in [source, *phrases] for w in _terms(phrase)}
-    if fresh & anchor:
+    if fresh & anchor or matches_option(claim, phrases):
         return False
     # A completely reworded answer can be valid. Only lock this warning for
     # a repeated sequence of question terms or a claim with no novel content.
@@ -303,7 +370,12 @@ def _unverified_target(
 
 
 def remaining_risks(
-    request: AssistanceRequest, index: int, old: JointPoint, checks: Checks, claim: Claim
+    request: AssistanceRequest,
+    index: int,
+    old: JointPoint,
+    checks: Checks,
+    claim: Claim,
+    citations: tuple[str, ...] = (),
 ) -> list[Risk]:
     """Separate demonstrable conflicts from differences requiring a relevant check."""
     actual = claim.fact
@@ -314,7 +386,8 @@ def remaining_risks(
     expected = _words(reference)
     prompt = _words(request.prompt)
     span = old.context.source
-    source = _words(request.reading_material[span.start : span.end]) if span else ""
+    original_source = request.reading_material[span.start : span.end] if span else ""
+    source = _words(original_source)
     # _owned_fact removes the rubric subject. Use the original clause to
     # detect a direction whose reference point was changed to that subject.
     subject = _words(point.subject)
@@ -334,15 +407,23 @@ def remaining_risks(
     )
     if (
         _placeholder(prompt, actual, point.phrases)
+        or reversed_movement(prompt, expected, actual)
+        or (len(request.rule.scoring_points) == 1 and missing_detail(prompt, actual, point.phrases))
         or _unverified_target(prompt, expected, actual, point.phrases, source if entailed else "")
         or _reversed(expected, actual)
     ):
         return _unverified(old)
-    quantity = compare_quantities(reference, claim.text)
+    alignment = align_point(request, index, claim, original_source, citations)
+    # Positive reviewer checks cannot supply a missing property attachment.
+    if alignment.wrong_owner or alignment.binding == "unverified":
+        return _unverified(old)
+    quantity = alignment.quantity
     if quantity == "conflict":
         return list(dict.fromkeys([*old.risks, "quantity"]))
-    if ("insufficient" in old.risks or "ownership" in old.risks) and _unsupported_restatement(
-        prompt, actual, point.phrases, source
+    if (
+        alignment.binding != "detail"
+        and ("insufficient" in old.risks or "ownership" in old.risks)
+        and _unsupported_restatement(prompt, actual, point.phrases, source)
     ):
         return old.risks
     locked: set[Risk] = {"source"}
@@ -376,10 +457,18 @@ def remaining_risks(
         if len(common - {"the", "a", "an", "in", "on", "at", "she", "he", "they", "it"}) >= 2:
             locked.add("role")
 
-    if quantity == "unknown":
+    calendar_match = (
+        "quantity" in old.risks
+        and quantity in {"absent", "unknown"}
+        and checks.relation == "aligned"
+        and calendar_equivalent(expected, actual, point.phrases)
+    )
+    if quantity == "unknown" and not calendar_match:
         locked.add("quantity")
 
     def relevant(risk: Risk) -> bool:
+        if risk == "quantity" and calendar_match:
+            return True
         if risk == "quantity" and quantity == "absent":
             if "once" in actual_words | expected_words:
                 return checks.relation == "aligned"
@@ -388,27 +477,17 @@ def remaining_risks(
         if risk == "role" and quantity == "equivalent" and " parts " in expected:
             return checks.quantity == checks.object == checks.relation == "aligned"
         if risk == "ownership":
-            # A spatial or measured property can have a named, non-acting
-            # subject. The uniquely owned clause must independently agree.
-            if checks.object == "aligned" and _words(claim.text).startswith(subject + " "):
-                if (
-                    quantity == "equivalent"
-                    and checks.quantity == "aligned"
-                    and re.search(r"\bas (?:long|wide|high) as\b", expected)
-                    and re.search(r"\b(?:length|width|height) of\b", actual)
-                ):
-                    return True
-                directions = {"north", "south", "east", "west"}
-                if (
-                    checks.relation == "aligned"
-                    and expected_words & directions
-                    and actual_words & directions == expected_words & directions
-                    and re.match(
-                        r"^(?:(?:was|is|stood|lay|due|directly) )*(?:north|south|east|west) of \w+",
-                        actual,
-                    )
-                ):
-                    return True
+            if alignment.binding == "detail":
+                return checks.object == "aligned" and "aligned" in {
+                    checks.action,
+                    checks.relation,
+                    checks.actor,
+                }
+            if checks.object == "aligned" and (
+                (alignment.binding == "measurement" and checks.quantity == "aligned")
+                or (alignment.binding == "location" and checks.relation == "aligned")
+            ):
+                return True
             return checks.actor == "aligned" or (
                 _words(request.rule.scoring_points[index].subject)
                 in {"dawn", "daybreak", "noon", "midday"}

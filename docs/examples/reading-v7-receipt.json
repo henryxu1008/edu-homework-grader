@@ -1,0 +1,69 @@
+{
+  "answers": 2064,
+  "models": {
+    "baseline": "reading-evidence-v2 MiniLM + spaCy + DeBERTa",
+    "fixture_sha256": "6c46beaf6db6ddf76c726418fbf3c6a96a498f4a5d84dcf90c0d74d0e7e452aa",
+    "llama_cpp": "b13525",
+    "local": "Qwen3-14B",
+    "local_quantization": "Q4_K_M",
+    "local_sha256": "500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0",
+    "official": "gpt-5.4-mini-2026-03-17",
+    "prompt_version": "reading-facts-5"
+  },
+  "origin": "synthetic",
+  "points": 372,
+  "preregistered_targets": {
+    "citation_complete_at_least": 652,
+    "paraphrase_at_least": 238,
+    "relation_below": 0.1,
+    "standard_at_least": 264,
+    "zero_below": 0.01
+  },
+  "questions": 264,
+  "replay_packages": {
+    "Pint": "0.26.2",
+    "fastapi": "0.139.0",
+    "httpx": "0.29.0",
+    "jsonschema": "4.26.0",
+    "number-parser": "0.3.2",
+    "pydantic": "2.14.4",
+    "sqlalchemy": "2.0.59"
+  },
+  "replay_python": "3.14.6",
+  "request_keys_sha256": "39e56dfa78b13316c00021031d62a8f23a243be86e1f0e7440d1248733123a54",
+  "study": "reading-v7",
+  "versions": {
+    "v7": {
+      "archive_sha256": "35d56d4b6565be7493a8b97b9b14371312ac537008f241dedc579b61bca7582d",
+      "file": "reading-review-v7.zip",
+      "git_sha": "e4d35d6e7c0748a1a430513d1b855ec2a2ca1634",
+      "kind": "sealed",
+      "source": "code-v7.zip",
+      "source_sha": "e71fe64eb1f3e7aa29183b1a7b77fe1b24a65030",
+      "source_sha256": "d5cc519fa3a6501c51f5fbba671cf1441b1e2abe2d693ddf365a1ba1c494a7a8",
+      "summary_sha256": "57ca3a0e016489d27b7e82b54b64ad35451c326e8d2eaf270a0a8fdaea247579"
+    },
+    "v7-r2": {
+      "archive_sha256": "20eba6dc1e1d8ace09b832d4a82395f4a0dfb0564a91d796c88989187072133e",
+      "derived_from": "v7",
+      "file": "reading-review-v7-r2.zip",
+      "git_sha": "cdfa1d9e5281cb736edd50ed95437e825fc4dfa5",
+      "kind": "pre_unsealing_replay",
+      "source": "code-v7-r2.zip",
+      "source_sha": "cdfa1d9e5281cb736edd50ed95437e825fc4dfa5",
+      "source_sha256": "4dd20b4945192a50a010fb479f0c940d3de25cd8bb78bf8eea38e94533220ea6",
+      "summary_sha256": "471a2cfef4f9c88d3f90a3790f4bcec2545fc8f3b43aee60f1be461bcf0a708e"
+    },
+    "v7-r3": {
+      "archive_sha256": "984173624009041d096d2f109237d8c12b3f220f6d44a3fc5bcb7fed7a0b2b40",
+      "derived_from": "v7",
+      "file": "reading-review-v7-r3.zip",
+      "git_sha": "809a91c4c8805575cbb8a24ffebbd3479818a1f7",
+      "kind": "post_unsealing_replay",
+      "source": "code-v7-r3.zip",
+      "source_sha": "809a91c4c8805575cbb8a24ffebbd3479818a1f7",
+      "source_sha256": "7ff044cf9cf27abcdf5b87f921a3a230ccc20f25b170b5d78494871f0266cd79",
+      "summary_sha256": "c3890688496c91e5374abb6f4ed84f369f947d04eb42d71667c46b87689b0af5"
+    }
+  }
+}

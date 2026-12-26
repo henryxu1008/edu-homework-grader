@@ -6,10 +6,10 @@ never evidence that the student's entire assertion is correct.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-import re
 from collections import Counter
+from dataclasses import dataclass, replace
 from itertools import combinations
+import re
 
 from .contextual_reading import JointEvidence, TextRange
 from .reading import _NEGATION, _contains, _content, _numbers, _words
@@ -178,6 +178,30 @@ class Links:
         return value
 
 
+# An explicit title can be the only bridge between a question about a
+# role and an action attributed to a proper name. Never infer it from a
+# nearby noun or the article alone.
+_ROLE_NAME = r"(?P<name>[A-Z][a-z]+(?: [A-Z][a-z]+){0,2})"
+_ROLE_TITLE = r"(?P<title>[a-z]+(?: [a-z]+){0,3})"
+_ROLE_PAIRS = (
+    re.compile(rf"{_ROLE_NAME} (?:is|was) the {_ROLE_TITLE}"),
+    re.compile(rf"[Tt]he {_ROLE_TITLE} (?:is|was) {_ROLE_NAME}"),
+)
+
+
+def _titles(material: str, lines: list[TextRange]) -> dict[str, dict[str, int]]:
+    titles: dict[str, dict[str, int]] = {}
+    for number, span in enumerate(lines, 1):
+        text = material[span.start : span.end].strip().rstrip(".!")
+        for pattern in _ROLE_PAIRS:
+            if match := pattern.fullmatch(text):
+                name = _words(match["name"])
+                if name not in {"it", "he", "she", "this", "that", "there", "who"}:
+                    titles.setdefault(match["title"], {}).setdefault(name, number)
+                break
+    return titles
+
+
 def link_passage(
     request: AssistanceRequest, baseline: JointEvidence, lines: list[TextRange]
 ) -> Links:
@@ -196,7 +220,9 @@ def link_passage(
             dates[n] = (_day(previous, 1), evidence | {n})
 
     subjects = [_words(p.subject) for p in request.rule.scoring_points]
-    asks_for_names = _NAMING_QUESTION.search(_words(request.prompt)) is not None
+    titles = _titles(request.reading_material, lines)
+    question = _words(request.prompt)
+    asks_for_names = _NAMING_QUESTION.search(question) is not None
     labels: dict[str, str] = {}
     paths = []
     for point, old, subject in zip(
@@ -225,6 +251,19 @@ def link_passage(
             date, evidence = dates[line]
             required.update(evidence)
             ambiguous = subject in _DAYS and date != subject
+        anchor_text = texts[line - 1]
+        for title, people in titles.items():
+            if _contains(anchor_text, title):
+                continue
+            if not (_label(subject) == title or _contains(question, "the " + title)):
+                continue
+            for person, evidence in people.items():
+                if not _contains(anchor_text, person) or _contains(question, person):
+                    continue
+                if len(people) != 1:
+                    ambiguous = True
+                else:
+                    required.add(evidence)
         expected = _label(_words(point.evidence_phrases[0]))
         for n, pair in definitions.items():
             canonical, alias = pair
@@ -331,27 +370,26 @@ def citation_options(
             if any(a.anchor == n and j != i for j, a in enumerate(links.paths)):
                 value -= 1.5
             candidates[n] = value - 0.95
-        # Require the reviewer to examine the best matching context, not
-        # just the literal anchor. It can mark any dimension unknown. If
-        # there is a tie at the boundary, leave the choice to the reviewer.
-        ranked = sorted(
-            (n for n, score in candidates.items() if score > 0), key=candidates.get, reverse=True
-        )
-        limit = 3 - len(required)
-        if len(ranked) > limit and limit:
-            threshold = candidates[ranked[limit]]
-            ranked = [n for n in ranked if candidates[n] > threshold]
-        # A second extra line needs more than a single topical word.
-        # Keep a weaker candidate available to the semantic reviewer.
-        if len(ranked) > 1 and candidates[ranked[1]] < 0.5:
-            ranked = ranked[:1]
-        for n in ranked[:limit]:
-            required = required.union({n})
-            candidates.pop(n)
+        # Explicit dependencies are hard requirements. Topical guesses must
+        # not consume the last slot and make a better path impossible.
         choices = {}
-        for size in range(4 - len(required)):
+        needs_context = len(required) == 1 and any(v > 0 for v in candidates.values())
+        for size in range(int(needs_context), 4 - len(required)):
             for extra in combinations(candidates, size):
                 ids = sorted(required.union(extra))
-                choices["+".join(map(str, ids))] = sum(candidates[n] for n in extra)
+                # Prefer a coherent chain to unrelated neighbours. Reward
+                # new question coverage once, rather than repeated words.
+                score = sum(candidates[n] for n in extra)
+                if len(extra) == 2:
+                    a, b = extra
+                    repeated = terms[a - 1] & terms[b - 1] & missing
+                    score -= sum(1 / frequency[w] for w in sorted(repeated))
+                    if b == a + 1 and _LINK_BACK.search(texts[b - 1]):
+                        score += 0.85
+                    bridge = (terms[a - 1] & terms[b - 1]) - question
+                    if bridge:
+                        score += min(1.0, sum(1 / frequency[w] for w in sorted(bridge)))
+                    score -= 0.4
+                choices["+".join(map(str, ids))] = score
         ordered.append(sorted(choices, key=choices.get, reverse=True))
     return ordered

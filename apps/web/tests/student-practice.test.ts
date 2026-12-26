@@ -126,9 +126,36 @@ describe('student practice', () => {
     expect(soon.text()).toContain('请照常完成其他作业')
     expect(soon.text()).not.toMatch(/%|该复习了|已可复测|去做新题/)
     expect(ready.text()).toContain('已可复测')
+    expect(ready.text()).toContain('如果已经提交，请等老师公布结果')
     expect(ready.text()).not.toMatch(/0 天后|该复习了|去做新题/)
     expect(published.text()).toContain('间隔 16 天复测，首次作答满分')
+    expect(published.text()).toContain('本轮复测已完成')
     expect(published.text()).not.toMatch(/复测尚未验证|可复测|找出错因|已掌握/)
+    wrapper.unmount()
+  })
+
+  it('labels a due retest using the authorized target without a prediction or extra request', async () => {
+    const { wrapper, request } = await practice([], [{
+      ...record, attempt_count: 2, follow_up: {
+        ...followUp, new_question: newQuestion, retest_in_days: 0,
+        target: { assignment_id: 'next/2', item_id: 'z?', position: 4, assignment_title: '周练' }
+      }
+    }])
+    const history = wrapper.get('.follow-up')
+    expect(history.get('.button').text()).toBe('去做复测题《周练》第 4 题')
+    expect(history.get('.button').attributes('href')).toBe('/student/assignments/next%2F2?item=z%3F')
+    expect(history.text()).not.toMatch(/等老师公布|%|预测|掌握/)
+    expect(request).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('keeps a completed source available without marking it as a priority when no ranks remain', async () => {
+    const { wrapper } = await practice([{ ...item, practice_rank: null, practice_reason: null }], [{
+      ...record, follow_up: { ...followUp, new_question: newQuestion, retest: { ...retest, full_score: true } }
+    }])
+    expect(wrapper.text()).toContain('本轮复测已完成')
+    expect(wrapper.get('article').text()).toContain('立即试做')
+    expect(wrapper.text()).not.toMatch(/本轮推荐|推荐 1|再练一次|优先练习/)
     wrapper.unmount()
   })
 

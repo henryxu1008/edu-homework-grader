@@ -48,7 +48,7 @@ from .assignment_results import current_review_tasks, final_decision, fully_revi
 from .assignments import SUBJECT_QUESTION_TYPES
 from .generation import GenerationServiceError, job_variant_source
 from .practice_events import PracticeEvent, as_utc
-from .practice_follow_up import FOLLOW_UP_VERSION, FollowUp, Work, days_until, follow_up
+from .practice_follow_up import FOLLOW_UP_VERSION, FollowUp, Work, days_until, replay_follow_up
 from .practice_mastery import Mastery, replay_mastery
 from .question_fingerprints import FINGERPRINT_VERSION
 
@@ -455,16 +455,25 @@ def _fresh_items(items: list[Row]) -> set[UUID]:
     }
 
 
-def _progress(
-    session: Session,
-    items: list[Row],
-    outcomes: dict[UUID, _Outcome],
-    objectives: dict[UUID, _Objective],
-    *,
-    tenant_id: UUID,
-    student_id: UUID,
-    now: datetime,
-) -> tuple[dict[_Objective, Mastery], dict[_Objective, FollowUp], set[UUID]]:
+class _PracticeSnapshot(NamedTuple):
+    now: datetime
+    items: list[Row]
+    outcomes: dict[UUID, _Outcome]
+    objectives: dict[UUID, _Objective]
+    sources: dict[UUID, Row]
+    events: list[PracticeEvent]
+    history: dict[_Objective, list[Work]]
+    fresh: set[UUID]
+
+
+def _load_practice(session: Session, tenant_id: UUID, student_id: UUID) -> _PracticeSnapshot:
+    """One authorization, freshness and correction path for practice and offline replay."""
+    items = _visible_items(session, tenant_id, student_id)
+    now = utc_now()
+    outcomes = _published_outcomes(session, items, now=now)
+    if not outcomes:
+        return _PracticeSnapshot(now, items, {}, {}, {}, [], {}, set())
+    objectives, sources = _accepted_links(session, tenant_id, items)
     originals = _original_grades(
         session, items, outcomes, objectives, tenant_id=tenant_id, student_id=student_id, now=now
     )
@@ -512,14 +521,20 @@ def _progress(
             and current.submitted_at <= current.reviewed_at <= current.published_at
         ):
             history[objective].append(
-                Work(item.assignment_id, opened, first, current, item.item_id in fresh)
+                Work(
+                    item.assignment_id, opened, first, current, item.item_id in fresh, item.position
+                )
             )
 
-    states = replay_mastery(snapshot, tenant_id=tenant_id, student_id=student_id, as_of=now)
-    labels = {(o.class_id, o.subject, o.revision_id): o for o in objectives.values()}
-    mastery = {labels[key]: state for key, state in states.items()}
-    loops = {key: loop for key, rows in history.items() if (loop := follow_up(rows))}
-    return mastery, loops, fresh
+    return _PracticeSnapshot(now, items, outcomes, objectives, sources, snapshot, history, fresh)
+
+
+def practice_history(
+    session: Session, *, tenant_id: UUID, student_id: UUID
+) -> tuple[datetime, tuple[Work, ...]]:
+    """Expose only verified work, never labels or assignment metadata, to offline replay."""
+    snapshot = _load_practice(session, tenant_id, student_id)
+    return snapshot.now, tuple(work for group in snapshot.history.values() for work in group)
 
 
 def _key(item: Row) -> tuple[UUID, str, UUID]:
@@ -618,7 +633,9 @@ class _Recommendation(NamedTuple):
 
 
 def _practice_ranks(
-    actionable: list[_Recommendation], objectives: dict[UUID, _Objective]
+    actionable: list[_Recommendation],
+    objectives: dict[UUID, _Objective],
+    completed_sources: set[UUID],
 ) -> dict[UUID, int]:
     """Annotate the authorized list without reordering it or changing eligibility."""
     ranks = {}
@@ -628,7 +645,7 @@ def _practice_ranks(
         for item, _, _ in actionable:
             # Formal targets are already unique. A source question may also
             # occur in several classes, so reserve it only when selected.
-            if item.version_id in versions:
+            if item.item_id in completed_sources or item.version_id in versions:
                 continue
             objective = objectives.get(item.item_id)
             group = item.class_id, item.subject, objective.revision_id if objective else None
@@ -658,6 +675,7 @@ def _recommendations(
     sources: dict[UUID, Row],
     mastery: dict[_Objective, Mastery],
     missed_retests: set[UUID],
+    completed_sources: set[UUID],
 ) -> list[dict]:
     blocked = set()
     mistakes = {}
@@ -730,7 +748,7 @@ def _recommendations(
             ).where(QuestionVersion.id.in_([item.version_id for item, _, _ in result]))
         )
     }
-    ranks = _practice_ranks(actionable, objectives)
+    ranks = _practice_ranks(actionable, objectives, completed_sources)
     rows = []
     for recommendation in result:
         item, count, target = recommendation
@@ -758,16 +776,24 @@ def _recommendations(
 
 
 def get_practice(session: Session, *, tenant_id: UUID, student_id: UUID) -> dict[str, list[dict]]:
-    items = _visible_items(session, tenant_id, student_id)
-    now = utc_now()
-    outcomes = _published_outcomes(session, items, now=now)
-    if not outcomes:
+    snapshot = _load_practice(session, tenant_id, student_id)
+    if not snapshot.outcomes:
         return {"items": [], "mastery": []}
-    objectives, sources = _accepted_links(session, tenant_id, items)
-    mastery, loops, fresh = _progress(
-        session, items, outcomes, objectives, tenant_id=tenant_id, student_id=student_id, now=now
+    states = replay_mastery(
+        snapshot.events, tenant_id=tenant_id, student_id=student_id, as_of=snapshot.now
     )
-    summaries = _follow_up_summaries(items, objectives, loops, fresh, now)
+    labels = {(o.class_id, o.subject, o.revision_id): o for o in snapshot.objectives.values()}
+    mastery = {labels[key]: state for key, state in states.items()}
+    loops = {}
+    completed_sources = set()
+    for key, rows in snapshot.history.items():
+        loop, completed = replay_follow_up(rows)
+        if loop:
+            loops[key] = loop
+        completed_sources.update(completed)
+    summaries = _follow_up_summaries(
+        snapshot.items, snapshot.objectives, loops, snapshot.fresh, snapshot.now
+    )
     misses = {
         key: loop.retest.first.assignment_item_id
         for key, loop in loops.items()
@@ -776,13 +802,20 @@ def get_practice(session: Session, *, tenant_id: UUID, student_id: UUID) -> dict
 
     def priority(pair):
         key, state = pair
-        due = key in loops and loops[key].due_at is not None and loops[key].due_at <= now
+        due = key in loops and loops[key].due_at is not None and loops[key].due_at <= snapshot.now
         return key in misses, due, state.priority
 
-    scores = {key: outcome.ratio for key, outcome in outcomes.items()}
+    scores = {key: outcome.ratio for key, outcome in snapshot.outcomes.items()}
     return {
         "items": _recommendations(
-            session, items, scores, objectives, sources, mastery, set(misses.values())
+            session,
+            snapshot.items,
+            scores,
+            snapshot.objectives,
+            snapshot.sources,
+            mastery,
+            set(misses.values()),
+            completed_sources,
         ),
         "mastery": [
             {

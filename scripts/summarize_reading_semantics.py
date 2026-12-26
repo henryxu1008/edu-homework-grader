@@ -12,6 +12,7 @@ from edu_grader.semantic_review import Findings, content_for, reconcile
 from edu_grader_api.services.reading_assistance import reading_assistance
 from verify_reading_semantics import (
     CITATION_SEALED,
+    FOLLOWUP_SEALED,
     GROUPS,
     LARGE_SEALED,
     LOCAL_MODEL,
@@ -163,7 +164,7 @@ def summarize(
     if local_sha256 is not None:
         model_digest(local_sha256)
     digest, items, recorded = read_inputs(fixture, baseline)
-    if digest == CITATION_SEALED and local_sha256 is None:
+    if digest in (CITATION_SEALED, FOLLOWUP_SEALED) and local_sha256 is None:
         raise ValueError("Annotated local runs require --local-sha256")
     cases = build_cases(items, recorded)
     labels = [(item, ans) for item in items for ans in item["responses"]]
@@ -187,7 +188,7 @@ def summarize(
             "material": req.reading_material,
             "v2_risks": [p.risks for p in old.points],
         }
-        if digest == CITATION_SEALED:
+        if digest in (CITATION_SEALED, FOLLOWUP_SEALED):
             row["required_lines"] = [fact["lines"] for fact in item["facts"]]
         for provider, folder, model, expected_digest in (
             ("official", official, MODEL, None),
@@ -196,7 +197,7 @@ def summarize(
             raw, hybrid = provider, provider + "_hybrid"
             row[raw] = None
             row[hybrid] = row["baseline"]
-            if digest == CITATION_SEALED:
+            if digest in (CITATION_SEALED, FOLLOWUP_SEALED):
                 row[provider + "_lines"] = [[] for _ in old.points]
             try:
                 content = content_for(req, old)
@@ -217,12 +218,14 @@ def summarize(
             if revised.model_dump() != entry["evidence"]:
                 raise ValueError("Evidence did not replay")
             validated = checked(req, revised)
-            if digest == CITATION_SEALED:
+            if digest in (CITATION_SEALED, FOLLOWUP_SEALED):
                 # reconcile binds each ID to its literal span. Only expose IDs
                 # after replay agrees with the cache and Core verifies the quotes.
                 row[provider + "_lines"] = [
                     sorted(p.source_ids) for p in findings.points
                 ]
+            if digest == FOLLOWUP_SEALED:
+                row[provider + "_fit"] = [p.answer_fit for p in findings.points]
             row[provider + "_points"] = [p.model_dump() for p in validated.points]
             row[raw] = [
                 i
@@ -241,7 +244,7 @@ def summarize(
             p95 = quantiles(samples, n=20, method="inclusive")[-1]
         latency[name] = {"median": round(median(samples), 3), "p95": round(p95, 3)}
     groups = {}
-    if digest in (LARGE_SEALED, CITATION_SEALED):
+    if digest in (LARGE_SEALED, CITATION_SEALED, FOLLOWUP_SEALED):
         for group in GROUPS:
             groups[group] = breakdown([r for r in rows if r["id"][0] == group])
     return {

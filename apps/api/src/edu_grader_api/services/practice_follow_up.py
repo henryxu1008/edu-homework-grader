@@ -20,6 +20,7 @@ class Work:
     first: PracticeEvent
     current: PracticeEvent
     fresh: bool
+    position: int
 
     @property
     def feedback_at(self) -> datetime:
@@ -63,12 +64,19 @@ class FollowUp:
 
 
 def follow_up(history: Iterable[Work]) -> FollowUp | None:
+    """The current student-facing cycle."""
+    return replay_follow_up(history)[0]
+
+
+def replay_follow_up(history: Iterable[Work]) -> tuple[FollowUp | None, set[UUID]]:
     """Replay in first-open order. One submission cannot verify itself.
 
     Keep the first successful new question as the clock anchor. Further early
     successes cannot postpone a retest. A fresh miss requires another success.
+    Remember each completed source by assignment item, even after a new cycle starts.
     """
     state = None
+    completed_sources = set()
     # For mixed results in one submission, show the question still needing attention.
     for work in sorted(
         history, key=lambda w: (w.opened_at, w.first.submitted_at, w.full, w.first.event_key)
@@ -86,9 +94,11 @@ def follow_up(history: Iterable[Work]) -> FollowUp | None:
             state = FollowUp(state.retest, work)
         elif state.due_at and work.opened_at >= state.due_at:
             state = FollowUp(state.source, state.new_question, work)
+            if state.complete:
+                completed_sources.add(state.source.first.assignment_item_id)
         elif not state.due_at or not work.full:
             state = FollowUp(state.source, work)
-    return state
+    return state, completed_sources
 
 
 def days_until(due_at: datetime, now: datetime) -> int:

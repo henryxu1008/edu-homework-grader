@@ -250,7 +250,11 @@ def test_annotated_replay_keeps_gold_out_of_input_and_counts_fallbacks(
     assert runner.content_for(*alternate[0]) == content
     checks = dict.fromkeys(("actor", "action", "object", "relation", "quantity"), "aligned")
     findings = summary.Findings.model_validate(
-        {"points": [{"point": 1, "source_ids": [1, 3, 2], "checks": checks}]}
+        {
+            "points": [
+                {"point": 1, "source_ids": [1, 3, 2], "checks": checks, "answer_fit": "complete"}
+            ]
+        }
     )
     local, official = tmp_path / "local", tmp_path / "official"
     for folder, model, sha in (
@@ -595,3 +599,23 @@ def test_wrong_partial_point_and_missing_decisions_both_count_as_failures(runner
     assert scores["exact"] == scores["partial"] == 0
     assert scores["no_decision"] == scores["missed_zero"] == scores["missed_relation"] == 1
     assert scores["regressions"] == 3
+
+
+def test_followup_study_requires_unique_inputs_and_registered_annotations(runner):
+    items = toy_items(52, 36)
+    for t in items:
+        t["material"] += f" Study {t['id']}."
+        t["prompt"] += f" Item {t['id']}."
+        for i, f in enumerate(t["facts"]):
+            f["lines"] = [i + 1, 3]
+        for a in t["responses"]:
+            a["text"] = f"{t['id']} {a['kind']}"
+    assert runner.FOLLOWUP_SEALED in runner.REGISTERED
+    assert runner.model_digest(runner.FOLLOWUP_SEALED)
+    runner.validate_large_fixture(items, annotated=True, expanded=True)
+    assert sum(len(item["responses"]) for item in items) == 2064
+    with pytest.raises(ValueError, match="annotations"):
+        runner.validate_large_fixture(items, expanded=True)
+    items[-1]["responses"][0]["text"] = items[0]["responses"][0]["text"].lower() + "!"
+    with pytest.raises(ValueError, match="repeated"):
+        runner.validate_large_fixture(items, annotated=True, expanded=True)

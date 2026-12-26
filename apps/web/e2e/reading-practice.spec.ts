@@ -213,7 +213,7 @@ test('student sees review priorities, limited evidence and the exact assigned ob
   await expect(follow).toContainText('订正满分')
   await expect(follow).toContainText('新题首次作答满分')
   await expect(follow).toContainText('已可复测')
-  await expect(follow.getByRole('link', { name: /去做新题/ })).toHaveAttribute('href', '/student/assignments/next?item=next-item')
+  await expect(follow.getByRole('link', { name: /去做复测题/ })).toHaveAttribute('href', '/student/assignments/next?item=next-item')
   await expect(follow.getByRole('link', { name: '新题首次作答满分' })).toHaveAttribute('href', '/student/assignments/later?item=q1')
   await expect(practice.getByText('6 天后复习')).toBeVisible()
   await expect(practice.getByRole('article')).toContainText('推荐 1 · 该复习了')

@@ -97,7 +97,7 @@ onBeforeUnmount(() => controller.abort())
           <span v-if="round.includes(item)" class="tag">
             推荐 {{ item.practice_rank }}<template v-if="item.practice_reason"> · {{ reasons[item.practice_reason] }}</template>
           </span>
-          <span v-else-if="!round.length && index === 0 && (item.target || item.can_check)" class="tag">优先练习</span>
+          <span v-else-if="item.practice_rank === undefined && !round.length && index === 0 && (item.target || item.can_check)" class="tag">优先练习</span>
           <span v-if="item.review_due && item.practice_reason !== 'due'" class="tag warn">该复习了</span>
           <span v-if="checked.has(item.item_id)" class="tag neutral">已试做</span>
           <strong v-if="item.knowledge_point">{{ item.knowledge_point }}</strong>

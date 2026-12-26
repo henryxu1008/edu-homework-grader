@@ -38,12 +38,14 @@ LOCAL_MODEL = "reading-review"
 SEALED = "53b247188992e279fff2984e97c9daedb2239ea006468c9911602239c7bb2653"
 LARGE_SEALED = "8f8cc361ce3b903b4056c71c360a714bf842335e41843e234ade955147556afb"
 CITATION_SEALED = "b9e39a79231c77685ec36fdeba273d1c8a733ef195e04e8edcb26b5f1f0a86db"
+FOLLOWUP_SEALED = "6c46beaf6db6ddf76c726418fbf3c6a96a498f4a5d84dcf90c0d74d0e7e452aa"
 REGISTERED = frozenset(
     {
         SEALED,
         "a1dafdb3c17ea76d35ffb444df2fe1a3ac3d539bcf4749c347dd32d99a81e55f",
         LARGE_SEALED,
         CITATION_SEALED,
+        FOLLOWUP_SEALED,
     }
 )
 GROUPS = ("A", "B", "C")
@@ -162,9 +164,21 @@ def official(content):
     }
 
 
-def validate_large_fixture(items, *, annotated=False):
+def validate_large_fixture(items, *, annotated=False, expanded=False):
     """Check the registered design independently of any predictions."""
+    if expanded and not annotated:
+        raise ValueError("Missing per-point annotations")
     singles, pairs = (26, 18) if annotated else (12, 8)
+    if expanded:
+        singles, pairs = 52, 36
+        for fields in (
+            [t["material"] for t in items],
+            [t["prompt"] for t in items],
+            [a["text"] for t in items for a in t["responses"]],
+        ):
+            unique = {re.sub("[^a-z0-9]", "", x.lower()) for x in fields}
+            if "" in unique or len(unique) != len(fields):
+                raise ValueError("Blank or repeated synthetic text")
     ids = {f"{group}{i:02d}" for group in GROUPS for i in range(1, singles + pairs + 1)}
     if len(items) != len(ids) or {item["id"] for item in items} != ids:
         raise ValueError("Unexpected question IDs")
@@ -227,8 +241,10 @@ def read_inputs(fixture, baseline):
     if digest not in REGISTERED:
         raise ValueError("Unregistered synthetic fixture")
     items = json.loads(raw)
-    if digest in (LARGE_SEALED, CITATION_SEALED):
-        validate_large_fixture(items, annotated=digest == CITATION_SEALED)
+    if digest in (LARGE_SEALED, CITATION_SEALED, FOLLOWUP_SEALED):
+        validate_large_fixture(
+            items, annotated=digest != LARGE_SEALED, expanded=digest == FOLLOWUP_SEALED
+        )
     recorded = json.loads(baseline.read_bytes())
     if recorded["input_sha256"] != digest:
         raise ValueError("Wrong baseline")
@@ -236,7 +252,9 @@ def read_inputs(fixture, baseline):
 
 
 def build_cases(items, recorded):
-    size = {LARGE_SEALED: 468, CITATION_SEALED: 1032}.get(recorded["input_sha256"], 184)
+    size = {LARGE_SEALED: 468, CITATION_SEALED: 1032, FOLLOWUP_SEALED: 2064}.get(
+        recorded["input_sha256"], 184
+    )
     if len(recorded["rows"]) != size or sum(len(q["responses"]) for q in items) != size:
         raise ValueError("Unexpected fixture size")
     cases = []
@@ -269,7 +287,11 @@ def build_cases(items, recorded):
 
 def read_cases(fixture, baseline, model=None, local_sha256=None):
     digest, items, recorded = read_inputs(fixture, baseline)
-    if digest == CITATION_SEALED and model == LOCAL_MODEL and local_sha256 is None:
+    if (
+        digest in (CITATION_SEALED, FOLLOWUP_SEALED)
+        and model == LOCAL_MODEL
+        and local_sha256 is None
+    ):
         raise ValueError("Annotated local runs require --local-sha256")
     return build_cases(items, recorded)
 
