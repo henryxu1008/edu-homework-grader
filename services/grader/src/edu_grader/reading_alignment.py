@@ -8,10 +8,16 @@ from typing import TYPE_CHECKING, Literal
 
 from .reading import _NEGATION, _clauses, _contains, _words
 from .reading_assistance import _COLORS, AssistanceRequest
-from .reading_quantities import Comparison, compare_quantities, starts_with_quantity
+from .reading_amounts import QuantityComparison, Comparison
+from .reading_quantities import (
+    compare_quantities,
+    inspect_quantities,
+    starts_with_quantity,
+    requested_count,
+)
 
 if TYPE_CHECKING:
-    from .reading_review_risks import Claim
+    from .reading_facts import Claim, PointFact
 
 
 Binding = Literal["measurement", "location", "detail", "unverified", "other"]
@@ -19,9 +25,13 @@ Binding = Literal["measurement", "location", "detail", "unverified", "other"]
 
 @dataclass(frozen=True)
 class Alignment:
-    quantity: Comparison
+    amounts: QuantityComparison
     binding: Binding
     wrong_owner: bool
+
+    @property
+    def quantity(self) -> Comparison:
+        return self.amounts.result
 
 
 _PROPERTY = (
@@ -197,6 +207,32 @@ def _comparison_bound(subject: str, text: str, source: str, answer: str) -> bool
     )
 
 
+def _property_mismatch(reference: str, prompt: str, proof: QuantityComparison) -> bool:
+    """A physical property is distinct from a distance to some other endpoint."""
+    if proof.result != "equivalent" or len(proof.expected) != 1 or len(proof.actual) != 1:
+        return False
+    left, right = proof.expected[0], proof.actual[0]
+    if left.kind != "measure" or right.kind != "measure" or right.per:
+        return False
+    dimensions = [group for group in _DIMENSIONS if group.intersection(reference.split())]
+    if not dimensions:
+        dimensions = [group for group in _DIMENSIONS if group.intersection(prompt.split())]
+    if len(dimensions) != 1:
+        return False
+    dimension = dimensions[0]
+    # A value alone can fill an unambiguous property. Any *stated*
+    # complement must express that property or the original relation.
+    if left.complement == right.complement:
+        return False
+
+    def property_only(words: tuple[str, ...]) -> bool:
+        if words[:1] == ("in",):
+            words = words[1:]
+        return not words or (len(words) == 1 and words[0] in dimension)
+
+    return not (property_only(left.complement) and property_only(right.complement))
+
+
 def _property_binding(
     subject: str,
     text: str,
@@ -273,17 +309,100 @@ def _direct_detail(request: AssistanceRequest, index: int, claim: Claim, source:
     return supplied in own or _without_articles(text) == _without_articles(source)
 
 
+def _question_count(request: AssistanceRequest, fact: PointFact, proof: QuantityComparison) -> bool:
+    """Resolve an omitted count noun from a single question head, in either direction."""
+    if (
+        proof.reason != "referent"
+        or not fact.claim.fact
+        or len(proof.expected) != 1
+        or len(proof.actual) != 1
+    ):
+        return False
+    expected, actual = proof.expected[0], proof.actual[0]
+    if (
+        expected.kind != "count"
+        or actual.kind != "count"
+        or expected.per
+        or actual.per
+        or bool(expected.referent) == bool(actual.referent)
+    ):
+        return False
+    # The question must supply the complete referent including modifiers.
+    # A named but different answer never counts as an omission.
+    requested = requested_count(request.prompt)
+    named = expected.referent or actual.referent
+    if requested != named:
+        return False
+    if not expected.referent:
+        return True
+    # Use the same parsed literal observation for fragments and complete
+    # sentences: "six" and "the club had six" both end at the quantity.
+    # A trailing phrase can introduce an unrelated object or endpoint.
+    return not actual.complement
+
+
+def _amount_proof(request: AssistanceRequest, fact: PointFact, data: str) -> QuantityComparison:
+    proof = inspect_quantities(fact.amount_reference, data)
+    if proof.result != "unknown":
+        return proof
+    if _question_count(request, fact, proof):
+        result = "equivalent" if proof.expected[0].value == proof.actual[0].value else "conflict"
+        return QuantityComparison(result, "question_object", proof.expected, proof.actual)
+    # A rubric may name a synonym for a counted object or a rate numerator.
+    # Require a complete alternate observation, preserving each numeric role.
+    # An explicit contradiction and an unparsed amount never enter this path.
+    if proof.reason == "referent" and proof.expected and proof.actual:
+
+        def values(items):
+            return tuple((x.kind, x.unit, x.per, x.value) for x in items)
+
+        point = request.rule.scoring_points[fact.number - 1]
+        for phrase in point.alternatives:
+            alternative = inspect_quantities(phrase, data)
+            if (
+                alternative.result == "equivalent"
+                and values(alternative.expected) == values(proof.expected)
+                and all(x.referent for x in alternative.expected if x.kind == "count")
+            ):
+                return QuantityComparison(
+                    "equivalent", "rubric_object", proof.expected, proof.actual
+                )
+    return proof
+
+
+def _parsed_binding(fact: PointFact, source: str) -> bool:
+    """A fully labelled short answer may omit an action supplied by this source."""
+    role = fact.source
+    if not role.actor or not role.action or not role.object or not fact.owner:
+        return False
+    owner = _words(fact.owner).removeprefix("the ")
+    if owner != _words(role.actor).removeprefix("the "):
+        return False
+    action, obj = _words(role.action), _words(role.object)
+    if not _contains(source, action) or not _contains(source, obj):
+        return False
+    if not _contains(obj, _words(fact.reference)):
+        return False
+    # The original answer span must be exactly the assigned predicate.
+    # Extra verbs or recipients are separate assertions and need a role check.
+    supplied = _words(fact.claim.text)
+    return (
+        bool(fact.claim.fact)
+        and _without_articles(supplied) == _without_articles(_words(fact.reference))
+        and not _NEGATION.search(source)
+    )
+
+
 def align_point(
     request: AssistanceRequest,
-    index: int,
-    claim: Claim,
-    source: str,
+    fact: PointFact,
     citations: tuple[str, ...] = (),
 ) -> Alignment:
-    """Compare only an already attributed clause. Never use a second answer to fill a gap."""
+    """Compare only an attributed clause. A neighbouring answer cannot supply evidence."""
+    index = fact.number - 1
     point = request.rule.scoring_points[index]
-    reference = point.evidence_phrases[0]
-    subject = _words(point.subject)
+    reference, subject = fact.reference, _words(fact.owner)
+    claim, source = fact.claim, fact.source.text
     actual, raw = claim.fact or "", claim.owner_text or _words(claim.text)
     # Resolve an attested "the blue one" before interpreting numerical
     # signals. Keep the literal predicate (including fractions and units).
@@ -293,7 +412,8 @@ def align_point(
         data = re.sub(
             rf"^\s*(?:the\s+)?{colour}\s+one\b", subject, data, count=1, flags=re.IGNORECASE
         )
-    amount = compare_quantities(reference, data)
+    proof = _amount_proof(request, fact, data)
+    amount = proof.result
     wrong_owner = False
     if subject and len(request.rule.scoring_points) == 2 and actual:
         # A converted answer can match only the OTHER point even though its
@@ -327,6 +447,10 @@ def align_point(
         and _direct_detail(request, index, claim, source)
     ):
         binding = "detail"
+    if _property_mismatch(_words(reference), _words(request.prompt), proof):
+        binding = "unverified"
+    if binding == "other" and _parsed_binding(fact, source):
+        binding = "detail"
     if binding == "other" and claim.restored:
         binding = "unverified"
-    return Alignment(amount, binding, wrong_owner)
+    return Alignment(proof, binding, wrong_owner)

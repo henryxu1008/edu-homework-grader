@@ -22,6 +22,7 @@ import httpx
 from edu_grader_processor_policy import assert_deidentified_text
 from edu_grader.contextual_reading import JointEvidence
 from edu_grader.reading_assistance import AssistanceRequest
+from edu_grader.reading_local import local_payload
 from edu_grader.semantic_review import (
     decode_findings,
     INSTRUCTIONS,
@@ -104,11 +105,13 @@ def payload(content):
 
 def prediction_key(model, content, local_sha256=None):
     # Preserve the original key for official and legacy unlabelled local attempts.
-    identity = [model, payload(content)]
-    if local_sha256 is not None:
+    if local_sha256 is None:
+        identity = [model, payload(content)]
+    else:
         if model != LOCAL_MODEL:
             raise ValueError("Only local predictions have a model digest")
-        identity.append(model_digest(local_sha256))
+        assert_deidentified_text(content)
+        identity = [model, local_payload(content), model_digest(local_sha256), PROMPT_VERSION]
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 

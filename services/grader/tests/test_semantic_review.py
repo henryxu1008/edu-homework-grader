@@ -489,7 +489,11 @@ def test_same_words_do_not_clear_reversed_facts_even_with_unanimous_support(phra
 def test_model_cannot_ignore_a_newly_verified_conflict_or_drop_other_warnings(monkeypatch):
     from edu_grader import reading_alignment
 
-    monkeypatch.setattr(reading_alignment, "compare_quantities", lambda *_: "conflict")
+    monkeypatch.setattr(
+        reading_alignment,
+        "inspect_quantities",
+        lambda *_: reading_alignment.QuantityComparison("conflict", "value"),
+    )
     request, old = snapshot()
     for previous in ([], ["entity", "insufficient"]):
         old.points[0].risks = previous
