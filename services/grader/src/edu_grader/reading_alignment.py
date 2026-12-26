@@ -94,6 +94,7 @@ def _linked_location(subject: str, predicate: str, source: str, citations: tuple
 
 def _same_location(
     references: list[str],
+    prompt: str,
     predicate: str,
     text: str,
     source: str,
@@ -103,6 +104,7 @@ def _same_location(
 ) -> bool:
     # Only the complement of this subject is evidence. A shared adjective
     # or a location embedded in a second predicate cannot bind a landmark.
+    bare_complement = bool(_LOCATION.match(predicate))
     predicate = re.sub(
         r"^(?:(?:is|was|were|are|stood|lay|located|situated|due|directly) )+", "", predicate
     )
@@ -125,8 +127,19 @@ def _same_location(
         )
     ):
         return False
-    if direct and not actual.start() and not _PLACEMENT.search(source):
-        return True
+    if direct and not actual.start():
+        placement = _PLACEMENT.search(source)
+        if not placement:
+            return True
+        # A bare answer to a location question can inherit the placed object.
+        # An explicit predicate (including "Pat was ...") must stand on its own.
+        if bare_complement and source[: placement.start()].strip() == subject:
+            obj = _LOCATION.split(source[placement.end() :], maxsplit=1)[0]
+            detail = " ".join(_without_articles(obj))
+            for part in re.split(r"\bwhere\b", prompt)[1:]:
+                question = " ".join(_without_articles(part))
+                if detail and _contains(question, subject) and _contains(question, detail):
+                    return True
 
     # A placement also names the action and its object. Require the complete
     # source frame, not just any occurrence of the same prepositional phrase.
@@ -201,7 +214,7 @@ def _property_binding(
     before, after = text[: match.start()].strip(), text[match.end() :].strip()
     direct = before in {"", "the"}
     if amount == "absent" and _LOCATION.search(reference) and _LOCATION.search(text):
-        if not _same_location(references, after, text, source, direct, subject, citations):
+        if not _same_location(references, prompt, after, text, source, direct, subject, citations):
             return "unverified"
         return "location"
     if amount != "equivalent" or _AGENCY.search(text):

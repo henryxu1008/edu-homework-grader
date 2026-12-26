@@ -349,6 +349,30 @@ def test_measurements_can_belong_to_properties_but_must_not_migrate(answer, ok):
         assert "ownership" in unchecked.points[0].risks and "quantity" in unchecked.points[0].risks
 
 
+@pytest.mark.parametrize(
+    "object_name,place,ok",
+    [
+        ("basket", "beside the brass bell", True),
+        ("basket", "beside the brass lamp", False),
+        ("kite", "beside the brass bell", False),
+        ("basket", "was beside the brass bell", False),
+    ],
+)
+def test_bare_location_can_inherit_the_requested_object_only(object_name, place, ok):
+    req, old = snapshot(
+        f"Pat: {place}. Roy: behind the drummer.",
+        "Pat left a basket beside the brass bell. Roy sat behind the drummer.",
+        rubric(
+            ("Pat", "beside the brass bell", "by the bell"),
+            ("Roy", "behind the drummer", "at the drummer's back"),
+        ),
+        f"Where did Pat leave the {object_name} and where did Roy sit?",
+    )
+    one, two = reconcile(req, old, facts(finding(), finding(2))).points
+    assert (not one.risks) == ok
+    assert not two.risks
+
+
 @pytest.mark.parametrize("actor", ["aligned", "irrelevant"])
 @pytest.mark.parametrize(
     "answer,ok",
