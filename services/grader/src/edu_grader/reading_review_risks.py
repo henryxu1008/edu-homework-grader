@@ -11,7 +11,12 @@ from typing import TYPE_CHECKING
 from .contextual_reading import JointPoint, TextRange
 from .reading import _NEGATION, _clauses, _contains, _content, _owned_fact, _words
 from .reading_alignment import align_point
-from .reading_answer_slots import calendar_equivalent, missing_detail, reversed_movement
+from .reading_answer_slots import (
+    calendar_equivalent,
+    matches_option,
+    missing_detail,
+    reversed_movement,
+)
 from .reading_assistance import _ATTRIBUTES, _COLORS, _RELATIONS, AssistanceRequest, Risk, _terms
 from .reading_links import _DAY, Links
 from .reading_nli import _DENIAL
@@ -277,7 +282,7 @@ def _unsupported_restatement(prompt: str, claim: str, phrases: list[str], source
     words = _terms(claim)
     fresh = set(words) - set(question)
     anchor = {w for phrase in [source, *phrases] for w in _terms(phrase)}
-    if fresh & anchor:
+    if fresh & anchor or matches_option(claim, phrases):
         return False
     # A completely reworded answer can be valid. Only lock this warning for
     # a repeated sequence of question terms or a claim with no novel content.

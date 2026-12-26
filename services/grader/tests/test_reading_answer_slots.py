@@ -40,6 +40,27 @@ def test_descriptive_details_and_direct_options_are_not_placeholders(prompt, ans
     assert not missing_detail(prompt, answer, [reference])
 
 
+@pytest.mark.parametrize(
+    "answer,ok",
+    [
+        ("Fire engine", True),
+        ("Police car", False),
+        ("Engine fire", False),
+        ("Arrived first", False),
+    ],
+)
+def test_option_words_are_compared_as_a_whole_before_rejecting_echoes(answer, ok):
+    req, old = snapshot(
+        answer,
+        "The fire engine arrived first. The other vehicles came later.",
+        rubric(("", "the fire engine", "fire truck")),
+        "Which arrived first: the fire engine, the police car, the ambulance?",
+    )
+    old.points[0].risks = ["insufficient"]
+    point = reconcile(req, old, facts(finding())).points[0]
+    assert (not point.risks) == ok
+
+
 def test_inserting_and_removing_are_opposite_events():
     assert reversed_movement(
         "which key fitted the lock", "the small key", "the little key was removed from the lock"

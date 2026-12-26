@@ -40,12 +40,22 @@ def _has_amount(text: str) -> bool:
     )
 
 
+def matches_option(actual: str, phrases: list[str]) -> bool:
+    """A complete option can reuse question words. Preserve order and modifiers."""
+
+    def option(text: str) -> str:
+        return re.sub(r"^(?:the|an?) ", "", _words(text))
+
+    chosen = option(actual)
+    return bool(chosen) and any(chosen == option(phrase) for phrase in phrases)
+
+
 def missing_detail(prompt: str, actual: str, phrases: list[str]) -> bool:
     """Never infer the requested detail from a quoted passage alone."""
     words = set(_terms(actual))
     fresh = words - set(_terms(prompt))
     refs = [_words(p) for p in phrases]
-    if any(_contains(actual, phrase) for phrase in refs):
+    if matches_option(actual, refs) or any(_contains(actual, phrase) for phrase in refs):
         return False
     if not fresh:
         return " or " not in prompt and len(words) > 1
