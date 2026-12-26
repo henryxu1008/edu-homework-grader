@@ -168,7 +168,7 @@ def test_evidence_is_reconstructed_from_unicode_offsets_and_only_known_fields_ar
             "subject": "",
             "reference": "the bell rope had snapped",
             "anchor_line": 1,
-            "citation_options": ["1+2", "1+2+3"],
+            "citation_options": ["1+2", "1+2+3", "1+3"],
         }
     ]
     assert body["answer"] == request.text and body["question"] == request.prompt
@@ -487,9 +487,9 @@ def test_same_words_do_not_clear_reversed_facts_even_with_unanimous_support(phra
 
 
 def test_model_cannot_ignore_a_newly_verified_conflict_or_drop_other_warnings(monkeypatch):
-    from edu_grader import reading_review_risks
+    from edu_grader import reading_alignment
 
-    monkeypatch.setattr(reading_review_risks, "compare_quantities", lambda *_: "conflict")
+    monkeypatch.setattr(reading_alignment, "compare_quantities", lambda *_: "conflict")
     request, old = snapshot()
     for previous in ([], ["entity", "insufficient"]):
         old.points[0].risks = previous

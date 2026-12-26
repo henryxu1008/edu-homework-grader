@@ -13,7 +13,7 @@ from .reading import _NEGATION, _clauses, _contains, _content, _owned_fact, _wor
 from .reading_assistance import _ATTRIBUTES, _COLORS, _RELATIONS, AssistanceRequest, Risk, _terms
 from .reading_links import _DAY, Links
 from .reading_nli import _DENIAL
-from .reading_quantities import compare_quantities
+from .reading_alignment import align_point
 
 if TYPE_CHECKING:
     from .semantic_review import Checks
@@ -338,7 +338,10 @@ def remaining_risks(
         or _reversed(expected, actual)
     ):
         return _unverified(old)
-    quantity = compare_quantities(reference, claim.text)
+    alignment = align_point(request, index, claim, checks)
+    if alignment.wrong_owner:
+        return _unverified(old)
+    quantity = alignment.quantity
     if quantity == "conflict":
         return list(dict.fromkeys([*old.risks, "quantity"]))
     if ("insufficient" in old.risks or "ownership" in old.risks) and _unsupported_restatement(
@@ -388,27 +391,8 @@ def remaining_risks(
         if risk == "role" and quantity == "equivalent" and " parts " in expected:
             return checks.quantity == checks.object == checks.relation == "aligned"
         if risk == "ownership":
-            # A spatial or measured property can have a named, non-acting
-            # subject. The uniquely owned clause must independently agree.
-            if checks.object == "aligned" and _words(claim.text).startswith(subject + " "):
-                if (
-                    quantity == "equivalent"
-                    and checks.quantity == "aligned"
-                    and re.search(r"\bas (?:long|wide|high) as\b", expected)
-                    and re.search(r"\b(?:length|width|height) of\b", actual)
-                ):
-                    return True
-                directions = {"north", "south", "east", "west"}
-                if (
-                    checks.relation == "aligned"
-                    and expected_words & directions
-                    and actual_words & directions == expected_words & directions
-                    and re.match(
-                        r"^(?:(?:was|is|stood|lay|due|directly) )*(?:north|south|east|west) of \w+",
-                        actual,
-                    )
-                ):
-                    return True
+            if alignment.property_bound:
+                return True
             return checks.actor == "aligned" or (
                 _words(request.rule.scoring_points[index].subject)
                 in {"dawn", "daybreak", "noon", "midday"}

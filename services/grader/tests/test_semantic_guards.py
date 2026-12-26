@@ -190,3 +190,54 @@ def test_fractions_require_tools_and_an_explicit_quantity_check(monkeypatch, una
     monkeypatch.setitem(sys.modules, unavailable, None)
     point = reconcile(req, old, facts(finding())).points[0]
     assert point.risks == ["quantity"]
+
+
+@pytest.mark.parametrize(
+    "left,right,result",
+    [
+        ("twelve buns", "a dozen sesame buns", "equivalent"),
+        ("twelve sweet buns", "a dozen salted buns", "unknown"),
+        ("twelve buns", "eleven sesame buns", "conflict"),
+        ("sixty tiles per hour", "one tile each minute", "equivalent"),
+        ("sixty tiles per hour", "a tile every two minutes", "conflict"),
+        ("sixty tiles per hour", "a basket every minute", "unknown"),
+        ("six litres a minute", "a litre every ten seconds", "equivalent"),
+        ("six litres a minute", "a litre every five seconds", "conflict"),
+        ("sixty ticks per hour", "one tick in a minute", "unknown"),
+        ("three pins", "three pins plus four tacks", "unknown"),
+    ],
+)
+def test_count_noun_modifiers_and_frequency(left, right, result):
+    pytest.importorskip("number_parser")
+    pytest.importorskip("pint")
+    assert compare_quantities(left, right) == compare_quantities(right, left) == result
+
+
+@pytest.mark.parametrize(
+    "answer,ok",
+    [
+        ("The ribbon was 50 cm long. The rope measured 2 meters.", True),
+        ("The ribbon measured 2 meters. The rope was 50 cm long.", False),
+        ("The ribbon was 50 cm long. The rope measured 4 meters.", False),
+    ],
+)
+def test_measurements_can_belong_to_properties_but_must_not_migrate(answer, ok):
+    pytest.importorskip("number_parser")
+    pytest.importorskip("pint")
+    req, old = snapshot(
+        answer,
+        "The ribbon measured half a metre. The rope measured two metres.",
+        rubric(("ribbon", "half a metre", "0.50 metres"), ("rope", "two metres", "200 cm")),
+        "How long were the ribbon and the rope?",
+    )
+    for p in old.points:
+        p.risks = ["ownership", "quantity"]
+    reviewed = reconcile(
+        req, old, facts(finding(actor="irrelevant"), finding(2, actor="irrelevant"))
+    )
+    assert all(not p.risks for p in reviewed.points) == ok
+    if ok:
+        unchecked = reconcile(
+            req, old, facts(finding(actor="irrelevant", quantity="irrelevant"), finding(2))
+        )
+        assert "ownership" in unchecked.points[0].risks and "quantity" in unchecked.points[0].risks

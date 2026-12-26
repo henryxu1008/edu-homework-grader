@@ -61,7 +61,8 @@ _PART = {"quarter": "1/4", "half": "1/2"}
 _MIXED = re.compile(r"(?<![\w./])(\d+)(?: ([a-z]+))? and (1/2|[13]/4)\b(?= ([a-z]+)|[.,!?;:]|$)")
 _PROFORM = re.compile(
     rf"\b(?:{'|'.join(sorted(_COLORS))}) one(?=$|[.,!?;:]| (?:that|which|is|was|had|has)\b)"
-    r"|\bthe one(?= that\b)"
+    r"|\bthe one(?= (?:that|full of|with|where|which|for|by|at|in|on)\b)"
+    r"|\bone(?= (?:up|away|back) (?:from|at|in|to|by|where)\b)"
 )
 
 
@@ -143,6 +144,13 @@ def _normalize(text: str) -> str:
     text = re.sub(r"\b(?:each|per|every) (?=[a-z])", "every 1 ", text)
     text = re.sub(
         r"\b(?:daily|weekly|monthly|yearly)\b", lambda m: "every 1 " + _PERIOD[m[0]], text
+    )
+    # An article marks one unit, or the denominator of a rate. Resolve
+    # this before folding a duration into a mixed fraction.
+    text = re.sub(
+        r"\b(\d+(?:\.\d+|/\d+)?) ([a-z]+) (?:a|an) (second|minute|hour|day|week)\b",
+        r"\1 \2 every 1 \3",
+        text,
     )
     text = _ARTICLE.sub("1 ", text)
     text = _MIXED.sub(_mixed_amount, text)
@@ -235,11 +243,82 @@ def _rate(amounts: dict[_Key, list[Fraction]], registry) -> tuple[_Key, _Key, Fr
     top, bottom = sorted(amounts, key=lambda k: k.per)
     if top.per or not bottom.per or bottom.kind != "measure" or amounts[bottom][0] <= 0:
         return None
-    if top.kind != "measure" and (
-        top != _Key(False, "count", "times") or bottom.unit != registry.second
-    ):
+    # A count is meaningful only for the same counted object per time.
+    # Do not silently identify distance/time with a count, or rates with totals.
+    if top.kind == "count" and (not top.unit or bottom.unit != registry.second):
         return None
     return top, bottom, amounts[top][0] / amounts[bottom][0]
+
+
+def _per_object(text: str) -> str:
+    """Canonicalise only the count noun of an explicit frequency, before parsing."""
+    text = re.sub(r"\b(?:a|an) ([a-z]+) (?=(?:per|each|every) )", r"one \1 ", text)
+    return re.sub(
+        r"\b([a-z]{3,})(?<!s)s (?=(?:per|each|every|a|an) (?:\w+ )?(?:seconds?|minutes?|hours?|days?|weeks?)\b)",
+        r"\1 ",
+        text,
+    )
+
+
+def _count_detail(text: str) -> tuple[Fraction, tuple[str, ...]] | None:
+    """Isolate an explicit counted noun phrase, keeping its modifiers in order."""
+    matches = list(_NUMBER.finditer(text))
+    if len(matches) != 1:
+        return None
+    m = matches[0]
+    if re.search(r"[\w/.:]$", text[: m.start()]):
+        return None
+    suffix = text[m.end() :]
+    words = []
+    for word in re.findall(r"[a-z]+", suffix):
+        if word in {"of", "the"} and not words:
+            continue
+        if word in {
+            "and",
+            "or",
+            "but",
+            "per",
+            "every",
+            "at",
+            "on",
+            "in",
+            "to",
+            "from",
+            "for",
+            "was",
+            "were",
+            "went",
+            "had",
+            "has",
+            "have",
+            "are",
+            "is",
+            "by",
+            "with",
+            "than",
+        }:
+            break
+        if word in _UNITS_BY_NAME:
+            return None
+        words.append(word)
+        if len(words) == 3:
+            break
+    if not words or any(
+        w in {"percent", "more", "fewer", "less", "before", "after"} for w in words
+    ):
+        return None
+    return Fraction(m[0]), tuple(words)
+
+
+def _same_counted_object(left: str, right: str) -> Comparison:
+    """Permit 'bread rolls' for 'rolls', never 'red rolls' for 'blue rolls'."""
+    a, b = _count_detail(_normalize(left)), _count_detail(_normalize(right))
+    if not a or not b:
+        return "unknown"
+    shorter, longer = sorted((a[1], b[1]), key=len)
+    if longer[-len(shorter) :] != shorter:
+        return "unknown"
+    return "equivalent" if a[0] == b[0] else "conflict"
 
 
 def compare_quantities(reference: str, claim: str) -> Comparison:
@@ -261,10 +340,18 @@ def compare_quantities(reference: str, claim: str) -> Comparison:
         composition = _composition(left, right)
         if composition:
             return composition
+        left, right = _per_object(left), _per_object(right)
         expected, actual = _amounts(left, registry), _amounts(right, registry)
         a, b = _rate(expected, registry), _rate(actual, registry)
         if a and b and a[:2] == b[:2]:
             return "equivalent" if a == b else "conflict"
+        if (
+            expected
+            and actual
+            and expected.keys() != actual.keys()
+            and all(key.kind == "count" and not key.per for key in expected.keys() | actual.keys())
+        ):
+            return _same_counted_object(left, right)
     except ImportError:
         return "unknown"
     except (PintError, ValueError, ArithmeticError):

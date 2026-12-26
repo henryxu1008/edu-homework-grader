@@ -6,10 +6,10 @@ never evidence that the student's entire assertion is correct.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-import re
 from collections import Counter
+from dataclasses import dataclass, replace
 from itertools import combinations
+import re
 
 from .contextual_reading import JointEvidence, TextRange
 from .reading import _NEGATION, _contains, _content, _numbers, _words
@@ -331,27 +331,26 @@ def citation_options(
             if any(a.anchor == n and j != i for j, a in enumerate(links.paths)):
                 value -= 1.5
             candidates[n] = value - 0.95
-        # Require the reviewer to examine the best matching context, not
-        # just the literal anchor. It can mark any dimension unknown. If
-        # there is a tie at the boundary, leave the choice to the reviewer.
-        ranked = sorted(
-            (n for n, score in candidates.items() if score > 0), key=candidates.get, reverse=True
-        )
-        limit = 3 - len(required)
-        if len(ranked) > limit and limit:
-            threshold = candidates[ranked[limit]]
-            ranked = [n for n in ranked if candidates[n] > threshold]
-        # A second extra line needs more than a single topical word.
-        # Keep a weaker candidate available to the semantic reviewer.
-        if len(ranked) > 1 and candidates[ranked[1]] < 0.5:
-            ranked = ranked[:1]
-        for n in ranked[:limit]:
-            required = required.union({n})
-            candidates.pop(n)
+        # Explicit dependencies are hard requirements. Topical guesses must
+        # not consume the last slot and make a better path impossible.
         choices = {}
-        for size in range(4 - len(required)):
+        needs_context = len(required) == 1 and any(v > 0 for v in candidates.values())
+        for size in range(int(needs_context), 4 - len(required)):
             for extra in combinations(candidates, size):
                 ids = sorted(required.union(extra))
-                choices["+".join(map(str, ids))] = sum(candidates[n] for n in extra)
+                # Prefer a coherent chain to unrelated neighbours. Reward
+                # new question coverage once, rather than repeated words.
+                score = sum(candidates[n] for n in extra)
+                if len(extra) == 2:
+                    a, b = extra
+                    repeated = terms[a - 1] & terms[b - 1] & missing
+                    score -= sum(1 / frequency[w] for w in sorted(repeated))
+                    if b == a + 1 and _LINK_BACK.search(texts[b - 1]):
+                        score += 0.85
+                    bridge = (terms[a - 1] & terms[b - 1]) - question
+                    if bridge:
+                        score += min(1.0, sum(1 / frequency[w] for w in sorted(bridge)))
+                    score -= 0.4
+                choices["+".join(map(str, ids))] = score
         ordered.append(sorted(choices, key=choices.get, reverse=True))
     return ordered

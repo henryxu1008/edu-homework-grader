@@ -366,7 +366,12 @@ def test_source_bundles_bind_to_the_question_and_the_correct_point():
     assert refs[0]["citation_options"][0] == "1+3"
     assert refs[1]["citation_options"][0] == "2+4"
     raw = [
-        dict(point=i, line_set=ref["citation_options"][0], checks=finding()["checks"])
+        dict(
+            point=i,
+            line_set=ref["citation_options"][0],
+            answer_fit="complete",
+            checks=finding()["checks"],
+        )
         for i, ref in enumerate(refs, 1)
     ]
     result = decode_findings(content, json.dumps({"points": raw}))
@@ -393,3 +398,41 @@ def test_retrieval_uses_the_question_and_not_the_answer():
 
     assert options("The tent.")[0] == "1+3"
     assert options("The tent.") == options("The wind dropped.")
+
+
+@pytest.mark.parametrize("fit", ["wrong", "uncertain", "missing"])
+def test_positive_dimensions_cannot_supply_missing_or_reversed_claims(fit):
+    from edu_grader.semantic_review import Findings, decode_findings
+
+    request, old = teams()
+    content = content_for(request, old)
+    raw = [
+        dict(point=1, answer_fit=fit, line_set="1+3", checks=finding()["checks"]),
+        dict(point=2, answer_fit="complete", line_set="2+4", checks=finding()["checks"]),
+    ]
+    result = decode_findings(content, json.dumps({"points": raw}))
+    cached = result.model_dump()
+    assert Findings.from_cache(content, cached) == result
+    first, second = reconcile(request, old, result).points
+    assert first.semantic.status == "insufficient" and "insufficient" in first.risks
+    assert second.semantic.status == "supported" and not second.risks
+    del cached["points"][0]["answer_fit"]
+    with pytest.raises(ValueError, match="Invalid answer assessment"):
+        Findings.from_cache(content, cached)
+
+
+def test_topical_words_do_not_crowd_out_an_alternative_evidence_path():
+    material = (
+        "The garden adjoined the hotel. A hotel guide described the garden. "
+        "Pupils volunteered there. The pupils collected herbs."
+    )
+    request, old = snapshot(
+        "Herbs.",
+        material,
+        rubric(("", "collected herbs", "picked herbs")),
+        "What did the garden volunteers from the hotel gather?",
+    )
+    choices = json.loads(content_for(request, old))["points"][0]["citation_options"]
+    assert {"1+3+4", "2+3+4", "1+2+4"} <= set(choices)
+    assert "4" not in choices
+    assert all("4" in item.split("+") for item in choices)

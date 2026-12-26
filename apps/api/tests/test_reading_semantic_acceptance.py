@@ -250,7 +250,11 @@ def test_annotated_replay_keeps_gold_out_of_input_and_counts_fallbacks(
     assert runner.content_for(*alternate[0]) == content
     checks = dict.fromkeys(("actor", "action", "object", "relation", "quantity"), "aligned")
     findings = summary.Findings.model_validate(
-        {"points": [{"point": 1, "source_ids": [1, 3, 2], "checks": checks}]}
+        {
+            "points": [
+                {"point": 1, "source_ids": [1, 3, 2], "checks": checks, "answer_fit": "complete"}
+            ]
+        }
     )
     local, official = tmp_path / "local", tmp_path / "official"
     for folder, model, sha in (
