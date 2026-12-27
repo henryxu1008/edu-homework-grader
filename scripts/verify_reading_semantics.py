@@ -22,6 +22,7 @@ import httpx
 from edu_grader_processor_policy import assert_deidentified_text
 from edu_grader.contextual_reading import JointEvidence
 from edu_grader.reading_assistance import AssistanceRequest
+from edu_grader.reading_local import local_payload
 from edu_grader.semantic_review import (
     decode_findings,
     INSTRUCTIONS,
@@ -39,13 +40,15 @@ SEALED = "53b247188992e279fff2984e97c9daedb2239ea006468c9911602239c7bb2653"
 LARGE_SEALED = "8f8cc361ce3b903b4056c71c360a714bf842335e41843e234ade955147556afb"
 CITATION_SEALED = "b9e39a79231c77685ec36fdeba273d1c8a733ef195e04e8edcb26b5f1f0a86db"
 FOLLOWUP_SEALED = "6c46beaf6db6ddf76c726418fbf3c6a96a498f4a5d84dcf90c0d74d0e7e452aa"
+STRUCTURED_SEALED = "02535c79f913b20ebaecff5a9e31a62a409bc2d05ca9cfd9326bc64478756ddd"
+EXPANDED_SEALED = (FOLLOWUP_SEALED, STRUCTURED_SEALED)
 REGISTERED = frozenset(
     {
         SEALED,
         "a1dafdb3c17ea76d35ffb444df2fe1a3ac3d539bcf4749c347dd32d99a81e55f",
         LARGE_SEALED,
         CITATION_SEALED,
-        FOLLOWUP_SEALED,
+        *EXPANDED_SEALED,
     }
 )
 GROUPS = ("A", "B", "C")
@@ -104,11 +107,13 @@ def payload(content):
 
 def prediction_key(model, content, local_sha256=None):
     # Preserve the original key for official and legacy unlabelled local attempts.
-    identity = [model, payload(content)]
-    if local_sha256 is not None:
+    if local_sha256 is None:
+        identity = [model, payload(content)]
+    else:
         if model != LOCAL_MODEL:
             raise ValueError("Only local predictions have a model digest")
-        identity.append(model_digest(local_sha256))
+        assert_deidentified_text(content)
+        identity = [model, local_payload(content), model_digest(local_sha256), PROMPT_VERSION]
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
@@ -241,9 +246,9 @@ def read_inputs(fixture, baseline):
     if digest not in REGISTERED:
         raise ValueError("Unregistered synthetic fixture")
     items = json.loads(raw)
-    if digest in (LARGE_SEALED, CITATION_SEALED, FOLLOWUP_SEALED):
+    if digest in (LARGE_SEALED, CITATION_SEALED, *EXPANDED_SEALED):
         validate_large_fixture(
-            items, annotated=digest != LARGE_SEALED, expanded=digest == FOLLOWUP_SEALED
+            items, annotated=digest != LARGE_SEALED, expanded=digest in EXPANDED_SEALED
         )
     recorded = json.loads(baseline.read_bytes())
     if recorded["input_sha256"] != digest:
@@ -252,7 +257,7 @@ def read_inputs(fixture, baseline):
 
 
 def build_cases(items, recorded):
-    size = {LARGE_SEALED: 468, CITATION_SEALED: 1032, FOLLOWUP_SEALED: 2064}.get(
+    size = {LARGE_SEALED: 468, CITATION_SEALED: 1032, **dict.fromkeys(EXPANDED_SEALED, 2064)}.get(
         recorded["input_sha256"], 184
     )
     if len(recorded["rows"]) != size or sum(len(q["responses"]) for q in items) != size:
@@ -288,7 +293,7 @@ def build_cases(items, recorded):
 def read_cases(fixture, baseline, model=None, local_sha256=None):
     digest, items, recorded = read_inputs(fixture, baseline)
     if (
-        digest in (CITATION_SEALED, FOLLOWUP_SEALED)
+        digest in (CITATION_SEALED, *EXPANDED_SEALED)
         and model == LOCAL_MODEL
         and local_sha256 is None
     ):

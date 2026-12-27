@@ -115,6 +115,27 @@ def test_explicit_conflicts_survive_even_a_unanimous_model(phrase, answer, risk)
     assert risk in point.risks and point.reason == "needs_check"
 
 
+@pytest.mark.parametrize(
+    ("answer", "needs_review"),
+    [
+        ("Walked 3 miles before lunch and 5 miles after lunch.", False),
+        ("Walked 5 miles before lunch and 3 miles after lunch.", True),
+        ("Walked 3 miles after lunch and 5 miles before lunch.", True),
+    ],
+)
+def test_repeated_measurements_need_unchanged_bindings(answer, needs_review):
+    phrase = "walked 3 miles before lunch and 5 miles after lunch"
+    request, old = snapshot(
+        answer,
+        "Ray " + phrase + ".",
+        rubric(("", phrase, "another wording")),
+        "How far did Ray walk before and after lunch?",
+    )
+    point = reconcile(request, old, facts(finding())).points[0]
+    assert bool(point.risks) is needs_review
+    assert point.reason == ("needs_check" if needs_review else "semantic_support")
+
+
 def test_aligned_actor_cannot_clear_an_unchecked_object_conflict():
     rule = rubric(("", "put a ticket in the jar", "placed a ticket in the jar"))
     request, old = snapshot(
@@ -489,7 +510,11 @@ def test_same_words_do_not_clear_reversed_facts_even_with_unanimous_support(phra
 def test_model_cannot_ignore_a_newly_verified_conflict_or_drop_other_warnings(monkeypatch):
     from edu_grader import reading_alignment
 
-    monkeypatch.setattr(reading_alignment, "compare_quantities", lambda *_: "conflict")
+    monkeypatch.setattr(
+        reading_alignment,
+        "inspect_quantities",
+        lambda *_: reading_alignment.QuantityComparison("conflict", "value"),
+    )
     request, old = snapshot()
     for previous in ([], ["entity", "insufficient"]):
         old.points[0].risks = previous

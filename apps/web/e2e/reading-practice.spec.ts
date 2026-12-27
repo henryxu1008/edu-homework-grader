@@ -177,6 +177,7 @@ test('student sees review priorities, limited evidence and the exact assigned ob
     correction: 'full',
     new_question: { assignment_id: 'later', item_id: 'q1', assignment_title: '单元练习', position: 1, full_score: true },
     retest: null, retest_in_days: 0,
+    next_step: { version: 'practice-next-step-v1', action: 'take_retest', reason: 'retest_due', focus: 'new_question' },
     target: { assignment_id: 'next', item_id: 'next-item', assignment_title: '整式化简专练', position: 2 },
   }
   await page.route('**/api/core/v1/student/practice', route => route.fulfill({ json: {
@@ -213,6 +214,9 @@ test('student sees review priorities, limited evidence and the exact assigned ob
   await expect(follow).toContainText('订正满分')
   await expect(follow).toContainText('新题首次作答满分')
   await expect(follow).toContainText('已可复测')
+  await expect(follow).toContainText('下一步')
+  await expect(follow).toContainText('新题首次满分公布已满 14 天')
+  await expect(follow).not.toContainText('已掌握')
   await expect(follow.getByRole('link', { name: /去做复测题/ })).toHaveAttribute('href', '/student/assignments/next?item=next-item')
   await expect(follow.getByRole('link', { name: '新题首次作答满分' })).toHaveAttribute('href', '/student/assignments/later?item=q1')
   await expect(practice.getByText('6 天后复习')).toBeVisible()

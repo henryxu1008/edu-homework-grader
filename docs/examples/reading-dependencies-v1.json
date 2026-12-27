@@ -1,0 +1,61 @@
+{
+  "all_sentences": {
+    "counts": {
+      "after_false_support": 0,
+      "after_positive_retained": 6,
+      "correct_state": 14,
+      "prior_false_support": 2,
+      "prior_positive_retained": 6,
+      "samples": 18
+    },
+    "events_by_expected": {
+      "conflict": {
+        "conflict": 4,
+        "insufficient": 2
+      },
+      "insufficient": {
+        "insufficient": 6
+      },
+      "supported": {
+        "insufficient": 2,
+        "supported": 4
+      }
+    }
+  },
+  "anchor_sentence": {
+    "counts": {
+      "after_false_support": 0,
+      "after_positive_retained": 5,
+      "correct_state": 11,
+      "prior_false_support": 2,
+      "prior_positive_retained": 5,
+      "samples": 18
+    },
+    "events_by_expected": {
+      "conflict": {
+        "conflict": 1,
+        "insufficient": 5
+      },
+      "insufficient": {
+        "insufficient": 6
+      },
+      "supported": {
+        "insufficient": 2,
+        "supported": 4
+      }
+    }
+  },
+  "capture": {
+    "en_core_web_sm": "3.8.0",
+    "generative_model_requests": 0,
+    "production_changes": false,
+    "spacy": "3.8.21",
+    "uses_v8_inputs_for_dependency_tests": false
+  },
+  "commit": "85b5f0d8955f638a259671ba89afc1978d2acee6",
+  "fixture_commit": "4665c62f972e767e5078ca23be21d5017a2d57ed",
+  "kind": "synthetic role contrasts, forced affirmative checks, no model predictions",
+  "legacy_v8_dev_replay_sha256_lf": "fe4ecfde54a26954a98245807f084f7ca8d0ade3e326b54fbfbc586f6a05fda6",
+  "protocol": "reading-dependencies-v1",
+  "syntax_sha256_lf_joined_rows": "69f8e40d2ee8679d4d180c249b924dc2f040099088aba5c73aacf1a0e70c1cae"
+}

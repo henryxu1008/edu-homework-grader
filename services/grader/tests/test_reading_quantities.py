@@ -1,6 +1,7 @@
 """Synthetic unit tests for the optional English quantity guard."""
 
 import sys
+from fractions import Fraction
 
 import pytest
 
@@ -37,6 +38,9 @@ def test_unavailable_dependencies_never_confirm_amounts(monkeypatch, missing):
     monkeypatch.setitem(sys.modules, missing, None)
     assert quantities.compare_quantities("one minute", "60 seconds") == "unknown"
     assert quantities.compare_quantities("30 minutes", "2 hours") == "unknown"
+    result = quantities.inspect_quantities("one in four", "25%")
+    assert (result.result, result.reason) == ("unknown", "dependency")
+    assert not result.expected and not result.actual
 
 
 def test_comparison_pins_one_registry_across_cold_cache_misses(monkeypatch):
@@ -215,3 +219,89 @@ def test_exact_measures_and_proportions(reference, claim, result):
     pytest.importorskip("pint")
     assert quantities.compare_quantities(reference, claim) == result
     assert quantities.compare_quantities(claim, reference) == result
+
+
+def test_structured_amounts_preserve_roles_and_exact_pint_powers():
+    pytest.importorskip("pint")
+    pytest.importorskip("number_parser")
+    result = quantities.inspect_quantities(
+        "250 ml of brine per minute", "15 litres of brine every hour"
+    )
+    assert result.result == "equivalent"
+    assert result.reason == "rate"
+    top, base = result.expected
+    assert top == quantities.Amount(Fraction(1, 4000), "measure", "meter^3", ("brine",))
+    assert base == quantities.Amount(Fraction(60), "measure", "second", per=True)
+    assert all(isinstance(a.value, Fraction) for a in result.expected + result.actual)
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "expected"),
+    [
+        ("3 out of 8 seats", "six seats in every sixteen", "equivalent"),
+        ("three flashes per minute", "one flash every twenty seconds", "equivalent"),
+        ("900 grams", "one half kilo plus another 400 g", "equivalent"),
+        ("2 kg", "one full kilo plus another thousand grams", "equivalent"),
+        ("2 kg", "nearly one full kilo plus another thousand grams", "unknown"),
+        ("1 kg and 500 g", "one and a half kilograms", "equivalent"),
+        ("1 part oil to 3 parts raw sugar", "3 parts raw sugar to 1 part oil", "equivalent"),
+        ("1 part oil to 3 parts raw sugar", "1 part oil to 3 parts raw flour", "unknown"),
+        ("1 part oil to 3 parts raw sugar", "raw sugar was 75% and oil was 25%", "equivalent"),
+        ("1 part oil to 3 parts raw sugar", "raw sugar was 25% and oil was 75%", "conflict"),
+        ("three eighths", "3 in 8", "equivalent"),
+        ("37.5% of the seats", "3 of every 8 seats", "equivalent"),
+        ("37.5% of the seats", "3 out of 8 tickets", "unknown"),
+        ("two fifths", "Four out of every ten sheets were recycled.", "equivalent"),
+        ("three in eight", "30 percent", "conflict"),
+        ("one in three", "33.33%", "conflict"),
+        ("1 out of 0", "1 out of 0", "unknown"),
+        ("5 out of 3", "5 out of 3", "unknown"),
+        ("two out of every five", "about 40 percent", "unknown"),
+        ("a third", "one in 3 hours", "unknown"),
+        ("one in three", "one per three hours", "unknown"),
+        ("2 wheels per cart", "three carts for every six wheels", "equivalent"),
+        ("2 wheels per cart", "three wheels for every six carts", "conflict"),
+        ("2 wheels per cart", "two wheels per wagon", "unknown"),
+        ("2 wheels per cart", "two wheels per zero carts", "unknown"),
+        ("six pages per hour", "two pages every twenty minutes", "equivalent"),
+        ("six pages per hour", "two pages in twenty minutes", "unknown"),
+        ("six pages per hour", "two pages every twenty seconds", "conflict"),
+        ("3 g of salt per litre", "6 g of salt per two litres", "equivalent"),
+        ("3 g of salt per litre", "6 g of clay per two litres", "unknown"),
+        ("3 g of salt per litre", "6 ml of salt per two litres", "conflict"),
+        ("2 metres of silk", "200 cm of wool", "unknown"),
+        ("2 metres of silk", "200 cm of silk", "equivalent"),
+        ("2 metres of silk", "about 200 cm of silk", "unknown"),
+        ("2 kg of rice and 1 kg of oats", "1 kg of oats and 2000 g of rice", "equivalent"),
+        ("2 kg of rice and 1 kg of oats", "2 kg of oats and 1000 g of rice", "conflict"),
+        ("3 kg then 2 kg", "2 kg then 3 kg", "unknown"),
+        ("3 kg then 2 kg", "3 kg then 2 kg.", "equivalent"),
+        ("3 kg then 2 kg", "3 kg then 4 kg", "conflict"),
+        ("about 3 kg then 2 kg", "about 3 kg then 2 kg", "unknown"),
+        ("3 m high and 5 m wide", "3 m wide and 5 m high", "unknown"),
+        ("A got 3 kg and B got 2 kg", "B got 3 kg and A got 2 kg", "unknown"),
+        ("1 kg of clay and 3 kg of sand", "4 kg", "unknown"),
+        ("two paper bags and six paper cups", "six paper cups and two paper bags", "equivalent"),
+        ("two paper bags and six paper cups", "two paper cups and six paper bags", "conflict"),
+        ("two paper bags and six paper cups", "two paper bags and six paper pots", "unknown"),
+    ],
+)
+def test_quantity_roles_survive_rewording(left, right, expected):
+    pytest.importorskip("pint")
+    pytest.importorskip("number_parser")
+    for a, b in ((left, right), (right, left)):
+        result = quantities.inspect_quantities(a, b)
+        assert result.result == expected
+        assert quantities.compare_quantities(a, b) == result.result
+
+
+@pytest.mark.parametrize("factor", [1, 3, 7, 12])
+def test_scaling_a_share_must_scale_both_sides(factor):
+    pytest.importorskip("pint")
+    pytest.importorskip("number_parser")
+    for a, b in ((1, 7), (4, 11), (7, 13)):
+        ref = f"{a}/{b} of the parcels"
+        scaled = f"{factor * a} parcels in every {factor * b}"
+        changed = f"{factor * a} parcels in every {factor * b + 1}"
+        assert quantities.compare_quantities(ref, scaled) == "equivalent"
+        assert quantities.compare_quantities(ref, changed) == "conflict"

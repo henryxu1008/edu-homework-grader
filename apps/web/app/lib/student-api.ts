@@ -28,6 +28,15 @@ export interface FollowUpResult extends PracticeLocation {
   correction?: 'full' | 'miss' | null
 }
 
+export interface PracticeNextStep {
+  version: string
+  action: 'review_feedback' | 'try_new' | 'await_new' | 'await_result' | 'review'
+    | 'wait_retest' | 'take_retest' | 'await_retest' | 'reflect'
+  reason: 'first_miss' | 'correction_miss' | 'correction_full' | 'submitted'
+    | 'review_due' | 'new_full' | 'retest_due' | 'retest_full'
+  focus: 'source' | 'new_question' | 'retest'
+}
+
 export interface PracticeFollowUp {
   version: string
   source: PracticeLocation
@@ -36,6 +45,7 @@ export interface PracticeFollowUp {
   retest: (FollowUpResult & { interval_days: number }) | null
   retest_in_days: number | null
   target: PracticeLocation | null
+  next_step?: PracticeNextStep | null
 }
 
 export interface KnowledgeMastery {

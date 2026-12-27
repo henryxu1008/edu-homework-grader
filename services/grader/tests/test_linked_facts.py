@@ -477,3 +477,133 @@ def test_direct_name_in_the_question_needs_no_extra_title_evidence():
         "What did Ari, the medal winner, repair?",
     )
     assert "required_lines" not in json.loads(content_for(request, old))["points"][0]
+
+
+def _evidence_path(request, old, index=0):
+    from edu_grader.reading_links import link_passage
+    from edu_grader.semantic_review import _lines
+
+    return link_passage(request, old, _lines(request.reading_material)).paths[index]
+
+
+@pytest.mark.parametrize(
+    "amount,claim,conflict",
+    [
+        ("1/4", "25%", False),
+        ("25%", "1/4", False),
+        ("1/4", "75%", True),
+        ("25%", "25", True),
+    ],
+)
+def test_linked_quantity_compares_literal_slices_from_the_action_and_answer(
+    amount, claim, conflict
+):
+    pytest.importorskip("pint")
+    pytest.importorskip("number_parser")
+    from edu_grader.reading import _words
+
+    assertion = f"The Owls received {amount} of the funds."
+    request, old = snapshot(
+        f"Hill received {claim} of the funds.",
+        f"Hill is called the Owls. The hall closed. {assertion}",
+        rubric(("", "Hill is called the Owls", "received a share")),
+        "What share did Hill receive?",
+    )
+    path = _evidence_path(request, old)
+    assert path.assertion == assertion and path.assertion_line == 3
+    assert path.incomplete([1, 3], _words(request.text), raw_claim=request.text) is conflict
+    assert path.incomplete([1, 2], _words(request.text), raw_claim=request.text)
+
+    from edu_grader.semantic_review import Findings
+
+    old.points[0].risks = ["quantity"]
+    wire = content_for(request, old)
+    cached = Findings.from_cache(
+        wire, {"points": [finding(1, [1, 3]) | {"answer_fit": "complete"}]}
+    )
+    result = reconcile(request, old, cached).points[0]
+    assert bool(result.risks) is conflict
+    assert result.semantic.previous_risks == ["quantity"]
+
+
+def test_title_and_name_link_in_either_direction_without_licensing_unrelated_citations():
+    request, old = snapshot(
+        "A copper lantern.",
+        "The curator polished a copper lantern. A dog slept. Dana was the curator.",
+        rubric(("", "a copper lantern", "a lamp")),
+        "What did Dana polish?",
+    )
+    path = _evidence_path(request, old)
+    assert path.required == {1, 3}
+    assert not path.incomplete([3, 1], "copper lantern")
+    assert path.incomplete([1, 2, 3], "copper lantern")
+    assert path.incomplete([1, 2], "copper lantern")
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_distinctive_entities_can_prove_a_unique_two_hop_connection(reverse):
+    lines = [
+        "Petra found a compass.",
+        "The compass opened the cabinet.",
+        "The cabinet held a silver ring.",
+    ]
+    if reverse:
+        lines.reverse()
+    request, old = snapshot(
+        "A silver ring.",
+        " ".join([*lines, "A visitor waited outside."]),
+        rubric(("", "a silver ring", "silver jewelry")),
+        "What treasure did Petra uncover?",
+    )
+    ref = json.loads(content_for(request, old))["points"][0]
+    assert ref["required_lines"] == [1, 2, 3] and ref["citation_options"] == ["1+2+3"]
+    path = _evidence_path(request, old)
+    assert path.incomplete([1, 3], "silver ring")
+    assert not path.incomplete([3, 2, 1], "silver ring")
+
+
+def test_competing_bridges_are_ranked_without_forcing_a_single_interpretation():
+    request, old = snapshot(
+        "A silver ring.",
+        "Petra found a compass and a key. The compass pointed to a chest. "
+        "The key opened a cabinet. A silver ring lay between the chest and the cabinet.",
+        rubric(("", "a silver ring", "silver jewelry")),
+        "What treasure did Petra uncover?",
+    )
+    ref = json.loads(content_for(request, old))["points"][0]
+    assert "required_lines" not in ref
+    assert {"1+2+4", "1+3+4"} <= set(ref["citation_options"])
+    assert ref["citation_options"][0] in {"1+2+4", "1+3+4"}
+
+
+@pytest.mark.parametrize("extra", ["", "She checked the lock. "])
+def test_pronoun_chains_retain_all_dependencies_even_when_the_wire_budget_is_exceeded(extra):
+    request, old = snapshot(
+        "A silver ring.",
+        f"Nell arrived. {extra}She opened the case. She took a silver ring.",
+        rubric(("", "a silver ring", "silver jewelry")),
+        "What did Nell take?",
+    )
+    path = _evidence_path(request, old)
+    assert path.required == set(range(1, path.anchor + 1))
+    assert path.incomplete([path.anchor - 1, path.anchor], "silver ring")
+    ref = json.loads(content_for(request, old))["points"][0]
+    assert all(1 <= len(ids.split("+")) <= 3 for ids in ref["citation_options"])
+    if extra:
+        assert path.incomplete([2, 3, 4], "silver ring")
+
+
+def test_bridge_ownership_is_per_point_even_with_a_shared_predicate():
+    request, old = snapshot(
+        "Ada found pears. Sol found plums.",
+        "Ada took the basket. Sol took the crate. The basket contained pears. "
+        "The crate contained plums.",
+        rubric(
+            ("Ada", "contained pears", "found pears"), ("Sol", "contained plums", "found plums")
+        ),
+        "What did Ada and Sol each find?",
+    )
+    first, second = json.loads(content_for(request, old))["points"]
+    assert first["required_lines"] == [1, 3] and second["required_lines"] == [2, 4]
+    assert _evidence_path(request, old).incomplete([2, 3], "pears")
+    assert not _evidence_path(request, old, 1).incomplete([2, 4], "plums")

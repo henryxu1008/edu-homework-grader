@@ -48,7 +48,15 @@ from .assignment_results import current_review_tasks, final_decision, fully_revi
 from .assignments import SUBJECT_QUESTION_TYPES
 from .generation import GenerationServiceError, job_variant_source
 from .practice_events import PracticeEvent, as_utc
-from .practice_follow_up import FOLLOW_UP_VERSION, FollowUp, Work, days_until, replay_follow_up
+from .practice_follow_up import (
+    FOLLOW_UP_VERSION,
+    FollowUp,
+    NextStep,
+    Work,
+    days_until,
+    next_step,
+    replay_follow_up,
+)
 from .practice_mastery import Mastery, replay_mastery
 from .question_fingerprints import FINGERPRINT_VERSION
 
@@ -541,55 +549,101 @@ def _key(item: Row) -> tuple[UUID, str, UUID]:
     return item.class_id, item.subject, item.version_id
 
 
-def _follow_up_summaries(
-    items: list[Row],
-    objectives: dict[UUID, _Objective],
+class _Plan(NamedTuple):
+    loop: FollowUp
+    step: NextStep
+    target: Row | None
+
+    def includes(self, item_id: UUID) -> bool:
+        return any(w and w.first.assignment_item_id == item_id for w in self.loop.stages.values())
+
+    def can_recommend(self, item: Row, target: dict | None) -> bool:
+        """Don't direct students back to the same miss while awaiting independent evidence."""
+        if not self.includes(item.item_id):
+            return True
+        # A ranked formal assignment sends the student to its target. A link
+        # back to the right feedback cannot make a different assignment fit.
+        if target is not None:
+            return self.target is not None and str(self.target.item_id) == target["item_id"]
+        if self.step.action == "review_feedback":
+            focus = self.loop.stages[self.step.focus]
+            return focus is not None and focus.first.assignment_item_id == item.item_id
+        return self.step.action == "review"
+
+
+def _follow_up_plans(
+    snapshot: _PracticeSnapshot,
     loops: dict[_Objective, FollowUp],
-    fresh: set[UUID],
-    now: datetime,
-) -> dict[_Objective, dict]:
-    by_id = {item.item_id: item for item in items}
+    mastery: dict[_Objective, Mastery],
+) -> dict[_Objective, _Plan]:
     targets = defaultdict(list)
-    for item in items:
-        key = objectives.get(item.item_id)
+    pending = set()
+    now = snapshot.now
+    for item in snapshot.items:
+        key = snapshot.objectives.get(item.item_id)
         loop = loops.get(key)
-        if not loop or loop.complete or item.item_id not in fresh or not _can_submit(item):
+        if not loop or loop.complete or item.item_id not in snapshot.fresh:
             continue
         opened = as_utc(item.started_at) if item.started_at else now
         if (
-            opened <= now
-            and loop.after_feedback(item.assignment_id, opened)
-            and (loop.due_at is None or opened >= loop.due_at)
+            opened > now
+            or not loop.after_feedback(item.assignment_id, opened)
+            or (loop.due_at and opened < loop.due_at)
         ):
+            continue
+        if _can_submit(item):
             targets[key].append(item)
+        elif (
+            item.attempt_number == 1
+            and item.status == AttemptStatus.SUBMITTED
+            and item.publication_id is None
+            and item.submitted_at
+            and opened <= as_utc(item.submitted_at) <= now
+        ):
+            # Only acknowledge a submission. Never inspect or expose an unpublished score.
+            pending.add(key)
 
-    def location(work: Work) -> dict:
-        return _location(by_id[work.first.assignment_item_id])
-
-    def result(work: Work) -> dict:
-        return location(work) | {"full_score": work.full, "correction": work.correction}
-
-    summaries = {}
+    plans = {}
     for key, loop in loops.items():
         target = min(targets[key], key=lambda row: (row.due_at, row.item_id), default=None)
-        retest = None
-        if loop.retest and loop.new_question:
-            retest = result(loop.retest) | {
-                "interval_days": (loop.retest.opened_at - loop.new_question.feedback_at).days,
-            }
-        summaries[key] = {
-            "version": FOLLOW_UP_VERSION,
-            "source": location(loop.source),
-            "correction": loop.source.correction,
-            "new_question": result(loop.new_question) if loop.new_question else None,
-            "retest": retest,
-            "retest_in_days": days_until(loop.due_at, now) if loop.due_at else None,
-            "target": _location(target) if target else None,
+        step = next_step(
+            loop,
+            now=now,
+            review_due=mastery[key].review_due,
+            has_target=target is not None,
+            pending=key in pending,
+        )
+        plans[key] = _Plan(loop, step, target)
+    return plans
+
+
+def _follow_up_summary(plan: _Plan, by_id: dict[UUID, Row], now: datetime) -> dict:
+    loop, step, target = plan
+
+    def result(work: Work) -> dict:
+        return _location(by_id[work.first.assignment_item_id]) | {
+            "full_score": work.full,
+            "correction": work.correction,
         }
-    return summaries
+
+    retest = None
+    if loop.retest and loop.new_question:
+        retest = result(loop.retest) | {
+            "interval_days": (loop.retest.opened_at - loop.new_question.feedback_at).days,
+        }
+    return {
+        "version": FOLLOW_UP_VERSION,
+        "source": _location(by_id[loop.source.first.assignment_item_id]),
+        "correction": loop.source.correction,
+        "new_question": result(loop.new_question) if loop.new_question else None,
+        "retest": retest,
+        "retest_in_days": days_until(loop.due_at, now) if loop.due_at else None,
+        "target": _location(target) if target else None,
+        "next_step": asdict(step),
+    }
 
 
-def _select_targets(ranked, objectives, blocked, variants, repeats, alternatives) -> dict:
+def _select_targets(ranked, objectives, blocked, variants, repeats, alternatives, plans) -> dict:
     """Reserve direct follow-ups before any fallback, serving each version only once."""
     targets = {}
     used = set()
@@ -611,9 +665,22 @@ def _select_targets(ranked, objectives, blocked, variants, repeats, alternatives
                 candidate = group.pop()
                 if candidate.version_id not in used:
                     used.add(candidate.version_id)
-                    targets[item.item_id] = _location(candidate) | {"kind": kind}
+                    targets[item.item_id] = candidate, kind
                     break
-    return targets
+
+    # Keep formal assignments allocated before applying a preference. Taking
+    # another class's only target would turn its row into an allowed self-check.
+    result = {}
+    for item_id, (candidate, kind) in targets.items():
+        plan = plans.get(objectives.get(item_id))
+        if kind == "objective" and plan and plan.target and plan.includes(item_id):
+            preferred = plan.target
+            if preferred.version_id == candidate.version_id or preferred.version_id not in used:
+                used.remove(candidate.version_id)
+                used.add(preferred.version_id)
+                candidate = preferred
+        result[item_id] = _location(candidate) | {"kind": kind}
+    return result
 
 
 class _Recommendation(NamedTuple):
@@ -635,19 +702,22 @@ class _Recommendation(NamedTuple):
 def _practice_ranks(
     actionable: list[_Recommendation],
     objectives: dict[UUID, _Objective],
-    completed_sources: set[UUID],
+    superseded: set[UUID],
+    plans: dict[_Objective, _Plan],
 ) -> dict[UUID, int]:
     """Annotate the authorized list without reordering it or changing eligibility."""
     ranks = {}
     covered = set()
     versions = set()
     for allow_same_objective in (False, True):
-        for item, _, _ in actionable:
+        for item, _, target in actionable:
             # Formal targets are already unique. A source question may also
             # occur in several classes, so reserve it only when selected.
-            if item.item_id in completed_sources or item.version_id in versions:
+            if item.item_id in superseded or item.version_id in versions:
                 continue
             objective = objectives.get(item.item_id)
+            if objective in plans and not plans[objective].can_recommend(item, target):
+                continue
             group = item.class_id, item.subject, objective.revision_id if objective else None
             if not allow_same_objective and group in covered:
                 continue
@@ -675,7 +745,8 @@ def _recommendations(
     sources: dict[UUID, Row],
     mastery: dict[_Objective, Mastery],
     missed_retests: set[UUID],
-    completed_sources: set[UUID],
+    superseded: set[UUID],
+    plans: dict[_Objective, _Plan],
 ) -> list[dict]:
     blocked = set()
     mistakes = {}
@@ -719,7 +790,7 @@ def _recommendations(
         )
 
     ranked = sorted(mistakes.values(), key=priority, reverse=True)
-    targets = _select_targets(ranked, objectives, blocked, variants, repeats, alternatives)
+    targets = _select_targets(ranked, objectives, blocked, variants, repeats, alternatives, plans)
     actionable, read_only = [], []
     for count, item in ranked:
         if item.question_type not in SUBJECT_QUESTION_TYPES.get(item.subject, ()):
@@ -748,7 +819,7 @@ def _recommendations(
             ).where(QuestionVersion.id.in_([item.version_id for item, _, _ in result]))
         )
     }
-    ranks = _practice_ranks(actionable, objectives, completed_sources)
+    ranks = _practice_ranks(actionable, objectives, superseded, plans)
     rows = []
     for recommendation in result:
         item, count, target = recommendation
@@ -785,19 +856,18 @@ def get_practice(session: Session, *, tenant_id: UUID, student_id: UUID) -> dict
     labels = {(o.class_id, o.subject, o.revision_id): o for o in snapshot.objectives.values()}
     mastery = {labels[key]: state for key, state in states.items()}
     loops = {}
-    completed_sources = set()
+    superseded = set()
     for key, rows in snapshot.history.items():
-        loop, completed = replay_follow_up(rows)
+        loop, retired = replay_follow_up(rows)
         if loop:
             loops[key] = loop
-        completed_sources.update(completed)
-    summaries = _follow_up_summaries(
-        snapshot.items, snapshot.objectives, loops, snapshot.fresh, snapshot.now
-    )
+        superseded.update(retired)
+    plans = _follow_up_plans(snapshot, loops, mastery)
+    by_id = {item.item_id: item for item in snapshot.items}
     misses = {
         key: loop.retest.first.assignment_item_id
         for key, loop in loops.items()
-        if loop.retest and not loop.retest.full and loop.retest.current.score_ratio < 1
+        if loop.retest and loop.retest.current.score_ratio < 1
     }
 
     def priority(pair):
@@ -815,7 +885,8 @@ def get_practice(session: Session, *, tenant_id: UUID, student_id: UUID) -> dict
             snapshot.sources,
             mastery,
             set(misses.values()),
-            completed_sources,
+            superseded,
+            plans,
         ),
         "mastery": [
             {
@@ -824,7 +895,11 @@ def get_practice(session: Session, *, tenant_id: UUID, student_id: UUID) -> dict
                 "knowledge_point": key.knowledge_point,
                 "review_due": state.review_due,
                 **asdict(state),
-                **({"follow_up": summaries[key]} if key in summaries else {}),
+                **(
+                    {"follow_up": _follow_up_summary(plans[key], by_id, snapshot.now)}
+                    if key in plans
+                    else {}
+                ),
             }
             for key, state in sorted(mastery.items(), key=priority, reverse=True)
         ],

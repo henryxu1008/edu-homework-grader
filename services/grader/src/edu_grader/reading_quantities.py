@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
 from fractions import Fraction
 from functools import cache
 from threading import Lock
-from typing import Literal, NamedTuple
 
+from .reading_amounts import Amount, Amounts, Comparison, QuantityComparison, compare_amounts
 from .reading_assistance import _COLORS, _UNITS
-
-Comparison = Literal["equivalent", "conflict", "unknown", "absent"]
 
 # Bound the vocabulary before parsing. number_parser.parse on the whole sentence
 # would turn ordinals and even the time unit "second" into cardinal numbers.
@@ -70,10 +67,21 @@ _NUMBER = re.compile(r"\d+(?:\.\d+|/\d+)?")
 _RATE_MARKER = re.compile(r"\b(?:every|per|each) (?=\d)")
 _PERIOD = {"daily": "day", "weekly": "week", "monthly": "month", "yearly": "year"}
 _PART = {"quarter": "1/4", "half": "1/2"}
+_DIMENSION_FORMS = (
+    ("length", "long"),
+    ("width", "wide"),
+    ("height", "high", "tall"),
+    ("depth", "deep"),
+    ("thickness", "thick"),
+)
+PROPERTY_DIMENSIONS = tuple(frozenset(group) for group in _DIMENSION_FORMS)
+_DIMENSION_NAMES = {adj: group[0] for group in _DIMENSION_FORMS for adj in group[1:]}
+_DIMENSION = "(?:" + "|".join(_DIMENSION_NAMES) + ")"
 _MIXED = re.compile(r"(?<![\w./])(\d+)(?:(?: ([a-z]+))? and | )(\d+/\d+)\b(?= ([a-z]+)|[.,!?;:]|$)")
 _MEASURE_PAIR = re.compile(
     rf"(?<![\w./])({_NUMBER.pattern}) *({_UNIT_NAME})"
-    rf"( and | plus | *\+ *| )({_NUMBER.pattern}) *({_UNIT_NAME})"
+    rf"( and | |(?: ({_DIMENSION}))?(?: plus | *\+ *)(?:another )?)"
+    rf"({_NUMBER.pattern}) *({_UNIT_NAME})"
 )
 _PROFORM = re.compile(
     rf"\b(?:{'|'.join(sorted(_COLORS))}) one(?=$|[.,!?;:]| (?:that|which|is|was|had|has)\b)"
@@ -83,12 +91,6 @@ _PROFORM = re.compile(
     r"(?=$|[.,!?;:]| (?:that|which|with|is|was|had|has)\b)"
     r"|\bone(?= (?:up|away|back) (?:from|at|in|to|by|where)\b)"
 )
-
-
-class _Key(NamedTuple):
-    per: bool
-    kind: str
-    unit: object
 
 
 _REGISTRY_LOCK = Lock()
@@ -102,8 +104,17 @@ def _registry():
     return parse_number, UnitRegistry(non_int_type=Fraction)
 
 
+def _surface(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def same_statement(left: str, right: str) -> bool:
+    """Preserve all words, numeric signs and internal punctuation."""
+    return _surface(left).removesuffix(".") == _surface(right).removesuffix(".")
+
+
 def _prepare(text: str) -> str:
-    text = " ".join(text.casefold().split())
+    text = _surface(text)
     # A pronoun can stand in for an object without introducing a count.
     text = _PROFORM.sub("it", text)
     text = re.sub(r"\b(?:at once|once more)\b", "", text)
@@ -181,17 +192,25 @@ def _joined_measure(text: str, registry) -> str:
         return text
     prefix, suffix = text[: match.start()], text[match.end() :]
     if re.search(
-        r"\b(?:and|or|both|each|respectively|were|are|between)\b"
+        r"\b(?:and|or|both|respectively|were|are|between)\b"
         r"|\b[a-z]{3,}(?<!s)s (?:measured|weighed|took|lasted)\b",
         prefix,
     ):
         return text
-    if not re.fullmatch(
-        r"(?: (?:long|wide|high|deep|tall|thick|later|earlier|altogether|in total))?[.,;!?]*",
-        suffix,
-    ):
+    ending = re.fullmatch(
+        rf"(?: (?:({_DIMENSION})|later|earlier|altogether|in total))?[.,;!?]*", suffix
+    )
+    if not ending:
         return text
-    a, first, join, b, second = match.groups()
+    a, first, join, leading, b, second = match.groups()
+    # Pint treats width and height alike. Preserve the property for the later
+    # question check, and never collapse two explicitly different properties.
+    trailing = ending[1]
+    if leading:
+        if trailing and _DIMENSION_NAMES[leading] != _DIMENSION_NAMES[trailing]:
+            raise ValueError("Incompatible measurement properties")
+        if not trailing:
+            suffix = f" {leading}{suffix}"
     left, right = _UNITS_BY_NAME[first], _UNITS_BY_NAME[second]
     if left == right or {left, right} & {"month", "year"}:
         return text
@@ -201,10 +220,11 @@ def _joined_measure(text: str, registry) -> str:
     extra = item.to(left).magnitude
     # A juxtaposition or "and" denotes a smaller remainder. Only explicit
     # addition can reverse unit order or carry a full unit.
-    if join.strip() not in {"+", "plus"} and (
-        extra >= 1 or registry.Quantity(1, right).to(left).magnitude >= 1
-    ):
-        return text
+    if "plus" not in join and "+" not in join:
+        if re.search(r"\beach\b", prefix):
+            return text
+        if extra >= 1 or registry.Quantity(1, right).to(left).magnitude >= 1:
+            return text
     return f"{prefix}{Fraction(a) + extra} {first}{suffix}"
 
 
@@ -251,6 +271,8 @@ def _normalize(text: str, registry=None) -> str:
         r"\1 \2 every 1 \3",
         text,
     )
+    # Exact modifiers apply only immediately before a known physical unit.
+    text = re.sub(rf"\b(\d+|an?) (?:full|whole) (?={_UNIT_NAME})", r"\1 ", text)
     text = _ARTICLE.sub("1 ", text)
     # A counted object can include modifiers ("a paper crane per minute").
     # Resolve cardinals first so an earlier article cannot absorb the numerator.
@@ -274,116 +296,17 @@ def _normalize(text: str, registry=None) -> str:
     return text
 
 
-_PARTS = re.compile(r"(?<![\w./])(\d+) parts? (?:of )?([a-z]+) to (\d+) parts? (?:of )?([a-z]+)\b")
-
-
-def _parts(text: str) -> dict[str, Fraction] | None:
-    match = _PARTS.search(text)
-    if not match or len(_NUMBER.findall(text)) != 2:
-        return None
-    a, first, b, second = match.groups()
-    total = int(a) + int(b)
-    if first == second or not int(a) or not int(b):
-        raise ValueError("Ambiguous composition")
-    return {first: Fraction(int(a), total), second: Fraction(int(b), total)}
-
-
-def _composition(left: str, right: str) -> Comparison | None:
-    """Keep each share attached to its material, regardless of clause order."""
-    if not re.search(r"\bparts?\b", left) and not re.search(r"\bparts?\b", right):
-        return None
-    left, right = _normalize(left), _normalize(right)
-    a, b = _parts(left), _parts(right)
-    if a and b:
-        if a.keys() != b.keys():
-            return "unknown"
-        return "equivalent" if a == b else "conflict"
-    expected = a or b
-    if not expected:
-        return (
-            "unknown" if any(len(re.findall(r"\bparts?\b", s)) > 1 for s in (left, right)) else None
-        )
-    text = right if a else left
-    if len(_NUMBER.findall(text)) != 2:
-        return "unknown"
-    shares = {}
-    for name in expected:
-        if text.split().count(name) != 1:
-            return "unknown"
-        match = re.search(
-            rf"(?:\b{name} (?:made up|occupied|took up|formed|comprised|was|accounted for) "
-            rf"(?:the (?:remaining|other) )?|and {name} the (?:remaining|other) )"
-            rf"({_NUMBER.pattern})( percent)?(?= of | and |[.,;]|$)",
-            text,
-        )
-        if not match:
-            return "unknown"
-        shares[name] = Fraction(match[1]) / (100 if match[2] else 1)
-    if sum(shares.values()) != 1:
-        return "unknown"
-    return "equivalent" if shares == expected else "conflict"
-
-
-def _rate_object(suffix: str) -> str:
-    """Keep the whole numerator, including modifiers, outside Pint's unit vocabulary."""
-    noun = _RATE_MARKER.split(suffix, maxsplit=1)[0].strip(" .,!?;:")
-    if not re.fullmatch(r"[a-z]+(?:[ -][a-z]+)*", noun):
-        raise ValueError("Unresolved count per period")
-    return re.sub(r"(?<=[a-z]{3})(?<!s)s$", "", noun)
-
-
-def _amounts(text: str, registry) -> dict[_Key, list[Fraction]]:
-    text = _normalize(text, registry)
-    amounts: dict[_Key, list[Fraction]] = {}
-    matches = list(_NUMBER.finditer(text))
-    for match in matches:
-        prefix, suffix = text[: match.start()], text[match.end() :]
-        if re.search(r"[\w/.:]$", prefix) or re.match(r"[/\d]|[a-z]+\d", suffix):
-            raise ValueError("Malformed number")
-        value = Fraction(match.group())
-        word = re.match(r"[ -]?([a-z]+)\b", suffix)
-        label = word[1] if word else ""
-        unit = _UNITS_BY_NAME.get(label)
-        per = bool(re.search(r"\b(?:every|per|each) $", prefix))
-        if unit and unit not in {"month", "year"}:
-            # Only whitelisted unit names reach Pint. Calendar periods have
-            # variable durations, so never infer a fixed number of days.
-            quantity = registry.Quantity(value, unit).to_base_units()
-            kind, key, value = "measure", quantity.units, quantity.magnitude
-        elif unit:
-            kind, key = "calendar", unit
-        elif (
-            len(matches) == 1
-            and ("/" in match[0] or "." in match[0])
-            and (label in {"of", "to", "in", "for", "on"} or not suffix.strip(" .,;!?"))
-        ):
-            kind, key = "share", _count_detail(suffix) if label == "of" else None
-            if label == "of" and not key:
-                raise ValueError("Unresolved share referent")
-        elif not per and _RATE_MARKER.search(text):
-            kind, key = "count", _rate_object(suffix)
-        elif label in {"time", "times"}:
-            kind, key = "count", "times"
-        elif len(matches) == 1 and (detail := _count_detail(suffix)):
-            kind, key = "count", detail
-        else:
-            kind, key = "count", label
-        amounts.setdefault(_Key(per, kind, key), []).append(value)
-    return amounts
-
-
-def _rate(amounts: dict[_Key, list[Fraction]], registry) -> tuple[_Key, _Key, Fraction] | None:
-    """Compare rates only if each side has one numerator and one explicit denominator."""
-    if len(amounts) != 2 or any(len(values) != 1 for values in amounts.values()):
-        return None
-    top, bottom = sorted(amounts, key=lambda k: k.per)
-    if top.per or not bottom.per or bottom.kind != "measure" or amounts[bottom][0] <= 0:
-        return None
-    # A count is meaningful only for the same counted object per time.
-    # Do not silently identify distance/time with a count, or rates with totals.
-    if top.kind != "measure" and (top.kind != "count" or bottom.unit != registry.second):
-        return None
-    return top, bottom, amounts[top][0] / amounts[bottom][0]
+_MATERIAL = r"(?:the )?([a-z]+(?:[ -][a-z]+)*?)"
+_PARTS = re.compile(
+    rf"(?<![\w./])(\d+) parts? (?:of )?{_MATERIAL} to (\d+) parts? (?:of )?{_MATERIAL}"
+    r"(?=[.,;!?]|$)"
+)
+_NAMED_SHARE = re.compile(
+    rf"(?:^| and |[,;] ){_MATERIAL} "
+    r"(?:(?:made up|occupied|took up|formed|comprised|was|accounted for) "
+    r"(?:the (?:remaining|other) )?|the (?:remaining|other) )"
+    r"(\d+/\d+)(?= of | and |[.,;]|$)"
+)
 
 
 def _count_detail(suffix: str) -> tuple[str, ...] | None:
@@ -395,6 +318,7 @@ def _count_detail(suffix: str) -> tuple[str, ...] | None:
             continue
         if word in {
             "and",
+            "plus",
             "or",
             "but",
             "per",
@@ -430,37 +354,154 @@ def _count_detail(suffix: str) -> tuple[str, ...] | None:
         and re.fullmatch(r"[a-z]{3,}ed", words[-1])
     ):
         words.pop()
-    if not words or any(
-        w in {"percent", "more", "fewer", "less", "before", "after"} for w in words
-    ):
+    if not words:
         return None
+    # Compare only regular head inflections. Keep modifiers intact.
+    words[-1] = re.sub(r"(?<=(?:ch|sh))es$|(?<=[xz])es$|(?<=[a-z]{3})(?<!s)s$", "", words[-1])
     return tuple(words)
 
 
-def _same_counted_object(
-    left: dict[_Key, list[Fraction]], right: dict[_Key, list[Fraction]]
-) -> Comparison:
-    """Permit 'bread rolls' for 'rolls', never 'red rolls' for 'blue rolls'."""
-    if len(left) != 1 or len(right) != 1:
-        return "unknown"
-    a, b = next(iter(left)), next(iter(right))
-    if not isinstance(a.unit, tuple) or not isinstance(b.unit, tuple):
-        return "unknown"
-    shorter, longer = sorted((a.unit, b.unit), key=len)
-    if longer[-len(shorter) :] != shorter:
-        return "unknown"
-    return "equivalent" if left[a] == right[b] else "conflict"
+def requested_count(prompt: str) -> tuple[str, ...] | None:
+    """Use the same head normalization for the question and the assertion."""
+    question = _prepare(prompt)
+    if not question.startswith("how many "):
+        return None
+    # The auxiliary closes the question's noun phrase. Reject multiple
+    # requested items or options instead of inferring the intended head.
+    phrase = re.split(
+        r"\b(?:do|does|did|can|could|will|would|are|were|is|was|had|have|has)\b",
+        question[9:],
+        maxsplit=1,
+    )[0]
+    if question.count("how many ") != 1 or re.search(r"\b(?:and|or)\b", phrase):
+        return None
+    return _count_detail(phrase)
 
 
-def compare_quantities(reference: str, claim: str) -> Comparison:
-    """Compare amounts only. Relations, ownership and polarity are checked separately."""
+def _composition(text: str) -> Amounts | None:
+    """A mixture is a set of shares whose whole is the sum of the parts."""
+    if match := _PARTS.search(text):
+        a, first, b, second = match.groups()
+        if not int(a) or not int(b) or first == second:
+            raise ValueError("Ambiguous composition")
+        total = int(a) + int(b)
+        return (
+            Amount(Fraction(int(a), total), "share", referent=tuple(first.split())),
+            Amount(Fraction(int(b), total), "share", referent=tuple(second.split())),
+        )
+    if len(re.findall(r"\bparts?\b", text)) > 1:
+        raise ValueError("Unresolved composition")
+    # Parse each share independently from the evidence on this side. Never
+    # search for material names supplied by the other side of the comparison.
+    shares = [
+        Amount(Fraction(value), "share", referent=tuple(name.split()))
+        for name, value in _NAMED_SHARE.findall(text)
+    ]
+    if len(shares) != 2:
+        return None
+    if shares[0].referent == shares[1].referent or sum(s.value for s in shares) != 1:
+        raise ValueError("Ambiguous shares")
+    return tuple(shares)
+
+
+def _share(text: str, first: re.Match[str], second: re.Match[str]) -> Amount | None:
+    """A part over an explicit whole, never a duration, event rate or two different sets."""
+    between = text[first.end() : second.start()].strip()
+    match = re.search(r"\b(out of(?: every)?|in(?: every)?|of every|for every)$", between)
+    if not match:
+        return None
+    part, operator = between[: match.start()].strip(), match[1]
+    suffix = text[second.end() :]
+    if re.match(rf"[ -]?{_UNIT_NAME}", suffix) or (part and re.match(_UNIT_NAME, part)):
+        return None
+    # A counted event in a time window is not a rate or a fraction.
+    if operator == "in" and part:
+        return None
+    left, right = _count_detail(part), _count_detail(suffix)
+    if part and (not left or not re.fullmatch(r"[a-z]+(?:[ -][a-z]+)*", part)):
+        raise ValueError("Unresolved part")
+    if left and right and left != right:
+        if operator == "for every":
+            return None  # ratio of two named counts, not a part of one whole
+        raise ValueError("Incompatible sets")
+    if not first[0].isdigit() or not second[0].isdigit():
+        raise ValueError("Nonintegral part or whole")
+    a, b = int(first[0]), int(second[0])
+    if b <= 0 or a > b:
+        raise ValueError("Invalid share")
+    return Amount(Fraction(a, b), "share", referent=left or right or ())
+
+
+def _observation(match: re.Match[str], prefix: str, suffix: str, registry) -> Amount:
+    """Parse only the local complement, bounded by the next amount."""
+    value = Fraction(match[0])
+    word = re.match(r"[ -]?([a-z]+)\b", suffix)
+    label = word[1] if word else ""
+    unit = _UNITS_BY_NAME.get(label)
+    per = bool(re.search(r"\b(?:every|per|each) $", prefix))
+    if per and value <= 0:
+        raise ValueError("Invalid denominator")
+    if unit and word:
+        tail = suffix[word.end() :]
+        detail = _count_detail(tail) if tail.startswith(" of ") else ()
+        if detail is None:
+            raise ValueError("Unresolved measurement referent")
+        if unit in {"month", "year"}:
+            return Amount(value, "calendar", unit, detail, per)
+        # Only whitelisted unit names reach Pint. Never infer fixed lengths
+        # for months/years or parse arbitrary student input as a unit expression.
+        base = registry.Quantity(value, unit).to_base_units()
+        # Pint's display formatter applies locale formatting even to Fraction
+        # exponents. Use the structured unit powers to identify volumes exactly.
+        magnitude, powers = base.to_tuple()
+        key = "*".join(name if power == 1 else f"{name}^{power}" for name, power in sorted(powers))
+        return Amount(magnitude, "measure", key, detail, per, tuple(re.findall(r"[a-z]+", tail)))
+    if ("/" in match[0] or "." in match[0]) and (
+        label in {"of", "to", "in", "for", "on"} or not suffix.strip(" .,;!?")
+    ):
+        detail = _count_detail(suffix) if label == "of" else ()
+        if detail is None:
+            raise ValueError("Unresolved share referent")
+        return Amount(value, "share", referent=detail, per=per)
+    detail = _count_detail(suffix) or ()
+    return Amount(
+        value, "count", referent=detail, per=per, complement=tuple(re.findall(r"[a-z]+", suffix))
+    )
+
+
+def _amounts(text: str, registry) -> Amounts:
+    text = _normalize(text, registry)
+    matches = list(_NUMBER.finditer(text))
+    for match in matches:
+        prefix, suffix = text[: match.start()], text[match.end() :]
+        if re.search(r"[\w/.:]$", prefix) or re.match(r"[/\d]|[a-z]+\d", suffix):
+            raise ValueError("Malformed number")
+    if len(matches) == 2:
+        if composition := _composition(text):
+            return composition
+        if share := _share(text, *matches):
+            return (share,)
+    return tuple(
+        _observation(
+            match,
+            text[: match.start()],
+            text[match.end() : matches[i + 1].start() if i + 1 < len(matches) else None],
+            registry,
+        )
+        for i, match in enumerate(matches)
+    )
+
+
+def inspect_quantities(reference: str, claim: str) -> QuantityComparison:
+    """Compare explicit values. Ownership, polarity and relations require separate checks."""
     if max(len(reference), len(claim)) > 600:
-        return "unknown"
+        return QuantityComparison("unknown", "length")
     left, right = _prepare(reference), _prepare(claim)
     if not any(
         _SIGNAL.search(s) or _ARTICLE.search(s) or _FRACTION.search(s) for s in (left, right)
     ):
-        return "absent"
+        return QuantityComparison("absent", "no_signal")
+    expected: Amounts = ()
     try:
         from pint.errors import PintError
 
@@ -468,46 +509,20 @@ def compare_quantities(reference: str, claim: str) -> Comparison:
         # Pin one registry for both sides; Pint units cannot cross registries.
         with _REGISTRY_LOCK:
             _, registry = _registry()
-        composition = _composition(left, right)
-        if composition:
-            return composition
-        expected, actual = _amounts(left, registry), _amounts(right, registry)
-        # A short answer can omit the referent of a share. If both sides
-        # name it, require the same noun phrase before comparing the values.
-        if len(expected) == len(actual) == 1:
-            x, y = next(iter(expected)), next(iter(actual))
-            if x.kind == y.kind == "share" and x.per == y.per:
-                if x.unit and y.unit and x.unit != y.unit:
-                    return "unknown"
-                return "equivalent" if expected[x] == actual[y] else "conflict"
-        a, b = _rate(expected, registry), _rate(actual, registry)
-        if a and b and a[:2] == b[:2]:
-            return "equivalent" if a == b else "conflict"
-        if (
-            expected
-            and actual
-            and expected.keys() != actual.keys()
-            and all(key.kind == "count" and not key.per for key in expected.keys() | actual.keys())
-        ):
-            return _same_counted_object(expected, actual)
+        expected = _amounts(left, registry)
+        actual = _amounts(right, registry)
+        proof = compare_amounts(expected, actual)
+        # Repeated roles have no unique assignment by value alone. Only a
+        # literal match preserves all surrounding bindings, including subjects
+        # before the first amount. Do not discard words via _prepare here.
+        if proof.reason == "ambiguous" and expected == actual and same_statement(reference, claim):
+            return QuantityComparison("equivalent", "literal", expected, actual)
+        return proof
     except ImportError:
-        return "unknown"
+        return QuantityComparison("unknown", "dependency")
     except (PintError, ValueError, ArithmeticError):
-        return "unknown"
-    if not expected or not actual:
-        return "unknown"
-    if expected.keys() != actual.keys():
-        changed = expected.keys() ^ actual.keys()
-        if all(k.kind == "measure" for k in changed) and Counter(
-            k.per for k in expected
-        ) == Counter(k.per for k in actual):
-            return "conflict"
-        return "unknown"
-    if expected == actual:
-        return "equivalent"
-    if any(len(values) != len(actual[key]) for key, values in expected.items()):
-        return "unknown"
-    if any(Counter(values) != Counter(actual[key]) for key, values in expected.items()):
-        return "conflict"
-    # Reordered measurements of the same dimension may belong to different events.
-    return "unknown"
+        return QuantityComparison("unknown", "unresolved", expected)
+
+
+def compare_quantities(reference: str, claim: str) -> Comparison:
+    return inspect_quantities(reference, claim).result

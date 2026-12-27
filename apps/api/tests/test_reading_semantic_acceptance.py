@@ -309,7 +309,11 @@ def test_annotated_replay_keeps_gold_out_of_input_and_counts_fallbacks(
     path = official / "000.json"
     altered = json.loads(path.read_bytes())
     altered["findings"] = findings.model_dump()
-    altered["evidence"] = runner.reconcile(req, old, findings).model_dump()
+    with pytest.raises(ValueError, match="Invalid evidence attribution"):
+        runner.reconcile(req, old, findings)
+    altered["evidence"]["points"][0]["semantic"]["source_quotes"] = altered["evidence"]["points"][
+        0
+    ]["semantic"]["source_quotes"][:1]
     path.write_text(json.dumps(altered), encoding="utf8")
     with pytest.raises(ValueError, match="Invalid evidence attribution"):
         summary.summarize(fixture, baseline, local, official, "a" * 64)
@@ -334,6 +338,16 @@ def test_citations_cannot_borrow_another_points_lines_or_acceptance(runner):
 def test_local_digest_requires_exact_lowercase_hex(runner, digest):
     with pytest.raises(ValueError):
         runner.model_digest(digest)
+
+
+def test_pinned_local_cache_tracks_the_actual_inference_protocol(runner, monkeypatch):
+    sha = "a" * 64
+    local = runner.prediction_key(runner.LOCAL_MODEL, SYNTHETIC, sha)
+    official = runner.prediction_key(runner.MODEL, SYNTHETIC)
+    original = runner.local_payload
+    monkeypatch.setattr(runner, "local_payload", lambda s: original(s) | {"max_tokens": 10})
+    assert local != runner.prediction_key(runner.LOCAL_MODEL, SYNTHETIC, sha)
+    assert official == runner.prediction_key(runner.MODEL, SYNTHETIC)
 
 
 def test_local_identity_binds_key_without_changing_wire_alias_or_legacy_key(runner):
@@ -611,6 +625,9 @@ def test_followup_study_requires_unique_inputs_and_registered_annotations(runner
         for a in t["responses"]:
             a["text"] = f"{t['id']} {a['kind']}"
     assert runner.FOLLOWUP_SEALED in runner.REGISTERED
+    assert runner.STRUCTURED_SEALED in runner.REGISTERED
+    assert runner.STRUCTURED_SEALED != runner.FOLLOWUP_SEALED
+    assert set(runner.EXPANDED_SEALED) == {runner.FOLLOWUP_SEALED, runner.STRUCTURED_SEALED}
     assert runner.model_digest(runner.FOLLOWUP_SEALED)
     runner.validate_large_fixture(items, annotated=True, expanded=True)
     assert sum(len(item["responses"]) for item in items) == 2064

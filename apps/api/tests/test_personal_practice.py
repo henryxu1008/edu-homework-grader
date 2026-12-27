@@ -192,11 +192,17 @@ def test_correction_draft_blocks_trial_and_latest_published_result_wins(session,
 
     monkeypatch.setattr(personal_practice, "replay_mastery", capture)
     student, _, assignment, _, _ = published_assignment_for_student(session)
-    (version,) = _accepted_versions(session, assignment, 1)
+    version, fresh = _accepted_versions(session, assignment, 2)
     assignment = _assign(session, assignment, version).assignment
     (task,) = _grade(session, student, assignment)
     (initial,) = _practice(session, student)["mastery"]
     assert (initial["attempt_count"], initial["correction_count"]) == (1, 0)
+    assert initial["follow_up"]["next_step"] == {
+        "version": "practice-next-step-v1",
+        "action": "review_feedback",
+        "reason": "first_miss",
+        "focus": "source",
+    }
     assert observed[-1][0].event_type == "grade_published"
     assert observed[-1][0].decision == "adjust_score"
     assert observed[-1][0].score_ratio == 0
@@ -245,6 +251,15 @@ def test_correction_draft_blocks_trial_and_latest_published_result_wins(session,
     assert updated["follow_up"]["source"]["assignment_id"] == str(assignment.id)
     assert updated["follow_up"]["new_question"] is None
     assert updated["follow_up"]["retest_in_days"] is None
+    step = updated["follow_up"]["next_step"]
+    assert step["action"] == ("await_new" if full else "review_feedback")
+    assert step["reason"] == ("correction_full" if full else "correction_miss")
+    target = _assign(session, assignment, fresh)
+    ready = _practice(session, student)["mastery"][0]["follow_up"]
+    assert ready["target"]["item_id"] == str(target.id)
+    assert ready["next_step"]["action"] == ("try_new" if full else "review_feedback")
+    target.assignment.status = AssignmentStatus.VOIDED
+    assert _practice(session, student)["mastery"][0]["follow_up"] == updated["follow_up"]
     assert updated["review_in_days"] is None
     (current_event,) = observed[-1]
     assert current_event.event_type == "correction_published"
@@ -628,9 +643,12 @@ def test_real_bkt_compares_published_retest_only_after_feedback(session):
     assert follow_up["target"]["item_id"] == str(next_item.id)
 
 
-@pytest.mark.parametrize("passed", [True, False])
+@pytest.mark.parametrize(
+    ("passed", "later_miss"),
+    [(True, None), (True, "new_question"), (True, "retest"), (False, None)],
+)
 def test_follow_up_only_counts_a_separate_new_question_after_fourteen_full_days(
-    session, client, monkeypatch, passed
+    session, client, monkeypatch, passed, later_miss
 ):
     student, _, assignment, _, _ = published_assignment_for_student(session)
     a, b, c, d, e = _accepted_versions(session, assignment, 5, distinct=True)
@@ -654,12 +672,23 @@ def test_follow_up_only_counts_a_separate_new_question_after_fourteen_full_days(
     assert before["new_question"]["item_id"] == str(new.id)
     assert before["new_question"]["full_score"] is True
     assert before["retest_in_days"] == 1 and before["target"] is None
+    assert before["next_step"]["action"] == "wait_retest"
+    assert _list(session, student)[0]["practice_rank"] is None
     monkeypatch.setattr(personal_practice, "utc_now", utc_now)
     ready = tracking()
     assert ready["retest_in_days"] == 0 and ready["retest"] is None
     assert ready["target"]["item_id"] == str(delayed.id)
+    assert ready["next_step"]["action"] == "take_retest"
+    delayed.assignment.status = AssignmentStatus.VOIDED
+    assert tracking()["next_step"]["action"] == "await_retest"
+    assert _list(session, student)[0]["practice_rank"] is None
+    delayed.assignment.status = AssignmentStatus.PUBLISHED
     attempt = _dated_grade(session, student, delayed, due, full=passed, publish=False)
-    assert tracking()["retest"] is None and tracking()["target"] is None
+    pending = tracking()
+    assert pending["retest"] is None and pending["target"] is None
+    assert pending["next_step"]["action"] == "await_result"
+    assert str(attempt.id) not in str(pending) and str(delayed.id) not in str(pending)
+    assert _list(session, student)[0]["practice_rank"] is None
     publish_attempt_results(
         session,
         tenant_id=student.tenant_id,
@@ -681,6 +710,8 @@ def test_follow_up_only_counts_a_separate_new_question_after_fourteen_full_days(
     assert e.prompt not in response.text
     if passed:
         assert result["target"] is None
+        assert body["mastery"][0]["review_due"]
+        assert result["next_step"]["action"] == "review"
         (history,) = body["items"]
         assert history["item_id"] == str(source.id)
         assert history["practice_rank"] is None and history["practice_reason"] is None
@@ -711,26 +742,72 @@ def test_follow_up_only_counts_a_separate_new_question_after_fourteen_full_days(
                 DeterministicGrader(),
                 correction=link.correction_attempt_id,
             )
+            missed = later_miss is not None and field == later_miss
             for task in current_review_tasks(session, attempt_ids=[amended.id]):
-                _decide(session, prior.assignment, task)
+                if missed:
+                    _decide(session, prior.assignment, task, ReviewAction.ADJUST_SCORE, 0)
+                else:
+                    _decide(session, prior.assignment, task)
             publish_attempt_results(
                 session, **teacher, assignment_id=prior.assignment_id, attempt_id=amended.id
             )
             session.flush()
             if field:
-                result[field]["correction"] = "full"
+                result[field]["correction"] = "miss" if missed else "full"
             else:
                 result["correction"] = "full"
+            # A recent correction changes v3's review clock, not the first-attempt history.
+            if missed:
+                result["next_step"].update(
+                    action="review_feedback", reason="correction_miss", focus=field
+                )
+            elif result["next_step"]["reason"] != "correction_miss":
+                result["next_step"].update(action="reflect", reason="retest_full", focus="retest")
             assert tracking() == result
     else:
         assert body["items"][0]["item_id"] == str(delayed.id)
         assert body["items"][0]["practice_rank"] == 1
         assert result["target"]["item_id"] == str(next_item.id)
+        assert result["next_step"]["action"] == "review_feedback"
+        assert result["next_step"]["focus"] == "retest"
         _grade(session, student, next_item.assignment, full=True)
         restarted = tracking()
         assert restarted["source"]["item_id"] == str(delayed.id)
         assert restarted["new_question"]["item_id"] == str(next_item.id)
         assert restarted["retest"] is None and restarted["retest_in_days"] == 14
+        assert restarted["next_step"]["action"] == "wait_retest"
+        assert all(row["practice_rank"] is None for row in _list(session, student))
+
+
+def test_review_and_retest_use_separate_clocks_without_recommending_superseded_misses(
+    session, monkeypatch
+):
+    student, _, assignment, _, _ = published_assignment_for_student(session)
+    versions = _accepted_versions(session, assignment, 4, distinct=True)
+    source, missed, fresh, retest = [_assign(session, assignment, version) for version in versions]
+    start = utc_now() - timedelta(days=18)
+    _dated_grade(session, student, source, start, full=False)
+    _dated_grade(session, student, missed, start + timedelta(hours=1), full=False)
+    first = _dated_grade(session, student, fresh, start + timedelta(hours=2), full=True)
+    published = first.grade_publication.published_at
+    monkeypatch.setattr(personal_practice, "utc_now", lambda: published)
+    waiting = _practice(session, student)
+    assert waiting["mastery"][0]["follow_up"]["next_step"]["action"] == "wait_retest"
+    assert len(waiting["items"]) == 2
+    assert all(row["practice_rank"] is None for row in waiting["items"])
+    monkeypatch.setattr(personal_practice, "utc_now", lambda: published + timedelta(days=1))
+    due = _practice(session, student)
+    (progress,) = due["mastery"]
+    assert progress["review_due"] and progress["follow_up"]["retest_in_days"] == 13
+    assert progress["follow_up"]["next_step"]["action"] == "review"
+    assert progress["follow_up"]["target"] is None
+    assert all(
+        row["item_id"] != str(missed.id) or row["practice_rank"] is None for row in due["items"]
+    )
+    monkeypatch.setattr(personal_practice, "utc_now", lambda: published + timedelta(days=14))
+    ready = _practice(session, student)["mastery"][0]["follow_up"]
+    assert ready["next_step"]["action"] == "take_retest"
+    assert ready["target"]["item_id"] == str(retest.id)
 
 
 def test_completed_source_stays_in_history_without_consuming_a_practice_slot(
@@ -822,6 +899,74 @@ def test_follow_up_rejects_repeats_copies_preopened_work_and_other_scopes(sessio
     (tracking,) = [row["follow_up"] for row in records if "follow_up" in row]
     assert tracking["source"]["item_id"] == str(source.id)
     assert tracking["new_question"] is None and tracking["target"] is None
+
+
+def test_feedback_does_not_recommend_a_repeat_in_place_of_the_planned_new_item(session):
+    student, _, assignment, _, _ = published_assignment_for_student(session)
+    a, b, c = _accepted_versions(session, assignment, 3, distinct=True)
+    original = _assign(session, assignment, a)
+    missed = _assign(session, assignment, b)
+    _grade(session, student, original.assignment)
+    _grade(session, student, missed.assignment)
+    repeat = _assign(session, assignment, b)
+    fresh = _assign(session, assignment, c)
+    practice = _practice(session, student)
+    plan = practice["mastery"][0]["follow_up"]
+    assert plan["next_step"]["action"] == "review_feedback"
+    assert plan["next_step"]["focus"] == "new_question"
+    assert plan["target"]["item_id"] == str(fresh.id)
+    rows = {row["item_id"]: row for row in practice["items"]}
+    focused = rows[str(missed.id)]
+    assert focused["target"]["item_id"] == str(repeat.id)
+    assert not focused["can_check"] and focused["practice_rank"] is None
+    assert focused["practice_reason"] is None
+    recommended = rows[str(original.id)]
+    assert recommended["target"]["item_id"] == plan["target"]["item_id"]
+    assert not recommended["can_check"] and recommended["practice_rank"] == 1
+
+
+def test_objective_recommendation_prefers_planned_item_over_earlier_copy(session):
+    student, _, assignment, _, _ = published_assignment_for_student(session)
+    fresh, original, copy = _accepted_versions(session, assignment, 3)
+    assert original.normalized_prompt_hash == copy.normalized_prompt_hash
+    _grade(session, student, _assign(session, assignment, original).assignment)
+    earlier = _assign(session, assignment, copy)
+    target = _assign(session, assignment, fresh)
+    earlier.assignment.due_at = target.assignment.due_at - timedelta(hours=1)
+    practice = _practice(session, student)
+    (row,) = practice["items"]
+    plan = practice["mastery"][0]["follow_up"]
+    assert plan["target"]["item_id"] == str(target.id)
+    assert row["target"] == plan["target"] | {"kind": "objective"}
+    assert not row["can_check"] and row["practice_rank"] == 1
+    target.assignment.status = AssignmentStatus.VOIDED
+    practice = _practice(session, student)
+    assert practice["mastery"][0]["follow_up"]["target"] is None
+    (row,) = practice["items"]
+    assert row["target"]["item_id"] == str(earlier.id)
+    assert not row["can_check"] and row["practice_rank"] is None
+
+
+def test_follow_up_preference_cannot_take_another_class_target_and_enable_trial(session):
+    student, classroom, assignment, _, _ = published_assignment_for_student(session)
+    other = Classroom(tenant=classroom.tenant, code="8B", name="Other class")
+    session.add(Enrollment(classroom=other, student=student))
+    session.add(ClassTeacher(classroom=other, teacher=assignment.created_by_user))
+    fresh, original, copy = _accepted_versions(session, assignment, 3)
+    first = _assign(session, assignment, original, classroom=other)
+    latest = _assign(session, assignment, original)
+    start = utc_now() - timedelta(days=2)
+    _dated_grade(session, student, first, start, full=False)
+    _dated_grade(session, student, latest, start + timedelta(hours=1), full=False)
+    earlier = _assign(session, assignment, copy)
+    shared = _assign(session, assignment, fresh)
+    only = _assign(session, assignment, fresh, classroom=other)
+    earlier.assignment.due_at = shared.assignment.due_at - timedelta(hours=1)
+    rows = _list(session, student)
+    assert [row["item_id"] for row in rows] == [str(latest.id), str(first.id)]
+    assert not any(row["can_check"] for row in rows)
+    assert [row["target"]["item_id"] for row in rows] == [str(earlier.id), str(only.id)]
+    assert [row["practice_rank"] for row in rows] == [None, 1]
 
 
 def test_objective_target_is_unique_scoped_and_lower_priority_than_repeat(session):

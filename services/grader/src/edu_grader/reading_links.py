@@ -8,12 +8,12 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, replace
-from itertools import combinations
 import re
 
 from .contextual_reading import JointEvidence, TextRange
 from .reading import _NEGATION, _contains, _content, _numbers, _words
 from .reading_assistance import AssistanceRequest, _RELATIONS, _terms
+from .reading_paths import Passage
 from .reading_quantities import compare_quantities
 
 _DAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
@@ -123,8 +123,23 @@ class EvidencePath:
     assertion: str = ""
     ambiguous: bool = False
 
-    def incomplete(self, ids: list[int], fact: str | None, prompt: str = "") -> bool:
-        if self.ambiguous or not self.required.issubset(ids):
+    assertion_line: int | None = None
+    unrelated: frozenset[int] = frozenset()
+
+    def incomplete(
+        self,
+        ids: list[int],
+        fact: str | None,
+        prompt: str = "",
+        *,
+        raw_claim: str | None = None,
+    ) -> bool:
+        if (
+            self.ambiguous
+            or not self.required.issubset(ids)
+            or (self.assertion_line is not None and self.assertion_line not in ids)
+            or self.unrelated.intersection(ids)
+        ):
             return True
         if self.names and not fact:
             return True
@@ -134,16 +149,24 @@ class EvidencePath:
             return True
         # The anchor may identify the team while a different sentence records
         # its result. An alias match alone cannot rescue the opposite result.
-        if _polarity_conflict(self.assertion, fact, self.names, _words(prompt)):
+        source = _words(self.assertion)
+        if _polarity_conflict(source, fact, self.names, _words(prompt)):
             return True
-        quantity = compare_quantities(self.assertion, fact)
+        # Only the raw slices preserve fractions, percentages and signs.
+        claim = fact if raw_claim is None else raw_claim
+        quantity = compare_quantities(self.assertion, claim)
         if quantity == "conflict":
             return True
         # Optional converters may be unavailable. A changed count in a
         # linked action cannot then inherit support from a name definition.
-        if quantity == "unknown" and _linked_count_conflict(self.assertion, fact, prompt):
-            return True
-        expected, actual = set(_content(self.assertion)), set(_content(fact))
+        if quantity == "unknown":
+            if _linked_count_conflict(source, fact, prompt):
+                return True
+            if re.findall(r"[%/¼½¾−]|-(?=\d)", self.assertion) != re.findall(
+                r"[%/¼½¾−]|-(?=\d)", claim
+            ):
+                return True
+        expected, actual = set(_content(source)), set(_content(fact))
         return any(
             len(group) == 2
             and expected & group
@@ -202,13 +225,28 @@ def _titles(material: str, lines: list[TextRange]) -> dict[str, dict[str, int]]:
     return titles
 
 
+def _antecedents(texts: dict[int, str], line: int) -> set[int]:
+    """A new grammatical subject ends the chain of mandatory pronoun links."""
+    marker = _ANTECEDENT.match(texts[line])
+    result = set()
+    while line > 1 and marker:
+        line -= 1
+        result.add(line)
+        previous = _ANTECEDENT.match(texts[line])
+        if not previous or previous[0] != marker[0]:
+            break
+        marker = previous
+    return result
+
+
 def link_passage(
     request: AssistanceRequest, baseline: JointEvidence, lines: list[TextRange]
 ) -> Links:
-    texts = [_words(request.reading_material[s.start : s.end]) for s in lines]
+    passage = Passage(request, lines)
+    texts = passage.words
     definitions = {}
     dates = {}
-    for n, text in enumerate(texts, 1):
+    for n, text in texts.items():
         alias = _ALIAS.fullmatch(text)
         if alias:
             definitions[n] = alias.groups()
@@ -225,9 +263,8 @@ def link_passage(
     asks_for_names = _NAMING_QUESTION.search(question) is not None
     labels: dict[str, str] = {}
     paths = []
-    for point, old, subject in zip(
-        request.rule.scoring_points, baseline.points, subjects, strict=True
-    ):
+    points = zip(request.rule.scoring_points, baseline.points, subjects, strict=True)
+    for index, (point, old, subject) in enumerate(points):
         anchor = old.context.anchor
         if not anchor:
             raise ValueError("Unverified semantic reference")
@@ -244,18 +281,29 @@ def link_passage(
         required = {line}
         ambiguous = False
         names = ()
-        assertion = ""
-        if line > 1 and _ANTECEDENT.search(texts[line - 1]):
-            required.add(line - 1)
+        assertion_line = None
         if line in dates and len(dates[line][1]) > 1:
             date, evidence = dates[line]
             required.update(evidence)
             ambiguous = subject in _DAYS and date != subject
-        anchor_text = texts[line - 1]
+        anchor_text = texts[line]
         for title, people in titles.items():
             if _contains(anchor_text, title):
+                # The question may supply the name and the action the role.
+                # A name in a different point is not this point's identity.
+                for person, evidence in people.items():
+                    if _contains(anchor_text, person) or not (
+                        _label(subject) == person or (not subject and _contains(question, person))
+                    ):
+                        continue
+                    if len(people) != 1:
+                        ambiguous = True
+                    else:
+                        required.add(evidence)
                 continue
-            if not (_label(subject) == title or _contains(question, "the " + title)):
+            if not (
+                _label(subject) == title or (not subject and _contains(question, "the " + title))
+            ):
                 continue
             for person, evidence in people.items():
                 if not _contains(anchor_text, person) or _contains(question, person):
@@ -274,27 +322,42 @@ def link_passage(
             elif line == n:
                 actions = [
                     j
-                    for j, text in enumerate(texts, 1)
+                    for j, text in texts.items()
                     if j not in definitions
-                    and _contains(text, alias)
+                    and (
+                        any(_contains(text, name) for name in pair)
+                        or (j == n + 1 and _ANTECEDENT.match(text))
+                    )
                     and (subject not in _DAYS or dates.get(j, (None,))[0] == subject)
                 ]
+                if not actions and expected == alias and subject and _label(subject) not in pair:
+                    # The requested answer is the alias itself. Its defining
+                    # description may link to the owner through a unique noun
+                    # bridge even when the action never names the alias.
+                    bridge = passage.bridge_lines(index, {line})
+                    actions = [j for j in bridge if _contains(texts[j], subject)]
+                    if len(actions) == 1:
+                        required.update(bridge)
                 if len(actions) == 1:
                     action = actions[0]
-                    assertion = texts[action - 1]
+                    assertion_line = action
                     required.update(dates[action][1] if action in dates else {action})
-                elif actions or subject in _DAYS or _label(subject) in pair:
+                else:
                     ambiguous = True
                 names = pair
-            elif _contains(texts[line - 1], alias) and (
-                _label(subject) in pair
-                or expected in pair
-                or _contains(_words(request.prompt), canonical)
+            elif any(
+                _contains(anchor_text, action_name)
+                and (
+                    _label(subject) in pair
+                    or expected in pair
+                    or (not subject and _contains(question, question_name))
+                )
+                for action_name, question_name in (pair, pair[::-1])
             ):
                 if names and names != pair:
                     ambiguous = True
                 required.add(n)
-                assertion = texts[line - 1]
+                assertion_line = line
                 names = pair
             else:
                 continue
@@ -306,7 +369,22 @@ def link_passage(
                     ambiguous = True
                 else:
                     labels[other] = subject
-        paths.append(EvidencePath(line, frozenset(required), names, assertion, ambiguous))
+        # Resolve the assertion's antecedent before looking for a missing
+        # entity. A pronoun inside a bridge may describe an unrelated actor.
+        # Never truncate dependencies to the wire limit.
+        required.update(_antecedents(texts, assertion_line or line))
+        required.update(passage.bridge_lines(index, required))
+        paths.append(
+            EvidencePath(
+                anchor=line,
+                required=frozenset(required),
+                names=names,
+                assertion=passage.raw[assertion_line] if assertion_line else "",
+                ambiguous=ambiguous,
+                assertion_line=assertion_line,
+                unrelated=passage.unrelated(index, required),
+            )
+        )
     if len(paths) == 2 and labels and set(paths[0].names) & set(paths[1].names):
         # Co-referential subjects cannot be uniquely assigned.
         labels.clear()
@@ -320,76 +398,16 @@ def link_passage(
     return Links(tuple(paths), labels, relative)
 
 
-# Retrieval is independent of the student answer and its score. Question
-# terms absent from the anchor identify facts that another line may supply.
-_LINK_BACK = re.compile(
-    r"\b(?:this|that|these|those|it|its|their|them|they|he|she|his|her|there|then|"
-    r"for that reason|as a result|in turn|so did|did so|the same|following|later|earlier)\b"
-)
-_BACKGROUND = frozenset(
-    "who what where when which why how did does were was give state answer each both and or for with from about into have had than their this that they some other".split()
-)
-
-
 def citation_options(
     request: AssistanceRequest, links: Links, spans: list[TextRange]
 ) -> list[list[str]]:
     """Rank short citation paths without inserting any quotation into the verdict."""
     if not 3 <= len(spans) <= 8:
         return [[] for _ in links.paths]
-    texts = [_words(request.reading_material[s.start : s.end]) for s in spans]
-
-    def keys(t: str) -> set[str]:
-        return {w for w in _terms(t) if len(w) > 2} - _BACKGROUND
-
-    terms = list(map(keys, texts))
-    frequency = Counter(w for words in terms for w in words)
-    question = keys(_words(request.prompt))
-    subjects = [keys(_words(p.subject)) for p in request.rule.scoring_points]
+    passage = Passage(request, spans)
     ordered = []
     for i, path in enumerate(links.paths):
         required = path.required if len(path.required) <= 3 else frozenset({path.anchor})
-        other = set().union(*(words for n, words in enumerate(subjects) if n != i)) - subjects[i]
-        missing = (question | subjects[i]) - set().union(*(terms[n - 1] for n in required)) - other
-        candidates = {}
-        for n, words in enumerate(terms, 1):
-            if n in required:
-                continue
-            # A later clause may supply the *effect* of a quoted cause or
-            # establish an identity. Both directions matter.
-            shared = missing & words
-            value = sum(1 / frequency[w] for w in sorted(shared))
-            if shared & subjects[i]:
-                value += 1.5
-            if words & other and not words & subjects[i]:
-                value -= 1
-            if any(n == ref + 1 for ref in required) and _LINK_BACK.search(texts[n - 1]):
-                value += 1.1
-            if any(n + 1 == ref and _LINK_BACK.search(texts[ref - 1]) for ref in required):
-                value += 1.1
-            if any(a.anchor == n and j != i for j, a in enumerate(links.paths)):
-                value -= 1.5
-            candidates[n] = value - 0.95
-        # Explicit dependencies are hard requirements. Topical guesses must
-        # not consume the last slot and make a better path impossible.
-        choices = {}
-        needs_context = len(required) == 1 and any(v > 0 for v in candidates.values())
-        for size in range(int(needs_context), 4 - len(required)):
-            for extra in combinations(candidates, size):
-                ids = sorted(required.union(extra))
-                # Prefer a coherent chain to unrelated neighbours. Reward
-                # new question coverage once, rather than repeated words.
-                score = sum(candidates[n] for n in extra)
-                if len(extra) == 2:
-                    a, b = extra
-                    repeated = terms[a - 1] & terms[b - 1] & missing
-                    score -= sum(1 / frequency[w] for w in sorted(repeated))
-                    if b == a + 1 and _LINK_BACK.search(texts[b - 1]):
-                        score += 0.85
-                    bridge = (terms[a - 1] & terms[b - 1]) - question
-                    if bridge:
-                        score += min(1.0, sum(1 / frequency[w] for w in sorted(bridge)))
-                    score -= 0.4
-                choices["+".join(map(str, ids))] = score
-        ordered.append(sorted(choices, key=choices.get, reverse=True))
+        others = {other.anchor for j, other in enumerate(links.paths) if j != i}
+        ordered.append(passage.options(i, required, others))
     return ordered

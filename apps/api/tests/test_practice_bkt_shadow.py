@@ -72,13 +72,18 @@ def test_real_engine_predicts_correctness_and_scores_only_paired_v3_examples():
     assert predict((True, False)) < predict((False, True))
     rows = _example()
     report = _evaluate(rows)
-    assert report["version"] == "practice-bkt-shadow-v2"
+    assert report["version"] == "practice-bkt-shadow-v3"
     assert report["engine"] == "pyBKT==1.5.0"
     assert report["next_fresh"]["count"] == 5
     assert report["next_fresh"]["paired_count"] == 3
     assert report["after_miss"]["count"] == report["after_miss"]["full_count"] == 2
     assert report["retest_14d"]["paired_count"] == report["retest_14d"]["count"] == 2
     assert report["retest_14d"]["full_count"] == 1
+    delayed = report["retest_14d"]
+    expected = (predict((False, True, True)) + predict((False, True, True, False, True)) - 1) / 2
+    assert delayed["mean_error"]["bkt"] == pytest.approx(expected)
+    assert delayed["paired_mean_error"]["bkt"] == pytest.approx(expected)
+    assert delayed["paired_mean_error"]["frequency"] == pytest.approx((3 / 5 + 4 / 7 - 1) / 2)
     assert report == _evaluate([*reversed(rows), *rows])
     assert not any(str(value) in json.dumps(report) for value in SCOPE.values())
 
@@ -159,6 +164,23 @@ def test_retest_is_classified_at_opening_and_not_selected_by_later_result(prefix
     report = _evaluate([source, new, early, on_time, same_paper])
     assert report["retest_14d"]["count"] == 2 and report["retest_14d"]["full_count"] == 1
     assert prefixes == [(False,), (False, True), (False, True), (False, True)]
+
+
+def test_calibration_respects_pairing_and_nulls_and_keeps_the_sign(prefixes):
+    # Only the last prediction has three earlier observations and a v3 estimate.
+    rows = [_work(START + i * DAY, ratio) for i, ratio in enumerate((1.0, 1.0, 1.0, 0.0))]
+    report = _evaluate(rows)
+    summary = report["next_fresh"]
+    assert summary["count"] == 3 and summary["paired_count"] == 1
+    assert summary["mean_error"]["bkt"] == pytest.approx(0.25 - 2 / 3)
+    assert summary["paired_mean_error"]["bkt"] == 0.25
+    assert summary["paired_mean_error"]["frequency"] == 4 / 5
+    assert summary["paired_frequency_brier"] == (4 / 5) ** 2
+    assert summary["paired_mean_error"]["v3"] ** 2 == summary["paired_v3_brier"]
+    empty = report["retest_14d"]
+    assert all(value is None for value in empty["mean_error"].values())
+    assert all(value is None for value in empty["paired_mean_error"].values())
+    assert empty["paired_frequency_brier"] is None
 
 
 def test_scopes_and_freshness_and_cutoff_are_respected(prefixes):

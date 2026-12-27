@@ -4,7 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import StudentPractice from '../app/components/student/StudentPractice.vue'
-import type { KnowledgeMastery, PracticeFollowUp, PracticeItem } from '../app/lib/student-api'
+import type { KnowledgeMastery, PracticeFollowUp, PracticeItem, PracticeNextStep } from '../app/lib/student-api'
 
 const item: PracticeItem = {
   assignment_id: 'source', item_id: 'q1', assignment_title: '加法', position: 2,
@@ -32,6 +32,10 @@ const retest = {
   full_score: false, interval_days: 16
 }
 
+function step(action: PracticeNextStep['action'], reason: PracticeNextStep['reason'], focus: PracticeNextStep['focus']): PracticeNextStep {
+  return { version: 'practice-next-step-v1', action, reason, focus }
+}
+
 async function practice(items: PracticeItem[], mastery: KnowledgeMastery[] = []) {
   const request = vi.fn().mockResolvedValueOnce({ items, mastery })
   vi.stubGlobal('$fetch', request)
@@ -49,6 +53,60 @@ async function practice(items: PracticeItem[], mastery: KnowledgeMastery[] = [])
 
 describe('student practice', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  it('replaces the next action after submission and publication without retaining an old target', async () => {
+    const ready = {
+      ...followUp, new_question: newQuestion, retest_in_days: 0,
+      target: { assignment_id: 'next/2', item_id: 'z?', position: 4, assignment_title: '周练' },
+      next_step: step('take_retest', 'retest_due', 'new_question')
+    }
+    const { wrapper, request } = await practice([], [{ ...record, follow_up: ready }])
+    const history = () => wrapper.get('.follow-up')
+    expect(history().text()).toContain('首次满分公布已满 14 天')
+    expect(history().get('.button').attributes('href')).toBe('/student/assignments/next%2F2?item=z%3F')
+    const refresh = async (follow_up: PracticeFollowUp) => {
+      request.mockResolvedValueOnce({ items: [], mastery: [{ ...record, follow_up }] })
+      await wrapper.get('button[aria-label="刷新学习进度"]').trigger('click')
+      await flushPromises()
+    }
+    await refresh({ ...ready, target: null, next_step: step('await_result', 'submitted', 'new_question') })
+    expect(history().text()).toContain('复测待公布')
+    expect(history().text()).not.toMatch(/已可复测|待做|去做|已完成/)
+    expect(history().find('.button').exists()).toBe(false)
+    const published = { ...followUp, new_question: newQuestion, retest: { ...retest, full_score: true, correction: 'miss' as const } }
+    await refresh({ ...published, next_step: step('review_feedback', 'correction_miss', 'retest') })
+    expect(history().text()).toContain('复测题最近一次订正仍未满分')
+    expect(history().text()).not.toMatch(/已完成|已掌握|复测待公布/)
+    expect(history().get('.button').attributes('href')).toBe('/student/assignments/later?item=later-1')
+    await refresh({ ...published, next_step: { ...ready.next_step, version: 'unknown' } })
+    expect(history().text()).toContain('最新订正未满分')
+    expect(history().text()).not.toMatch(/下一步|已完成|已掌握/)
+    expect(request).toHaveBeenCalledTimes(4)
+    wrapper.unmount()
+  })
+
+  it('distinguishes review from retesting and preserves the authorized next question after a correction', async () => {
+    const { wrapper } = await practice([], [
+      { ...record, follow_up: { ...followUp, new_question: newQuestion, retest_in_days: 6, next_step: step('review', 'review_due', 'source') } },
+      { ...record, follow_up: {
+        ...followUp, new_question: { ...newQuestion, full_score: false, correction: 'full' },
+        target: retest, next_step: step('try_new', 'correction_full', 'new_question')
+      } },
+      { ...record, review_due: false, follow_up: {
+        ...followUp, new_question: newQuestion, retest: { ...retest, full_score: true },
+        next_step: step('reflect', 'retest_full', 'retest')
+      } }
+    ])
+    const [due, corrected, passed] = wrapper.findAll('.follow-up')
+    expect(due.text()).toContain('6 天后可复测')
+    expect(due.text()).toContain('知识点已到复习时间')
+    expect(due.get('.button').attributes('href')).toBe('/student/assignments/source?item=q1')
+    expect(corrected.text()).toContain('订正已满分，还需要用不同的新题检验')
+    expect(corrected.get('.button').attributes('href')).toBe('/student/assignments/later?item=later-1')
+    expect(passed.text()).toContain('这次间隔复测首次作答满分')
+    expect(passed.text()).not.toMatch(/已掌握|已完成|去做新题/)
+    wrapper.unmount()
+  })
 
   it('shows published follow-up without exposing a limited estimate and links exact items', async () => {
     const { wrapper, request } = await practice([], [{
