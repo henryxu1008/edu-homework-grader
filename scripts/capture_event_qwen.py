@@ -96,13 +96,13 @@ def decode(response):
     return doc
 
 
-async def one(client, text):
+async def one(client, text, build=payload, parse=decode):
     start = time.perf_counter()
     result = dict(text=text, events=[], links=[], status="unavailable")
     try:
         async with asyncio.timeout(35):
             async with client.stream(
-                "POST", "/v1/chat/completions", json=payload(text)
+                "POST", "/v1/chat/completions", json=build(text)
             ) as reply:
                 reply.raise_for_status()
                 raw = bytearray()
@@ -112,7 +112,7 @@ async def one(client, text):
                     raw.extend(block)
         response = json.loads(raw)
         result["raw"] = response
-        result.update(decode(response), status="ok")
+        result.update(parse(response), status="ok")
     except (TimeoutError, httpx.TimeoutException):
         result["status"] = "timeout"
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
@@ -121,11 +121,20 @@ async def one(client, text):
     return result
 
 
-async def capture(inputs: Path, target: Path, port: int, weights: Path):
+async def capture(
+    inputs: Path,
+    target: Path,
+    port: int,
+    weights: Path,
+    *,
+    digest=TEXTS,
+    build=payload,
+    parse=decode,
+):
     if target.exists():
         raise FileExistsError(target)
     data = inputs.read_bytes()
-    if not 1024 <= port <= 65535 or sha256(data).hexdigest() != TEXTS:
+    if not 1024 <= port <= 65535 or sha256(data).hexdigest() != digest:
         raise ValueError("Unexpected input or port")
     import hashlib
 
@@ -148,7 +157,7 @@ async def capture(inputs: Path, target: Path, port: int, weights: Path):
 
         async def worker(slot):
             for i in range(slot, len(texts), 3):
-                row = await one(client, texts[i])
+                row = await one(client, texts[i], build, parse)
                 rows[i] = row
                 with (run / f"{i:03}.json").open("xb") as file:
                     file.write(json.dumps(row, sort_keys=True).encode())
@@ -161,8 +170,8 @@ async def capture(inputs: Path, target: Path, port: int, weights: Path):
         version="b13525",
         model="Qwen3-14B-Q4_K_M",
         revision=MODEL,
-        input_sha256=TEXTS,
-        request_template=payload(""),
+        input_sha256=digest,
+        request_template=build(""),
         concurrency=3,
         rows=rows,
     )
