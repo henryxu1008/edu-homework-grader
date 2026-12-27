@@ -1,0 +1,212 @@
+[
+  {
+    "id": "s01",
+    "kind": "transfer",
+    "text": "Maya sent six invitations to Joel.",
+    "events": [["Maya", "sent", "six", "invitations", "Joel"]],
+    "links": []
+  },
+  {
+    "id": "s02",
+    "kind": "transfer",
+    "text": "Joel sent six invitations to Maya.",
+    "events": [["Joel", "sent", "six", "invitations", "Maya"]],
+    "links": []
+  },
+  {
+    "id": "s03",
+    "kind": "passive",
+    "text": "Six invitations were sent to Joel by Maya.",
+    "events": [["Maya", "sent", "Six", "invitations", "Joel"]],
+    "links": []
+  },
+  {
+    "id": "s04",
+    "kind": "passive",
+    "text": "Six invitations were sent to Maya by Joel.",
+    "events": [["Joel", "sent", "Six", "invitations", "Maya"]],
+    "links": []
+  },
+  {
+    "id": "s05",
+    "kind": "simultaneous",
+    "text": "While Carmen folded 16 napkins, Erik filled 25 glasses.",
+    "events": [["Carmen", "folded", "16", "napkins", ""], ["Erik", "filled", "25", "glasses", ""]],
+    "links": []
+  },
+  {
+    "id": "s06",
+    "kind": "reversed",
+    "text": "Erik filled 25 glasses while Carmen folded 16 napkins.",
+    "events": [["Erik", "filled", "25", "glasses", ""], ["Carmen", "folded", "16", "napkins", ""]],
+    "links": []
+  },
+  {
+    "id": "s07",
+    "kind": "swapped",
+    "text": "While Carmen folded 25 napkins, Erik filled 16 glasses.",
+    "events": [["Carmen", "folded", "25", "napkins", ""], ["Erik", "filled", "16", "glasses", ""]],
+    "links": []
+  },
+  {
+    "id": "s08",
+    "kind": "coordinated",
+    "text": "Luz lent Theo nine crayons and Giles handed Asha four brushes.",
+    "events": [["Luz", "lent", "nine", "crayons", "Theo"], ["Giles", "handed", "four", "brushes", "Asha"]],
+    "links": []
+  },
+  {
+    "id": "s09",
+    "kind": "rate",
+    "text": "The printer produced 38 labels per minute.",
+    "events": [["printer", "produced", "38", "labels", "minute"]],
+    "links": []
+  },
+  {
+    "id": "s10",
+    "kind": "rate",
+    "text": "Each day, Pippa baked three loaves.",
+    "events": [["Pippa", "baked", "three", "loaves", "day"]],
+    "links": []
+  },
+  {
+    "id": "s11",
+    "kind": "comparative",
+    "text": "Alec collected seven more shells than Fern.",
+    "events": [["Alec", "collected", "seven more", "shells", "Fern"]],
+    "links": []
+  },
+  {
+    "id": "s12",
+    "kind": "comparative",
+    "text": "Alec collected seven fewer shells than Fern.",
+    "events": [["Alec", "collected", "seven fewer", "shells", "Fern"]],
+    "links": []
+  },
+  {
+    "id": "s13",
+    "kind": "fraction",
+    "text": "Iris ate one third of the pie.",
+    "events": [["Iris", "ate", "one third", "pie", ""]],
+    "links": []
+  },
+  {
+    "id": "s14",
+    "kind": "pronoun",
+    "text": "Nora opened the greenhouse. She planted thirteen seedlings.",
+    "events": [["She", "planted", "thirteen", "seedlings", ""]],
+    "links": [["She", "Nora"]]
+  },
+  {
+    "id": "s15",
+    "kind": "pronoun",
+    "text": "Malik arrived early. He arranged 32 chairs.",
+    "events": [["He", "arranged", "32", "chairs", ""]],
+    "links": [["He", "Malik"]]
+  },
+  {
+    "id": "s16",
+    "kind": "pronoun",
+    "text": "The climbers reached the summit. They took twelve photographs.",
+    "events": [["They", "took", "twelve", "photographs", ""]],
+    "links": [["They", "climbers"]]
+  },
+  {
+    "id": "s17",
+    "kind": "pronoun",
+    "text": "The reservoir was nearly full. It held 850 liters.",
+    "events": [["It", "held", "850", "liters", ""]],
+    "links": [["It", "reservoir"]]
+  },
+  {
+    "id": "s18",
+    "kind": "pronoun",
+    "text": "Rosa volunteered at the library. After lunch she sorted twenty-five novels.",
+    "events": [["she", "sorted", "twenty-five", "novels", ""]],
+    "links": [["she", "Rosa"]]
+  },
+  {
+    "id": "s19",
+    "kind": "pronoun",
+    "text": "Leon waited outside. He handed five envelopes to Ruth.",
+    "events": [["He", "handed", "five", "envelopes", "Ruth"]],
+    "links": [["He", "Leon"]]
+  },
+  {
+    "id": "s20",
+    "kind": "pronoun",
+    "text": "The generator was tested indoors. It consumed 14 liters per hour.",
+    "events": [["It", "consumed", "14", "liters", "hour"]],
+    "links": [["It", "generator"]]
+  },
+  {
+    "id": "s21",
+    "kind": "pronoun",
+    "text": "Anita trained all winter. She ran two more kilometers than Bill.",
+    "events": [["She", "ran", "two more", "kilometers", "Bill"]],
+    "links": [["She", "Anita"]]
+  },
+  {
+    "id": "s22",
+    "kind": "pronoun",
+    "text": "The musicians rehearsed upstairs. Later, they donated eight tickets to Helena.",
+    "events": [["they", "donated", "eight", "tickets", "Helena"]],
+    "links": [["they", "musicians"]]
+  },
+  {
+    "id": "s23",
+    "kind": "pronoun",
+    "text": "Ewan stayed late. Seven badges were issued to Clara by him.",
+    "events": [["him", "issued", "Seven", "badges", "Clara"]],
+    "links": [["him", "Ewan"]]
+  },
+  {
+    "id": "s24",
+    "kind": "ambiguous",
+    "text": "Rachel met Julia outside. She carried eleven folders.",
+    "events": [["She", "carried", "eleven", "folders", ""]],
+    "links": []
+  },
+  {
+    "id": "s25",
+    "kind": "ambiguous",
+    "text": "Ben and Scott arrived together. He bought five stamps.",
+    "events": [["He", "bought", "five", "stamps", ""]],
+    "links": []
+  },
+  {
+    "id": "s26",
+    "kind": "ambiguous",
+    "text": "A tanker stood beside a truck. It carried 420 liters.",
+    "events": [["It", "carried", "420", "liters", ""]],
+    "links": []
+  },
+  {
+    "id": "s27",
+    "kind": "ambiguous",
+    "text": "The runners spoke to the cyclists. They packed fifteen snacks.",
+    "events": [["They", "packed", "fifteen", "snacks", ""]],
+    "links": []
+  },
+  {
+    "id": "s28",
+    "kind": "negated",
+    "text": "Maya did not send six invitations to Joel.",
+    "events": [],
+    "links": []
+  },
+  {
+    "id": "s29",
+    "kind": "hypothetical",
+    "text": "If the storm stopped, Malik would arrange 32 chairs.",
+    "events": [],
+    "links": []
+  },
+  {
+    "id": "s30",
+    "kind": "question",
+    "text": "Did Nora plant thirteen seedlings?",
+    "events": [],
+    "links": []
+  }
+]
