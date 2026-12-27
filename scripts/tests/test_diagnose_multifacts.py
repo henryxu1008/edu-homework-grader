@@ -1,6 +1,7 @@
 """Deterministic, parser-free regression coverage for both frozen syntax variants."""
 
 from dataclasses import replace
+import json
 from pathlib import Path
 
 import pytest
@@ -40,12 +41,21 @@ def test_frozen_synthetic_extraction(study, tmp_path, model, digest, correct):
     for module in ("scipy.optimize", "pint", "number_parser", "networkx"):
         pytest.importorskip(module)
     root = Path(__file__).resolve().parents[2]
+    receipt = json.loads(
+        (root / "docs/examples/reading-multifacts-v1.json").read_bytes()
+    )
+    assert receipt["schema_version"] == "reading-multifacts-receipt-v1"
+    assert receipt["contrasts_sha256"] == study.FIXTURE_SHA256
+    assert receipt["baseline_manifest_sha256"] == study.BASELINE_MANIFEST_SHA256
     path = root / f"services/grader/tests/fixtures/reading_multifacts_{model}_v1.json"
     normalized = tmp_path / "fixture.json"
     normalized.write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
     syntax = study.load(normalized, study.inputs([]), digest)
     for enhanced, expected in enumerate(correct):
         results, trace = study.synthetic(syntax, bool(enhanced))
+        arm = "enhanced" if enhanced else "basic"
+        pinned = receipt["models"][model]["arms"][arm]
+        assert results == {k: pinned[k] for k in ("annotated", "extracted")}
         assert results["annotated"]["correct"] == 96
         auto = results["extracted"]
         assert auto["correct"] == expected
