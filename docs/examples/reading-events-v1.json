@@ -1,0 +1,1199 @@
+{
+  "archive": {
+    "file": "reading-events-v1.zip",
+    "manifest_sha256": "fb3ddd419802678a81973483b0e016657af406e59ac8150fe04d493204bab8d9",
+    "sha256": "00cde18b486dc4101028908e423a9eff74870253fb29c53bffaa90325a123403",
+    "v8_sha256": "9b35192744d45751854d7627d4820a3f440f00f4422456b18f6a959f5f75c62b"
+  },
+  "base_revision": "a88e997d20cae53917c5600a8e95709a42c54ff9",
+  "capture_revision": "cf8fda09572dc4363aa112f9eb806f5c9e1b8147",
+  "development_revision": "18ef426ff73fe08ac27262c875af73bbddaa1282",
+  "local_study_requests": 344,
+  "production_changes": false,
+  "remote_inference_requests": 0,
+  "replay": {
+    "byte_identical_files": [
+      "results/gliner-history.jsonl",
+      "results/gliner-transfer.jsonl",
+      "results/paired-history.jsonl",
+      "results/qwen-history.jsonl",
+      "results/qwen-transfer.jsonl",
+      "results/report.json",
+      "results/synthetic.json"
+    ],
+    "hash_seeds": [
+      42,
+      97
+    ],
+    "libraries": {
+      "networkx": "3.7",
+      "number-parser": "0.3.2",
+      "pint": "0.26.2",
+      "scipy": "1.18.1"
+    },
+    "python": "3.14.6",
+    "report_sha256": "52e1909255b6e5f051a96f1d9b396588b8465490a92f6037f6e0bf05402e5e21"
+  },
+  "runtime": {
+    "backend": "llama.cpp b13525 Windows x64 Vulkan",
+    "binary_sha256": "9329b384c20ee3f1ca38d7e7fef63ea0da37105cc6bbf2539d62e9001e9b4750",
+    "context": 9216,
+    "kv_type": "q8_0",
+    "quantization": "Q4_K_M",
+    "reasoning": false,
+    "seed": 42,
+    "slots": 3,
+    "temperature": 0
+  },
+  "schema_version": "reading-events-receipt-v1",
+  "study": {
+    "annotated": {
+      "gliner": {
+        "checked_with_agreement": {
+          "ambiguous": 4,
+          "ambiguous_linked": 0,
+          "by_kind": {
+            "ambiguous": {
+              "exact": 0,
+              "expected": 4,
+              "hits": 0,
+              "texts": 4
+            },
+            "comparative": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 2
+            },
+            "coordinated": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 1
+            },
+            "fraction": {
+              "exact": 0,
+              "expected": 1,
+              "hits": 0,
+              "texts": 1
+            },
+            "hypothetical": {
+              "exact": 1,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "negated": {
+              "exact": 1,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "passive": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            },
+            "pronoun": {
+              "exact": 0,
+              "expected": 10,
+              "hits": 0,
+              "texts": 10
+            },
+            "question": {
+              "exact": 1,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "rate": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 2
+            },
+            "reversed": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 1
+            },
+            "simultaneous": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 1
+            },
+            "swapped": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 1
+            },
+            "transfer": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            }
+          },
+          "correct_after_resolution": 0,
+          "exact": 7,
+          "exact_with_links": 7,
+          "hit_events": 4,
+          "hit_links": 7,
+          "nonassertion_outputs": 0,
+          "nonassertions": 3,
+          "predicted_events": 4,
+          "predicted_links": 7,
+          "roles": {
+            "action_expected": 31,
+            "action_hit": 4,
+            "actor_expected": 31,
+            "actor_hit": 4,
+            "amount_expected": 31,
+            "amount_hit": 4,
+            "item_expected": 31,
+            "item_hit": 4,
+            "other_expected": 15,
+            "other_hit": 4
+          },
+          "texts": 30,
+          "true_events": 31,
+          "true_links": 10,
+          "unbound": 0,
+          "unbound_links": 0
+        },
+        "raw": {
+          "ambiguous": 4,
+          "ambiguous_linked": 0,
+          "by_kind": {
+            "ambiguous": {
+              "exact": 0,
+              "expected": 4,
+              "hits": 0,
+              "texts": 4
+            },
+            "comparative": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 2
+            },
+            "coordinated": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "fraction": {
+              "exact": 1,
+              "expected": 1,
+              "hits": 1,
+              "texts": 1
+            },
+            "hypothetical": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "negated": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "passive": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            },
+            "pronoun": {
+              "exact": 0,
+              "expected": 10,
+              "hits": 0,
+              "texts": 10
+            },
+            "question": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "rate": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 2
+            },
+            "reversed": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 1,
+              "texts": 1
+            },
+            "simultaneous": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "swapped": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "transfer": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            }
+          },
+          "correct_after_resolution": 0,
+          "exact": 8,
+          "exact_with_links": 8,
+          "hit_events": 12,
+          "hit_links": 0,
+          "nonassertion_outputs": 3,
+          "nonassertions": 3,
+          "predicted_events": 33,
+          "predicted_links": 0,
+          "roles": {
+            "action_expected": 31,
+            "action_hit": 23,
+            "actor_expected": 31,
+            "actor_hit": 17,
+            "amount_expected": 31,
+            "amount_hit": 24,
+            "item_expected": 31,
+            "item_hit": 26,
+            "other_expected": 15,
+            "other_hit": 11
+          },
+          "texts": 30,
+          "true_events": 31,
+          "true_links": 10,
+          "unbound": 1,
+          "unbound_links": 0
+        },
+        "with_agreement": {
+          "ambiguous": 4,
+          "ambiguous_linked": 0,
+          "by_kind": {
+            "ambiguous": {
+              "exact": 0,
+              "expected": 4,
+              "hits": 0,
+              "texts": 4
+            },
+            "comparative": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 2
+            },
+            "coordinated": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "fraction": {
+              "exact": 1,
+              "expected": 1,
+              "hits": 1,
+              "texts": 1
+            },
+            "hypothetical": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "negated": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "passive": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            },
+            "pronoun": {
+              "exact": 0,
+              "expected": 10,
+              "hits": 0,
+              "texts": 10
+            },
+            "question": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "rate": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 2
+            },
+            "reversed": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 1,
+              "texts": 1
+            },
+            "simultaneous": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "swapped": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "transfer": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            }
+          },
+          "correct_after_resolution": 0,
+          "exact": 8,
+          "exact_with_links": 8,
+          "hit_events": 12,
+          "hit_links": 7,
+          "nonassertion_outputs": 3,
+          "nonassertions": 3,
+          "predicted_events": 33,
+          "predicted_links": 7,
+          "roles": {
+            "action_expected": 31,
+            "action_hit": 23,
+            "actor_expected": 31,
+            "actor_hit": 17,
+            "amount_expected": 31,
+            "amount_hit": 24,
+            "item_expected": 31,
+            "item_hit": 26,
+            "other_expected": 15,
+            "other_hit": 11
+          },
+          "texts": 30,
+          "true_events": 31,
+          "true_links": 10,
+          "unbound": 1,
+          "unbound_links": 0
+        },
+        "with_coref": {
+          "ambiguous": 4,
+          "ambiguous_linked": 1,
+          "by_kind": {
+            "ambiguous": {
+              "exact": 0,
+              "expected": 4,
+              "hits": 0,
+              "texts": 4
+            },
+            "comparative": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 2
+            },
+            "coordinated": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "fraction": {
+              "exact": 1,
+              "expected": 1,
+              "hits": 1,
+              "texts": 1
+            },
+            "hypothetical": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "negated": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "passive": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            },
+            "pronoun": {
+              "exact": 0,
+              "expected": 10,
+              "hits": 0,
+              "texts": 10
+            },
+            "question": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "rate": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 2
+            },
+            "reversed": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 1,
+              "texts": 1
+            },
+            "simultaneous": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "swapped": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "transfer": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            }
+          },
+          "correct_after_resolution": 0,
+          "exact": 8,
+          "exact_with_links": 8,
+          "hit_events": 12,
+          "hit_links": 9,
+          "nonassertion_outputs": 3,
+          "nonassertions": 3,
+          "predicted_events": 33,
+          "predicted_links": 10,
+          "roles": {
+            "action_expected": 31,
+            "action_hit": 23,
+            "actor_expected": 31,
+            "actor_hit": 17,
+            "amount_expected": 31,
+            "amount_hit": 24,
+            "item_expected": 31,
+            "item_hit": 26,
+            "other_expected": 15,
+            "other_hit": 11
+          },
+          "texts": 30,
+          "true_events": 31,
+          "true_links": 10,
+          "unbound": 1,
+          "unbound_links": 0
+        }
+      },
+      "qwen": {
+        "checked_with_agreement": {
+          "ambiguous": 4,
+          "ambiguous_linked": 0,
+          "by_kind": {
+            "ambiguous": {
+              "exact": 3,
+              "expected": 4,
+              "hits": 3,
+              "texts": 4
+            },
+            "comparative": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 2
+            },
+            "coordinated": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 1
+            },
+            "fraction": {
+              "exact": 0,
+              "expected": 1,
+              "hits": 0,
+              "texts": 1
+            },
+            "hypothetical": {
+              "exact": 1,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "negated": {
+              "exact": 1,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "passive": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            },
+            "pronoun": {
+              "exact": 4,
+              "expected": 10,
+              "hits": 4,
+              "texts": 10
+            },
+            "question": {
+              "exact": 1,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "rate": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 2
+            },
+            "reversed": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 1
+            },
+            "simultaneous": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 1
+            },
+            "swapped": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 1
+            },
+            "transfer": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            }
+          },
+          "correct_after_resolution": 2,
+          "exact": 14,
+          "exact_with_links": 12,
+          "hit_events": 11,
+          "hit_links": 7,
+          "nonassertion_outputs": 0,
+          "nonassertions": 3,
+          "predicted_events": 11,
+          "predicted_links": 7,
+          "roles": {
+            "action_expected": 31,
+            "action_hit": 11,
+            "actor_expected": 31,
+            "actor_hit": 11,
+            "amount_expected": 31,
+            "amount_hit": 11,
+            "item_expected": 31,
+            "item_hit": 11,
+            "other_expected": 15,
+            "other_hit": 6
+          },
+          "texts": 30,
+          "true_events": 31,
+          "true_links": 10,
+          "unbound": 0,
+          "unbound_links": 0
+        },
+        "raw": {
+          "ambiguous": 4,
+          "ambiguous_linked": 4,
+          "by_kind": {
+            "ambiguous": {
+              "exact": 2,
+              "expected": 4,
+              "hits": 4,
+              "texts": 4
+            },
+            "comparative": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            },
+            "coordinated": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "fraction": {
+              "exact": 1,
+              "expected": 1,
+              "hits": 1,
+              "texts": 1
+            },
+            "hypothetical": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "negated": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "passive": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            },
+            "pronoun": {
+              "exact": 2,
+              "expected": 10,
+              "hits": 7,
+              "texts": 10
+            },
+            "question": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "rate": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 2
+            },
+            "reversed": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "simultaneous": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "swapped": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "transfer": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            }
+          },
+          "correct_after_resolution": 5,
+          "exact": 15,
+          "exact_with_links": 6,
+          "hit_events": 26,
+          "hit_links": 7,
+          "nonassertion_outputs": 3,
+          "nonassertions": 3,
+          "predicted_events": 42,
+          "predicted_links": 27,
+          "roles": {
+            "action_expected": 31,
+            "action_hit": 30,
+            "actor_expected": 31,
+            "actor_hit": 28,
+            "amount_expected": 31,
+            "amount_hit": 31,
+            "item_expected": 31,
+            "item_hit": 31,
+            "other_expected": 15,
+            "other_hit": 12
+          },
+          "texts": 30,
+          "true_events": 31,
+          "true_links": 10,
+          "unbound": 7,
+          "unbound_links": 11
+        },
+        "with_agreement": {
+          "ambiguous": 4,
+          "ambiguous_linked": 0,
+          "by_kind": {
+            "ambiguous": {
+              "exact": 2,
+              "expected": 4,
+              "hits": 4,
+              "texts": 4
+            },
+            "comparative": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            },
+            "coordinated": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "fraction": {
+              "exact": 1,
+              "expected": 1,
+              "hits": 1,
+              "texts": 1
+            },
+            "hypothetical": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "negated": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "passive": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            },
+            "pronoun": {
+              "exact": 2,
+              "expected": 10,
+              "hits": 7,
+              "texts": 10
+            },
+            "question": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "rate": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 2
+            },
+            "reversed": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "simultaneous": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "swapped": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "transfer": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            }
+          },
+          "correct_after_resolution": 5,
+          "exact": 15,
+          "exact_with_links": 15,
+          "hit_events": 26,
+          "hit_links": 7,
+          "nonassertion_outputs": 3,
+          "nonassertions": 3,
+          "predicted_events": 42,
+          "predicted_links": 7,
+          "roles": {
+            "action_expected": 31,
+            "action_hit": 30,
+            "actor_expected": 31,
+            "actor_hit": 28,
+            "amount_expected": 31,
+            "amount_hit": 31,
+            "item_expected": 31,
+            "item_hit": 31,
+            "other_expected": 15,
+            "other_hit": 12
+          },
+          "texts": 30,
+          "true_events": 31,
+          "true_links": 10,
+          "unbound": 7,
+          "unbound_links": 0
+        },
+        "with_coref": {
+          "ambiguous": 4,
+          "ambiguous_linked": 1,
+          "by_kind": {
+            "ambiguous": {
+              "exact": 2,
+              "expected": 4,
+              "hits": 4,
+              "texts": 4
+            },
+            "comparative": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            },
+            "coordinated": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "fraction": {
+              "exact": 1,
+              "expected": 1,
+              "hits": 1,
+              "texts": 1
+            },
+            "hypothetical": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "negated": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "passive": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            },
+            "pronoun": {
+              "exact": 2,
+              "expected": 10,
+              "hits": 7,
+              "texts": 10
+            },
+            "question": {
+              "exact": 0,
+              "expected": 0,
+              "hits": 0,
+              "texts": 1
+            },
+            "rate": {
+              "exact": 0,
+              "expected": 2,
+              "hits": 0,
+              "texts": 2
+            },
+            "reversed": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "simultaneous": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "swapped": {
+              "exact": 1,
+              "expected": 2,
+              "hits": 2,
+              "texts": 1
+            },
+            "transfer": {
+              "exact": 2,
+              "expected": 2,
+              "hits": 2,
+              "texts": 2
+            }
+          },
+          "correct_after_resolution": 6,
+          "exact": 15,
+          "exact_with_links": 15,
+          "hit_events": 26,
+          "hit_links": 9,
+          "nonassertion_outputs": 3,
+          "nonassertions": 3,
+          "predicted_events": 42,
+          "predicted_links": 10,
+          "roles": {
+            "action_expected": 31,
+            "action_hit": 30,
+            "actor_expected": 31,
+            "actor_hit": 28,
+            "amount_expected": 31,
+            "amount_hit": 31,
+            "item_expected": 31,
+            "item_hit": 31,
+            "other_expected": 15,
+            "other_hit": 12
+          },
+          "texts": 30,
+          "true_events": 31,
+          "true_links": 10,
+          "unbound": 7,
+          "unbound_links": 0
+        }
+      }
+    },
+    "documents": 185,
+    "files": {
+      "gliner-history.jsonl": "64a0b17a4b962d5fbfb1a54651300c68a3cc5dfa8a65aa63524f14e890b0b9bb",
+      "gliner-transfer.jsonl": "474d4486ac45074a4034fa3b5a2c1db11a5b90a7f65dd86dd90a57ecb12f5c48",
+      "paired-history.jsonl": "86d879ad7e241f428e0e176c31e09d75649b7d52c844559bc7efff79b0f1c0dd",
+      "qwen-history.jsonl": "fa6da0c5b03471940a862655d5d4b607b8bee7051eed299e419f4d63473cd284",
+      "qwen-transfer.jsonl": "32ae700298d72cb7887db859ba7f1a2c0564ac7cd64a8c412570c577d0621cb3",
+      "synthetic.json": "b999400d75904e6e8caca87ed511738a7b977a8c1adf316cb58896e2c2367705"
+    },
+    "fixture_sha256": "f738dbb97d95c7a78ef23084f43f0460766a0f147ce80cf413ef91e623ac9754",
+    "historical": {
+      "gliner": {
+        "answers": 107,
+        "original_points": 102,
+        "prior_recovered": 1,
+        "residual_candidate_present": 67,
+        "residual_conflict": 0,
+        "residual_corroborated": 0,
+        "residual_equivalent": 0,
+        "residual_matched": 0,
+        "residual_points": 101,
+        "residual_quoted": 0,
+        "residual_unmatched": 101,
+        "swapped_answers": 36,
+        "swapped_candidate_present": 28,
+        "swapped_conflict": 0,
+        "swapped_corroborated": 0,
+        "swapped_equivalent": 0,
+        "swapped_matched": 0,
+        "swapped_points": 72,
+        "swapped_quoted": 0,
+        "swapped_unmatched": 72
+      },
+      "qwen": {
+        "answers": 107,
+        "original_points": 102,
+        "prior_recovered": 1,
+        "residual_candidate_present": 54,
+        "residual_conflict": 0,
+        "residual_corroborated": 0,
+        "residual_equivalent": 0,
+        "residual_matched": 0,
+        "residual_points": 101,
+        "residual_quoted": 0,
+        "residual_unmatched": 101,
+        "swapped_answers": 36,
+        "swapped_candidate_present": 2,
+        "swapped_conflict": 0,
+        "swapped_corroborated": 0,
+        "swapped_equivalent": 0,
+        "swapped_matched": 0,
+        "swapped_points": 72,
+        "swapped_quoted": 0,
+        "swapped_unmatched": 72
+      }
+    },
+    "input_sha256": "68eec38142756d34b12c755ccd4f6c50a5e348210f3e8eebe5edc0e72f85ec19",
+    "models": {
+      "coref": {
+        "engine": "spacy-coref",
+        "model": "talmago/allennlp-coref-onnx-mMiniLMv2-L12-H384-distilled-from-XLMR-Large",
+        "revision": "5d20fd4ab84224b0659c4ee37943d9caf460751d",
+        "seconds": 183.789911,
+        "states": {
+          "ok": 185
+        },
+        "version": "0.1.1"
+      },
+      "gliner": {
+        "engine": "gliner2",
+        "model": "fastino/gliner2-base-v1",
+        "revision": "f9634218e53580c56edf0de97ca1a7d3f1c2354e",
+        "states": {
+          "ok": 185
+        },
+        "timing_seconds": {
+          "inference": 120.162,
+          "load": 73.782
+        },
+        "version": "2.2.2"
+      },
+      "qwen": {
+        "engine": "llama.cpp",
+        "maximum": 29.7683,
+        "median": 3.4252,
+        "model": "Qwen3-14B-Q4_K_M",
+        "over_seven_seconds": 8,
+        "p95": 6.5693,
+        "revision": "500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0",
+        "states": {
+          "ok": 185
+        },
+        "version": "b13525"
+      }
+    },
+    "paired": {
+      "other": {
+        "anchored_agreement": 2,
+        "anchored_difference": 1,
+        "cited_agreement": 2,
+        "different_role": 4,
+        "different_value": 1,
+        "equal_value": 5,
+        "independent_quantity_agreement": 1,
+        "points": 25,
+        "quantity_with_prior_path": 1,
+        "same": 2,
+        "unequal_base": 1,
+        "unequal_operation": 1,
+        "unequal_unit": 1,
+        "unknown": 18
+      },
+      "residual": {
+        "anchored_agreement": 9,
+        "anchored_difference": 2,
+        "cited_agreement": 6,
+        "different_role": 59,
+        "different_value": 6,
+        "equal_value": 79,
+        "independent_quantity_agreement": 3,
+        "points": 101,
+        "quantity_with_prior_path": 0,
+        "same": 29,
+        "unequal_base": 19,
+        "unequal_operation": 20,
+        "unequal_unit": 21,
+        "unknown": 7
+      },
+      "swapped": {
+        "anchored_agreement": 0,
+        "anchored_difference": 16,
+        "cited_agreement": 0,
+        "different_role": 31,
+        "different_value": 28,
+        "equal_value": 0,
+        "independent_quantity_agreement": 0,
+        "points": 72,
+        "quantity_with_prior_path": 0,
+        "unknown": 13
+      }
+    },
+    "paired_run": {
+      "input_sha256": "9b9d1064a9e6291923f0ca97dbb8580619a127e8eedba9bb6194dfd6066fa2b5",
+      "maximum": 7.4002,
+      "median": 3.0942,
+      "over_seven_seconds": 1,
+      "p95": 4.7306,
+      "requests": 159,
+      "states": {
+        "ok": 159
+      }
+    },
+    "purpose": "unblinded development only",
+    "sources": {
+      "basic": "a36d4b1a7023c280ca9a06609bf053fd59d82b67ddcc7175c62a215df870a717",
+      "coref": "4d4c48ae93e2330035a6c310eb1364350e90fc046adc82cc94afff27727daf63",
+      "gliner": "4ff450e460d692621e36e563a7ca3a79e261fd33543df004b5b78420d539ca15",
+      "pairs": "98b9cb7cdb7eec90e8896431588f062b9005fc8857c31797cf27f200ba619bf4",
+      "qwen": "87771e9347a8e444037c8f69777181a7e4b83875a269f3c804c92f77a950c516",
+      "trf": "900edbd47eed1787681ccdc7b6bc210654d9a41c3035caf3b79294a5e0babdd2"
+    },
+    "transfer": {
+      "gliner": {
+        "accepted_events": 39,
+        "answers": 48,
+        "correct": 65,
+        "correct_conflict": 10,
+        "correct_insufficient": 29,
+        "correct_supported": 26,
+        "exact": 28,
+        "exact_by_kind": {
+          "ambiguous": 8,
+          "distractor": 5,
+          "partial": 4,
+          "reordered": 2,
+          "standard": 5,
+          "swapped": 4
+        },
+        "expected_conflict": 20,
+        "expected_insufficient": 29,
+        "expected_supported": 47,
+        "false_conflict": 0,
+        "false_support": 0,
+        "points": 96,
+        "raw_events": 88,
+        "rejected_events": 49
+      },
+      "qwen": {
+        "accepted_events": 45,
+        "answers": 48,
+        "correct": 62,
+        "correct_conflict": 9,
+        "correct_insufficient": 29,
+        "correct_supported": 24,
+        "exact": 28,
+        "exact_by_kind": {
+          "ambiguous": 8,
+          "distractor": 5,
+          "partial": 4,
+          "reordered": 2,
+          "standard": 5,
+          "swapped": 4
+        },
+        "expected_conflict": 20,
+        "expected_insufficient": 29,
+        "expected_supported": 47,
+        "false_conflict": 0,
+        "false_support": 0,
+        "points": 96,
+        "raw_events": 88,
+        "rejected_events": 43
+      }
+    },
+    "version": "reading-event-study-v1"
+  }
+}
