@@ -1,0 +1,47 @@
+{
+  "axes": {
+    "deep": [
+      "depth",
+      "deep.a.01",
+      [
+        "shallow"
+      ]
+    ],
+    "high": [
+      "height",
+      "high.a.01",
+      [
+        "low"
+      ]
+    ],
+    "long": [
+      "length",
+      "long.a.01",
+      [
+        "short"
+      ]
+    ],
+    "tall": [
+      "height",
+      "tall.a.01",
+      [
+        "short"
+      ]
+    ],
+    "thick": [
+      "thickness",
+      "thick.a.01",
+      [
+        "thin"
+      ]
+    ],
+    "wide": [
+      "width",
+      "wide.a.01",
+      [
+        "narrow"
+      ]
+    ]
+  },
+  "wordnet": "cbda5ea6eef7f36a97a43d4a75f85e07fccbb4f23657d27b4ccbc93e2646ab59"
+}
