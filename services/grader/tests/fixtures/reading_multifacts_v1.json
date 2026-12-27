@@ -1,0 +1,524 @@
+[
+  {
+    "id": "mf01",
+    "question": "How many parcels did Dora and Hugo each pack?",
+    "passage": [
+      "Dora packed seven parcels.",
+      "Hugo packed eleven parcels.",
+      "A courier collected the parcels after lunch."
+    ],
+    "points": [
+      {"owner":"Dora","item":"parcel","action":"pack","amount":"7 parcels","lines":[1]},
+      {"owner":"Hugo","item":"parcel","action":"pack","amount":"11 parcels","lines":[2]}
+    ],
+    "answers": [
+      {
+        "kind": "standard",
+        "text": "Dora packed seven parcels and Hugo packed eleven parcels.",
+        "states": ["supported","supported"],
+        "facts": [
+          {"owner":"Dora","item":"parcel","action":"pack","amount":"7 parcels"},
+          {"owner":"Hugo","item":"parcel","action":"pack","amount":"11 parcels"}
+        ]
+      },
+      {
+        "kind": "reordered",
+        "text": "Hugo packed 11 parcels and Dora seven.",
+        "states": ["supported","supported"],
+        "facts": [
+          {"owner":"Hugo","item":"parcel","action":"pack","amount":"11 parcels"},
+          {"owner":"Dora","item":"parcel","action":"pack","amount":"7 parcels"}
+        ]
+      },
+      {
+        "kind": "swapped",
+        "text": "Dora packed eleven parcels and Hugo packed seven parcels.",
+        "states": ["conflict","conflict"],
+        "facts": [
+          {"owner":"Dora","item":"parcel","action":"pack","amount":"11 parcels"},
+          {"owner":"Hugo","item":"parcel","action":"pack","amount":"7 parcels"}
+        ]
+      },
+      {
+        "kind": "partial",
+        "text": "Hugo packed 11 parcels.",
+        "states": ["insufficient","supported"],
+        "facts": [
+          {"owner":"Hugo","item":"parcel","action":"pack","amount":"11 parcels"}
+        ]
+      },
+      {
+        "kind": "ambiguous",
+        "text": "One worker packed seven parcels and the other packed eleven. I don't know which was which.",
+        "states": ["insufficient","insufficient"],
+        "facts": []
+      },
+      {
+        "kind": "distractor",
+        "text": "Dora packed seven parcels and Hugo weighed eleven parcels.",
+        "states": ["supported","insufficient"],
+        "facts": [
+          {"owner":"Dora","item":"parcel","action":"pack","amount":"7 parcels"},
+          {"owner":"Hugo","item":"parcel","action":"weigh","amount":"11 parcels"}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "mf02",
+    "question": "How many cranes and how many stars did Cora fold?",
+    "passage": [
+      "Cora folded four cranes from blue paper.",
+      "She also folded nine stars from silver paper.",
+      "The display included a paper boat."
+    ],
+    "points": [
+      {"owner":"Cora","item":"crane","action":"fold","amount":"4 cranes","lines":[1]},
+      {"owner":"Cora","item":"star","action":"fold","amount":"9 stars","lines":[1,2]}
+    ],
+    "answers": [
+      {
+        "kind": "standard",
+        "text": "Cora folded four cranes and nine stars.",
+        "states": ["supported","supported"],
+        "facts": [
+          {"owner":"Cora","item":"crane","action":"fold","amount":"4 cranes"},
+          {"owner":"Cora","item":"star","action":"fold","amount":"9 stars"}
+        ]
+      },
+      {
+        "kind": "reordered",
+        "text": "Cora folded 9 stars and 4 cranes.",
+        "states": ["supported","supported"],
+        "facts": [
+          {"owner":"Cora","item":"star","action":"fold","amount":"9 stars"},
+          {"owner":"Cora","item":"crane","action":"fold","amount":"4 cranes"}
+        ]
+      },
+      {
+        "kind": "swapped",
+        "text": "Cora folded nine cranes and four stars.",
+        "states": ["conflict","conflict"],
+        "facts": [
+          {"owner":"Cora","item":"crane","action":"fold","amount":"9 cranes"},
+          {"owner":"Cora","item":"star","action":"fold","amount":"4 stars"}
+        ]
+      },
+      {
+        "kind": "partial",
+        "text": "Cora folded four cranes.",
+        "states": ["supported","insufficient"],
+        "facts": [
+          {"owner":"Cora","item":"crane","action":"fold","amount":"4 cranes"}
+        ]
+      },
+      {
+        "kind": "ambiguous",
+        "text": "Cora folded nine of one shape and four of the other, but the shapes were not identified.",
+        "states": ["insufficient","insufficient"],
+        "facts": []
+      },
+      {
+        "kind": "distractor",
+        "text": "Cora folded four boats and nine stars.",
+        "states": ["insufficient","supported"],
+        "facts": [
+          {"owner":"Cora","item":"boat","action":"fold","amount":"4 boats"},
+          {"owner":"Cora","item":"star","action":"fold","amount":"9 stars"}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "mf03",
+    "question": "At what rate did the north filter and the south filter clean brine?",
+    "passage": [
+      "The north filter cleaned eight liters of brine per minute.",
+      "The south filter cleaned five liters of brine per minute.",
+      "Both filters ran at a steady rate."
+    ],
+    "points": [
+      {"owner":"north filter","item":"brine","action":"clean","amount":"8 liters per minute","lines":[1]},
+      {"owner":"south filter","item":"brine","action":"clean","amount":"5 liters per minute","lines":[2]}
+    ],
+    "answers": [
+      {
+        "kind": "standard",
+        "text": "Every minute the north filter cleaned eight liters of brine and the south filter five.",
+        "states": ["supported","supported"],
+        "facts": [
+          {"owner":"north filter","item":"brine","action":"clean","amount":"8 liters per minute"},
+          {"owner":"south filter","item":"brine","action":"clean","amount":"5 liters per minute"}
+        ]
+      },
+      {
+        "kind": "reordered",
+        "text": "The south filter cleaned 5 liters of brine per minute. The north filter cleaned 8 liters of brine per minute.",
+        "states": ["supported","supported"],
+        "facts": [
+          {"owner":"south filter","item":"brine","action":"clean","amount":"5 liters per minute"},
+          {"owner":"north filter","item":"brine","action":"clean","amount":"8 liters per minute"}
+        ]
+      },
+      {
+        "kind": "swapped",
+        "text": "Every minute the north filter cleaned five liters of brine and the south filter eight.",
+        "states": ["conflict","conflict"],
+        "facts": [
+          {"owner":"north filter","item":"brine","action":"clean","amount":"5 liters per minute"},
+          {"owner":"south filter","item":"brine","action":"clean","amount":"8 liters per minute"}
+        ]
+      },
+      {
+        "kind": "partial",
+        "text": "The south filter cleaned 5 liters of brine per minute.",
+        "states": ["insufficient","supported"],
+        "facts": [
+          {"owner":"south filter","item":"brine","action":"clean","amount":"5 liters per minute"}
+        ]
+      },
+      {
+        "kind": "ambiguous",
+        "text": "One filter cleaned 8 liters of brine per minute and the other cleaned 5, but I can't tell them apart.",
+        "states": ["insufficient","insufficient"],
+        "facts": []
+      },
+      {
+        "kind": "distractor",
+        "text": "Every hour the north filter cleaned eight liters of brine and the south filter five.",
+        "states": ["conflict","conflict"],
+        "facts": [
+          {"owner":"north filter","item":"brine","action":"clean","amount":"8 liters per hour"},
+          {"owner":"south filter","item":"brine","action":"clean","amount":"5 liters per hour"}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "mf04",
+    "question": "How many murals did Nina photograph, and how many did Omar photograph?",
+    "passage": [
+      "Three murals were photographed by Nina.",
+      "Six murals were photographed by Omar.",
+      "Both photographers worked in the old town."
+    ],
+    "points": [
+      {"owner":"Nina","item":"mural","action":"photograph","amount":"3 murals","lines":[1]},
+      {"owner":"Omar","item":"mural","action":"photograph","amount":"6 murals","lines":[2]}
+    ],
+    "answers": [
+      {
+        "kind": "standard",
+        "text": "Three murals were photographed by Nina and six by Omar.",
+        "states": ["supported","supported"],
+        "facts": [
+          {"owner":"Nina","item":"mural","action":"photograph","amount":"3 murals"},
+          {"owner":"Omar","item":"mural","action":"photograph","amount":"6 murals"}
+        ]
+      },
+      {
+        "kind": "reordered",
+        "text": "Omar photographed 6 murals. Nina photographed 3 murals.",
+        "states": ["supported","supported"],
+        "facts": [
+          {"owner":"Omar","item":"mural","action":"photograph","amount":"6 murals"},
+          {"owner":"Nina","item":"mural","action":"photograph","amount":"3 murals"}
+        ]
+      },
+      {
+        "kind": "swapped",
+        "text": "Six murals were photographed by Nina and three by Omar.",
+        "states": ["conflict","conflict"],
+        "facts": [
+          {"owner":"Nina","item":"mural","action":"photograph","amount":"6 murals"},
+          {"owner":"Omar","item":"mural","action":"photograph","amount":"3 murals"}
+        ]
+      },
+      {
+        "kind": "partial",
+        "text": "Three murals were photographed by Nina.",
+        "states": ["supported","insufficient"],
+        "facts": [
+          {"owner":"Nina","item":"mural","action":"photograph","amount":"3 murals"}
+        ]
+      },
+      {
+        "kind": "ambiguous",
+        "text": "Three murals were photographed by one person and six by the other. Their names are missing.",
+        "states": ["insufficient","insufficient"],
+        "facts": []
+      },
+      {
+        "kind": "distractor",
+        "text": "Three murals were photographed by Nina and six were painted by Omar.",
+        "states": ["supported","insufficient"],
+        "facts": [
+          {"owner":"Nina","item":"mural","action":"photograph","amount":"3 murals"},
+          {"owner":"Omar","item":"mural","action":"paint","amount":"6 murals"}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "mf05",
+    "question": "How many buttons did Jules buy and how many did Jules sell?",
+    "passage": [
+      "Jules bought fifteen buttons.",
+      "Jules later sold eight buttons.",
+      "The transaction was recorded in a notebook."
+    ],
+    "points": [
+      {"owner":"Jules","item":"button","action":"buy","amount":"15 buttons","lines":[1]},
+      {"owner":"Jules","item":"button","action":"sell","amount":"8 buttons","lines":[2]}
+    ],
+    "answers": [
+      {
+        "kind": "standard",
+        "text": "Jules bought 15 buttons and sold 8 buttons.",
+        "states": ["supported","supported"],
+        "facts": [
+          {"owner":"Jules","item":"button","action":"buy","amount":"15 buttons"},
+          {"owner":"Jules","item":"button","action":"sell","amount":"8 buttons"}
+        ]
+      },
+      {
+        "kind": "reordered",
+        "text": "Jules sold eight buttons after buying fifteen.",
+        "states": ["supported","supported"],
+        "facts": [
+          {"owner":"Jules","item":"button","action":"sell","amount":"8 buttons"},
+          {"owner":"Jules","item":"button","action":"buy","amount":"15 buttons"}
+        ]
+      },
+      {
+        "kind": "swapped",
+        "text": "Jules bought 8 buttons and sold 15 buttons.",
+        "states": ["conflict","conflict"],
+        "facts": [
+          {"owner":"Jules","item":"button","action":"buy","amount":"8 buttons"},
+          {"owner":"Jules","item":"button","action":"sell","amount":"15 buttons"}
+        ]
+      },
+      {
+        "kind": "partial",
+        "text": "Jules sold eight buttons.",
+        "states": ["insufficient","supported"],
+        "facts": [
+          {"owner":"Jules","item":"button","action":"sell","amount":"8 buttons"}
+        ]
+      },
+      {
+        "kind": "ambiguous",
+        "text": "The figures for Jules were 8 and 15 buttons in no particular order.",
+        "states": ["insufficient","insufficient"],
+        "facts": []
+      },
+      {
+        "kind": "distractor",
+        "text": "Jules counted 15 buttons and sold 8 buttons.",
+        "states": ["insufficient","supported"],
+        "facts": [
+          {"owner":"Jules","item":"button","action":"count","amount":"15 buttons"},
+          {"owner":"Jules","item":"button","action":"sell","amount":"8 buttons"}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "mf06",
+    "question": "How many tags did Iris scan at dawn and at dusk?",
+    "passage": [
+      "At dawn Iris scanned thirteen tags.",
+      "At dusk Iris scanned seventeen tags.",
+      "The scanner was charged at noon."
+    ],
+    "points": [
+      {"owner":"Iris","item":"tag","action":"scan at dawn","amount":"13 tags","lines":[1]},
+      {"owner":"Iris","item":"tag","action":"scan at dusk","amount":"17 tags","lines":[2]}
+    ],
+    "answers": [
+      {
+        "kind": "standard",
+        "text": "Iris scanned thirteen tags at dawn and seventeen at dusk.",
+        "states": ["supported","supported"],
+        "facts": [
+          {"owner":"Iris","item":"tag","action":"scan at dawn","amount":"13 tags"},
+          {"owner":"Iris","item":"tag","action":"scan at dusk","amount":"17 tags"}
+        ]
+      },
+      {
+        "kind": "reordered",
+        "text": "At dusk Iris scanned 17 tags. At dawn Iris scanned 13 tags.",
+        "states": ["supported","supported"],
+        "facts": [
+          {"owner":"Iris","item":"tag","action":"scan at dusk","amount":"17 tags"},
+          {"owner":"Iris","item":"tag","action":"scan at dawn","amount":"13 tags"}
+        ]
+      },
+      {
+        "kind": "swapped",
+        "text": "Iris scanned seventeen tags at dawn and thirteen at dusk.",
+        "states": ["conflict","conflict"],
+        "facts": [
+          {"owner":"Iris","item":"tag","action":"scan at dawn","amount":"17 tags"},
+          {"owner":"Iris","item":"tag","action":"scan at dusk","amount":"13 tags"}
+        ]
+      },
+      {
+        "kind": "partial",
+        "text": "Iris scanned 13 tags at dawn.",
+        "states": ["supported","insufficient"],
+        "facts": [
+          {"owner":"Iris","item":"tag","action":"scan at dawn","amount":"13 tags"}
+        ]
+      },
+      {
+        "kind": "ambiguous",
+        "text": "Iris scanned 17 tags on one occasion and 13 on another. The times aren't given.",
+        "states": ["insufficient","insufficient"],
+        "facts": []
+      },
+      {
+        "kind": "distractor",
+        "text": "Iris scanned thirteen tags at noon and seventeen at dusk.",
+        "states": ["insufficient","supported"],
+        "facts": [
+          {"owner":"Iris","item":"tag","action":"scan at noon","amount":"13 tags"},
+          {"owner":"Iris","item":"tag","action":"scan at dusk","amount":"17 tags"}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "mf07",
+    "question": "How many saplings did Lara and Ben each plant?",
+    "passage": [
+      "Lara was the only gardener assigned to the orchard.",
+      "Ben was the only gardener assigned to the courtyard.",
+      "The gardener assigned to the courtyard planted ten saplings.",
+      "The gardener assigned to the orchard planted fourteen saplings.",
+      "A shed held six unused spades."
+    ],
+    "points": [
+      {"owner":"Lara","item":"sapling","action":"plant","amount":"14 saplings","lines":[1,4]},
+      {"owner":"Ben","item":"sapling","action":"plant","amount":"10 saplings","lines":[2,3]}
+    ],
+    "answers": [
+      {
+        "kind": "standard",
+        "text": "Lara planted fourteen saplings and Ben planted ten saplings.",
+        "states": ["supported","supported"],
+        "facts": [
+          {"owner":"Lara","item":"sapling","action":"plant","amount":"14 saplings"},
+          {"owner":"Ben","item":"sapling","action":"plant","amount":"10 saplings"}
+        ]
+      },
+      {
+        "kind": "reordered",
+        "text": "The courtyard gardener planted ten saplings and the orchard gardener fourteen.",
+        "states": ["supported","supported"],
+        "facts": [
+          {"owner":"Ben","item":"sapling","action":"plant","amount":"10 saplings"},
+          {"owner":"Lara","item":"sapling","action":"plant","amount":"14 saplings"}
+        ]
+      },
+      {
+        "kind": "swapped",
+        "text": "Lara planted ten saplings and Ben planted fourteen saplings.",
+        "states": ["conflict","conflict"],
+        "facts": [
+          {"owner":"Lara","item":"sapling","action":"plant","amount":"10 saplings"},
+          {"owner":"Ben","item":"sapling","action":"plant","amount":"14 saplings"}
+        ]
+      },
+      {
+        "kind": "partial",
+        "text": "The courtyard gardener planted 10 saplings.",
+        "states": ["insufficient","supported"],
+        "facts": [
+          {"owner":"Ben","item":"sapling","action":"plant","amount":"10 saplings"}
+        ]
+      },
+      {
+        "kind": "ambiguous",
+        "text": "One gardener planted fourteen saplings, the other ten. I cannot identify either gardener.",
+        "states": ["insufficient","insufficient"],
+        "facts": []
+      },
+      {
+        "kind": "distractor",
+        "text": "Lara planted fourteen saplings and Ben planted six saplings.",
+        "states": ["supported","conflict"],
+        "facts": [
+          {"owner":"Lara","item":"sapling","action":"plant","amount":"14 saplings"},
+          {"owner":"Ben","item":"sapling","action":"plant","amount":"6 saplings"}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "mf08",
+    "question": "What length of ribbon did Ruby cut, and what length did Finn cut?",
+    "passage": [
+      "Ruby cut two meters of ribbon.",
+      "Finn cut seventy-five centimeters of ribbon.",
+      "The rest of the ribbon stayed on the roll."
+    ],
+    "points": [
+      {"owner":"Ruby","item":"ribbon","action":"cut","amount":"2 meters","lines":[1]},
+      {"owner":"Finn","item":"ribbon","action":"cut","amount":"75 centimeters","lines":[2]}
+    ],
+    "answers": [
+      {
+        "kind": "standard",
+        "text": "Ruby cut 200 centimeters of ribbon and Finn cut 75 centimeters of ribbon.",
+        "states": ["supported","supported"],
+        "facts": [
+          {"owner":"Ruby","item":"ribbon","action":"cut","amount":"200 centimeters"},
+          {"owner":"Finn","item":"ribbon","action":"cut","amount":"75 centimeters"}
+        ]
+      },
+      {
+        "kind": "reordered",
+        "text": "Finn cut 0.75 meters of ribbon and Ruby cut 2 meters.",
+        "states": ["supported","supported"],
+        "facts": [
+          {"owner":"Finn","item":"ribbon","action":"cut","amount":"0.75 meters"},
+          {"owner":"Ruby","item":"ribbon","action":"cut","amount":"2 meters"}
+        ]
+      },
+      {
+        "kind": "swapped",
+        "text": "Ruby cut 75 centimeters of ribbon and Finn cut 200 centimeters of ribbon.",
+        "states": ["conflict","conflict"],
+        "facts": [
+          {"owner":"Ruby","item":"ribbon","action":"cut","amount":"75 centimeters"},
+          {"owner":"Finn","item":"ribbon","action":"cut","amount":"200 centimeters"}
+        ]
+      },
+      {
+        "kind": "partial",
+        "text": "Ruby cut 200 centimeters of ribbon.",
+        "states": ["supported","insufficient"],
+        "facts": [
+          {"owner":"Ruby","item":"ribbon","action":"cut","amount":"200 centimeters"}
+        ]
+      },
+      {
+        "kind": "ambiguous",
+        "text": "One person cut 2 meters of ribbon and the other cut 75 centimeters. I don't know who cut which piece.",
+        "states": ["insufficient","insufficient"],
+        "facts": []
+      },
+      {
+        "kind": "distractor",
+        "text": "Ruby cut 200 millimeters of ribbon and Finn cut 75 centimeters of ribbon.",
+        "states": ["conflict","supported"],
+        "facts": [
+          {"owner":"Ruby","item":"ribbon","action":"cut","amount":"200 millimeters"},
+          {"owner":"Finn","item":"ribbon","action":"cut","amount":"75 centimeters"}
+        ]
+      }
+    ]
+  }
+]
