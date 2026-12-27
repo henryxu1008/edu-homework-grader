@@ -1,8 +1,12 @@
 """Synthetic regressions for the offline diagnostic, independent of the v8 files."""
 
 from collections import Counter, defaultdict
+import hashlib
+import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
+import zipfile
 
 import pytest
 
@@ -26,6 +30,7 @@ def audit(monkeypatch):
 def case(audit):
     from edu_grader.contextual_reading import JointEvidence
     from edu_grader.reading_assistance import AssistanceRequest
+    from edu_grader.semantic_review import reconcile
 
     request = AssistanceRequest(
         schema_version="reading-evidence-v2",
@@ -75,7 +80,7 @@ def case(audit):
         key=audit.prediction_key(audit.MODEL, content),
         state="ok",
         findings=findings.model_dump(),
-        evidence=audit.reconcile(request, baseline, findings).model_dump(),
+        evidence=reconcile(request, baseline, findings).model_dump(),
     )
     return entry, request, baseline, content, audit.MODEL, None
 
@@ -87,21 +92,103 @@ def test_bad_digest_rejected_before_unzipping(audit, tmp_path):
         audit.diagnose(invalid)
 
 
-def test_request_or_frozen_verdict_drift_aborts_before_experiment(
+def test_unrecognized_code_never_runs(audit, tmp_path, monkeypatch):
+    source = tmp_path / "code-v8.zip"
+    source.write_bytes(b"wrong code")
+    monkeypatch.setattr(audit.subprocess, "run", lambda *a, **kw: pytest.fail("ran"))
+    with pytest.raises(ValueError, match="Code does not match"):
+        audit.verify_frozen(
+            tmp_path / "input.zip", source, json.loads(audit.RECEIPT.read_bytes())
+        )
+
+
+def test_failed_frozen_replay_stops_before_development_review(
+    audit, tmp_path, monkeypatch
+):
+    archive = tmp_path / "input.zip"
+    archive.write_bytes(b"unopened")
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text(
+        json.dumps(
+            {
+                "versions": {
+                    "v8": {
+                        "archive_sha256": hashlib.sha256(
+                            archive.read_bytes()
+                        ).hexdigest()
+                    }
+                }
+            }
+        )
+    )
+    monkeypatch.setattr(audit, "RECEIPT", receipt)
+
+    def reject(*args):
+        raise ValueError("Frozen verdict changed")
+
+    monkeypatch.setattr(audit, "verify_frozen", reject)
+    with pytest.raises(ValueError, match="Frozen verdict changed"):
+        audit.diagnose(archive, tmp_path / "code.zip")
+
+
+@pytest.mark.parametrize("wrong", [None, "version", "git_sha", "answers"])
+def test_frozen_verifier_uses_pinned_code_and_checks_manifest(
+    audit, tmp_path, monkeypatch, wrong
+):
+    source, archive = tmp_path / "code-v8.zip", tmp_path / "input.zip"
+    with zipfile.ZipFile(source, "w") as bundle:
+        bundle.writestr("code-v8/scripts/archive_reading_review.py", b"")
+    version = dict(
+        source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+        archive_sha256="a" * 64,
+        git_sha="b" * 40,
+    )
+    receipt = dict(answers=7, versions={"v8": version})
+    roots = []
+
+    def run(args, *, cwd, env, check, stdout):
+        assert check is True and (cwd / args[2]).is_file()
+        assert args[3:] == [
+            "verify",
+            str(archive.resolve()),
+            "--sha256",
+            version["archive_sha256"],
+        ]
+        assert all(
+            Path(p).is_relative_to(cwd) for p in env["PYTHONPATH"].split(os.pathsep)
+        )
+        roots.append(cwd)
+        manifest = dict(version="v8", git_sha=version["git_sha"], answers=7)
+        if wrong:
+            manifest[wrong] = "wrong"
+        return SimpleNamespace(stdout=json.dumps(manifest))
+
+    monkeypatch.setattr(audit.subprocess, "run", run)
+    if wrong:
+        with pytest.raises(ValueError, match="metadata"):
+            audit.verify_frozen(archive, source, receipt)
+    else:
+        audit.verify_frozen(archive, source, receipt)
+    assert not roots[0].exists()
+
+
+def test_request_or_malformed_verdict_aborts_before_experiment(
     audit, case, monkeypatch
 ):
     monkeypatch.setattr(audit, "review_roles", lambda *a: pytest.fail("experiment ran"))
     entry = case[0]
     with pytest.raises(ValueError, match="identity"):
         audit.replay(entry | {"key": "changed"}, *case[1:])
-    with pytest.raises(ValueError, match="Frozen evidence"):
+    with pytest.raises(ValueError, match="points"):
         audit.replay(entry | {"evidence": {}}, *case[1:])
 
 
 @pytest.mark.parametrize("tamper", ["source", "checks", "reason", None])
 def test_replay_validates_checks_sources_and_core(audit, case, monkeypatch, tamper):
+    from edu_grader.semantic_review import reconcile
+
     def experiment(*args):
-        revised = audit.reconcile(*args)
+        revised = reconcile(*args)
         point = revised.points[0]
         if tamper == "source":
             point.semantic.source_quotes = []

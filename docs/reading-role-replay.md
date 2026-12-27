@@ -23,7 +23,9 @@
 
 ## 复现方法
 
-使用已安装项目依赖和 `reading-quantities` 可选依赖的 Python，在代码根目录运行。输出到全新的开发目录，避免覆盖历史文件。
+复现上表的首版开发报告时，请在独立目录检出回执标明的 `328f8c9`。使用当前分支运行会产生本次开发规则的对照结果。将输出保存到新文件，保留原始回执。
+
+当前诊断脚本需要封存的 `code-v8.zip` 和 `reading-review-v8.zip`。从备份运行时可将两者放在同一目录。也可用 `--frozen-source` 指定代码包路径。使用已安装项目依赖和 `reading-quantities` 可选依赖的 Python，在代码根目录运行。
 
 ```powershell
 $env:PYTHONPATH = "apps/api/src;services/grader/src;packages/processor-policy/src;scripts"
@@ -32,7 +34,9 @@ python scripts/diagnose_reading_roles.py "$HOME/Documents/edu-homework-grader-ev
 python -m pytest -q services/grader/tests/test_reading_role_review.py scripts/tests/test_diagnose_reading_roles.py
 ```
 
-[诊断脚本](../scripts/diagnose_reading_roles.py) 先验证仓库中的原版回执、压缩包和摘要，核对每次请求及封存结果，再将同一组已存判定交给开发模块。任何原文引用、作答引用、模型检查、原始风险或请求身份变化都会中止。新证据再经过 Core 校验。使用 Python 哈希种子 42 和 97 各跑一次，JSON 输出逐字节一致。全量明细只留在独立开发目录，仓库只存汇总回执。
+[诊断脚本](../scripts/diagnose_reading_roles.py) 按仓库回执核对数据和代码包摘要，临时解压代码包，在独立 Python 进程中使用冻结版本 `d727923` 的归档校验器逐条复算历史判定。该步骤失败时中止。随后当前分支读取同一份已存证据，验证请求身份和 Core 契约，比较原文引用、作答引用、模型检查及原始风险。全量明细只留在独立开发目录，仓库只存汇总回执。
+
+合并前用 `3e50e58` 的规则回放，官方路径有一个评分点的诊断原因从沿用原证据不足改为计数对象证据不足。两条路径的整份一致数、零分误支持数和较首版开发报告的得分均未改变。首版报告中的 102 个误拦点仍未恢复。
 
 本次运行新增测试 53 项通过。Grader、诊断脚本和 API 语义验收测试共 1,078 项通过，包含这 53 项。33 项因本机没有 `en_core_web_sm` 跳过。本轮没有补跑模型。Ruff 格式和静态检查通过。
 

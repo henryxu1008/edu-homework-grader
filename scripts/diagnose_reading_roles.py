@@ -1,7 +1,7 @@
 """Offline development comparison on the *unblinded* v8 archive.
 
 Use the project's Python environment and pass reading-review-v8.zip. No provider
-calls, model inference, cache writes or extraction. Only stdout receives the report.
+calls, model inference or cache writes. Only the pinned code is unpacked temporarily.
 The repository's v8 receipt fixes the archive and summary. Any change to the request
 identity, model checks or passage citations invalidates this paired comparison.
 """
@@ -13,11 +13,15 @@ from collections import Counter, defaultdict
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import zipfile
 
 from edu_grader.reading_role_review import review_roles
-from edu_grader.semantic_review import Findings, content_for, reconcile
+from edu_grader.semantic_review import Findings, ReviewedEvidence, content_for
 from summarize_reading_semantics import checked, matches
 from verify_reading_semantics import (
     LOCAL_MODEL,
@@ -30,6 +34,50 @@ from verify_reading_semantics import (
 )
 
 RECEIPT = Path(__file__).resolve().parents[1] / "docs/examples/reading-v8-receipt.json"
+
+
+def verify_frozen(path: Path, source: Path, receipt: dict) -> None:
+    """Recompute all archived verdicts with the exact code that recorded them."""
+    version = receipt["versions"]["v8"]
+    code = source.read_bytes()
+    if hashlib.sha256(code).hexdigest() != version["source_sha256"]:
+        raise ValueError("Code does not match v8 receipt")
+    with tempfile.TemporaryDirectory() as temp:
+        with zipfile.ZipFile(io.BytesIO(code)) as bundle:
+            bundle.extractall(temp)
+        root = Path(temp) / "code-v8"
+        modules = (
+            "apps/api/src",
+            "services/grader/src",
+            "packages/processor-policy/src",
+            "scripts",
+        )
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "scripts/archive_reading_review.py",
+                "verify",
+                str(path.resolve()),
+                "--sha256",
+                version["archive_sha256"],
+            ],
+            cwd=root,
+            env=dict(
+                os.environ,
+                PYTHONPATH=os.pathsep.join(str(root / p) for p in modules),
+                PYTHONUTF8="1",
+            ),
+            check=True,
+            stdout=subprocess.PIPE,
+        )
+    manifest = json.loads(result.stdout)
+    if (
+        manifest["git_sha"] != version["git_sha"]
+        or manifest["answers"] != receipt["answers"]
+        or manifest["version"] != "v8"
+    ):
+        raise ValueError("Unexpected frozen study metadata")
 
 
 def compare(expected, before, after):
@@ -55,9 +103,10 @@ def replay(entry, request, baseline, content, model, digest):
     if entry["state"] != "ok":
         return None, []
     findings = Findings.from_cache(content, entry["findings"])
-    original = reconcile(request, baseline, findings)
-    if original.model_dump() != entry["evidence"]:
-        raise ValueError("Frozen evidence did not replay")
+    # The pinned verifier already compared the complete evidence for every
+    # successful request. Validate the same bytes against today's Core contract.
+    original = ReviewedEvidence.model_validate(entry["evidence"])
+    checked(request, original)
     revised, reasons = review_roles(request, baseline, findings)
     # A rule experiment must leave the original model checks and quotes intact.
     for saved, point in zip(entry["evidence"]["points"], revised.points, strict=True):
@@ -113,12 +162,17 @@ def record(report, row, provider, baseline, revised, reasons):
         report["changed_by_risk/" + risk].update(delta)
 
 
-def diagnose(path: Path):
+def diagnose(path: Path, source: Path | None = None):
     receipt = json.loads(RECEIPT.read_bytes())
     version = receipt["versions"]["v8"]
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != version["archive_sha256"]:
         raise ValueError("Archive does not match v8 receipt")
+    if source is None:
+        source = path.with_name(version["source"])
+        if not source.exists():
+            source = path.parent / "reading-v8" / "replay-source" / version["source"]
+    verify_frozen(path, source, receipt)
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         raw = archive.read("summary14.json")
         if hashlib.sha256(raw).hexdigest() != version["summary_sha256"]:
@@ -163,4 +217,10 @@ def diagnose(path: Path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
-    print(json.dumps(diagnose(parser.parse_args().archive), sort_keys=True, indent=2))
+    parser.add_argument(
+        "--frozen-source", type=Path, help="Path to the pinned code-v8.zip"
+    )
+    args = parser.parse_args()
+    print(
+        json.dumps(diagnose(args.archive, args.frozen_source), sort_keys=True, indent=2)
+    )
