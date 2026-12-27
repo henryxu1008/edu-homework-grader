@@ -76,6 +76,12 @@ jobs:
       - name: Run deterministic verification corpus
         if: needs.changes.outputs.non_docs == 'true'
         run: make verification-regression
+      - name: Replay frozen synthetic multi-fact evidence offline
+        if: needs.changes.outputs.non_docs == 'true'
+        run: |
+          python -m pip install --only-binary=:all: -r scripts/requirements-reading-multifacts.txt
+          python -m pytest -q services/grader/tests/test_reading_assignment.py \
+            services/grader/tests/test_*multifact*.py scripts/tests/test_*multifact*.py
 
   migrations:
     needs: changes

@@ -1,0 +1,5 @@
+# Offline development replay only. No NLP weights are needed for the checked-in contrasts.
+scipy==1.18.1
+networkx==3.7
+number-parser==0.3.2
+pint==0.26.2
