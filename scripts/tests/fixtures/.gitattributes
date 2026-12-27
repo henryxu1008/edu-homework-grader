@@ -1,0 +1,2 @@
+# Match capture_multifact_syntax.load's byte-level receipt on Windows and Linux.
+reading_relation*.json text eol=lf
