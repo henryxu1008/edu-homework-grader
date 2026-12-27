@@ -215,7 +215,6 @@ def _contrast_edges(graph, clauses, targets):
             if len(terms) != 2 or terms[0][0] == terms[1][0] or terms[0][1] == terms[1][1]:
                 continue
             links = []
-            shared_head = False
             for i, word in terms:
                 matches = [(k, j) for k, j in occurrences[word] if k not in pair]
                 if len(occurrences[word]) != 2 or len(matches) != 1:
@@ -234,13 +233,15 @@ def _contrast_edges(graph, clauses, targets):
                     # A raised modifier functions as the independent subject.
                     graph.add_edge(i, k)
                 # Distinguishing colours alone cannot join unrelated objects.
-                # Require the other line to qualify a noun in the same scope.
-                if t["dep"] in _MODIFIER and t["head"] in c.span:
-                    shared_head |= c.tokens[t["head"]]["lemma"].casefold() in {
-                        clauses[i].tokens[n]["lemma"].casefold() for n in clauses[i].nouns()
-                    }
-                links.append((i, k))
-            if len(links) != 2 or not shared_head:
+                # Each side must independently qualify a compatible noun.
+                if t["dep"] not in _MODIFIER or t["head"] not in c.span:
+                    continue
+                shared = c.tokens[t["head"]]
+                if shared["pos"] in _NOUN and shared["lemma"].casefold() in {
+                    clauses[i].tokens[n]["lemma"].casefold() for n in clauses[i].nouns()
+                }:
+                    links.append((i, k))
+            if len(links) != 2:
                 continue
             (_, x), (_, y) = links
             if x != y and clauses[x].line == clauses[y].line:

@@ -174,6 +174,27 @@ def test_competing_modifiers_require_a_corresponding_noun(evidence):
     assert not grounded("Yas", "8 kits", (left, other), syntax, rivals=("Ali",))
 
 
+@pytest.mark.parametrize(
+    "first,second,owner,anchor",
+    [("van", "boat", "Ali", "9 kits"), ("boat", "van", "Yas", "8 kits")],
+)
+def test_one_compatible_head_cannot_license_its_unrelated_partner(
+    evidence, first, second, owner, anchor
+):
+    syntax, line = evidence
+    left = line(
+        "Yas:PROPN:nsubj:1 used:VERB:ROOT:1 vans:NOUN:dobj:1:van with:ADP:prep:1 "
+        "amber:ADJ:amod:5 signs:NOUN:pobj:3 and:CCONJ:cc:1 Ali:PROPN:nsubj:8 used:VERB:conj:1 "
+        "vans:NOUN:dobj:8:van with:ADP:prep:8 green:ADJ:amod:12 signs:NOUN:pobj:10"
+    )
+    right = line(
+        f"Amber:ADJ:amod:1 {first}:NOUN:nsubj:2 carried:VERB:ROOT:2 8:NUM:nummod:4 kits:NOUN:dobj:2 "
+        f"and:CCONJ:cc:2 green:ADJ:amod:7 {second}:NOUN:nsubj:8 carried:VERB:conj:2 "
+        "9:NUM:nummod:10 kits:NOUN:dobj:8"
+    )
+    assert not grounded(owner, anchor, (left, right), syntax)
+
+
 @pytest.mark.parametrize("pos", ["NOUN", "ADJ"])
 def test_nominalized_contrast_must_be_a_definite_independent_subject(evidence, pos):
     syntax, line = evidence
