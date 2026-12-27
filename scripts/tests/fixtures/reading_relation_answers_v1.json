@@ -1,0 +1,134 @@
+[
+  {
+    "id": "e01",
+    "passage": "p01",
+    "question": "How much did the load for Nadia weigh?",
+    "answer": "A load for Nadia weighed 360 kilograms.",
+    "answer_quote": "A load for Nadia weighed 360 kilograms",
+    "left": ["Nadia", "360 kilograms", "measure", "kilogram", "", "360"],
+    "right": ["Nadia", "360 kilograms", "measure", "kilogram", "", "360"],
+    "citations": [0, 2, 4],
+    "state": "supported"
+  },
+  {
+    "id": "e02",
+    "passage": "p01",
+    "question": "How much did the load for Nadia weigh?",
+    "answer": "A load for Nadia weighed 360000 grams.",
+    "answer_quote": "A load for Nadia weighed 360000 grams",
+    "left": ["Nadia", "360 kilograms", "measure", "kilogram", "", "360"],
+    "right": ["Nadia", "360000 grams", "measure", "gram", "", "360000"],
+    "citations": [0, 2, 4],
+    "state": "supported"
+  },
+  {
+    "id": "e03",
+    "passage": "p01",
+    "question": "How much did the load for Nadia weigh?",
+    "answer": "A load for Nadia weighed 360 kilograms.",
+    "answer_quote": "A load for Nadia weighed 360 kilograms",
+    "left": ["Nadia", "360 kilograms", "measure", "gram", "", "360000"],
+    "right": ["Nadia", "360 kilograms", "measure", "gram", "", "360000"],
+    "citations": [0, 2, 4],
+    "state": "supported"
+  },
+  {
+    "id": "e04",
+    "passage": "p01",
+    "question": "How much did the load for Nadia weigh?",
+    "answer": "A load for Nadia weighed 290 kilograms.",
+    "answer_quote": "A load for Nadia weighed 290 kilograms",
+    "left": ["Nadia", "360 kilograms", "measure", "kilogram", "", "360"],
+    "right": ["Nadia", "290 kilograms", "measure", "kilogram", "", "290"],
+    "citations": [0, 2, 4],
+    "state": "conflict"
+  },
+  {
+    "id": "e05",
+    "passage": "p01",
+    "question": "How much did the load for Nadia weigh?",
+    "answer": "A load for Nadia weighed 360 kilograms.",
+    "answer_quote": "A load for Nadia weighed 360 kilograms",
+    "left": ["Nadia", "360 kilograms", "measure", "kilogram", "", "360"],
+    "right": ["Nadia", "360 kilograms", "measure", "kilogram", "", "360"],
+    "citations": [0, 4],
+    "state": "insufficient"
+  },
+  {
+    "id": "e06",
+    "passage": "p01",
+    "question": "How much did the load for Nadia weigh?",
+    "answer": "A load for Nadia weighed 360 kilograms.",
+    "answer_quote": "A load for Nadia weighed 360 kilograms",
+    "left": ["Nadia", "360 kilograms", "measure", "kilogram", "", "36"],
+    "right": ["Nadia", "360 kilograms", "measure", "kilogram", "", "36"],
+    "citations": [0, 2, 4],
+    "state": "insufficient"
+  },
+  {
+    "id": "e07",
+    "passage": "p01",
+    "question": "How much did the load for Nadia weigh?",
+    "answer": "A load for Felix weighed 360 kilograms.",
+    "answer_quote": "A load for Felix weighed 360 kilograms",
+    "left": ["Nadia", "360 kilograms", "measure", "kilogram", "", "360"],
+    "right": ["Felix", "360 kilograms", "measure", "kilogram", "", "360"],
+    "citations": [0, 2, 4],
+    "state": "insufficient"
+  },
+  {
+    "id": "e08",
+    "passage": "p01",
+    "question": "How much did the load for Nadia weigh?",
+    "answer": "A load for Felix weighed 360 kilograms.",
+    "answer_quote": "A load for Felix weighed 360 kilograms",
+    "left": ["Nadia", "360 kilograms", "measure", "kilogram", "", "360"],
+    "right": ["Nadia", "360 kilograms", "measure", "kilogram", "", "360"],
+    "citations": [0, 2, 4],
+    "state": "insufficient"
+  },
+  {
+    "id": "e09",
+    "passage": "p01",
+    "question": "How much did the load for Nadia weigh?",
+    "answer": "A crate for Nadia weighed 360 kilograms.",
+    "answer_quote": "A crate for Nadia weighed 360 kilograms",
+    "left": ["Nadia", "360 kilograms", "measure", "kilogram", "", "360"],
+    "right": ["Nadia", "360 kilograms", "measure", "kilogram", "", "360"],
+    "citations": [0, 2, 4],
+    "state": "insufficient"
+  },
+  {
+    "id": "e10",
+    "passage": "p01",
+    "question": "How much did the load for Nadia weigh?",
+    "answer": "A load for Nadia weighed 360 meters.",
+    "answer_quote": "A load for Nadia weighed 360 meters",
+    "left": ["Nadia", "360 kilograms", "measure", "kilogram", "", "360"],
+    "right": ["Nadia", "360 meters", "measure", "meter", "", "360"],
+    "citations": [0, 2, 4],
+    "state": "insufficient"
+  },
+  {
+    "id": "e11",
+    "passage": "p01",
+    "question": "How much did the load for Nadia weigh?",
+    "answer": "A load for Nadia did not weigh 360 kilograms.",
+    "answer_quote": "A load for Nadia did not weigh 360 kilograms",
+    "left": ["Nadia", "360 kilograms", "measure", "kilogram", "", "360"],
+    "right": ["Nadia", "360 kilograms", "measure", "kilogram", "", "360"],
+    "citations": [0, 2, 4],
+    "state": "insufficient"
+  },
+  {
+    "id": "e12",
+    "passage": "p01",
+    "question": "How much did the load for Nadia weigh?",
+    "answer": "A load for Nadia weighed 360.5 kilograms.",
+    "answer_quote": "A load for Nadia weighed 360.5 kilograms",
+    "left": ["Nadia", "360 kilograms", "measure", "kilogram", "", "360"],
+    "right": ["Nadia", "5 kilograms", "measure", "kilogram", "", "5"],
+    "citations": [0, 2, 4],
+    "state": "insufficient"
+  }
+]

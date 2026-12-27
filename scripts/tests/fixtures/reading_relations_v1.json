@@ -1,0 +1,956 @@
+{
+  "algebra": [
+    {
+      "id": "a01",
+      "left": {
+        "kind": "count",
+        "owner": "Anika",
+        "predicate": "send",
+        "item": "tile",
+        "value": "24",
+        "recipient": "Leon"
+      },
+      "right": {
+        "kind": "count",
+        "owner": "Anika",
+        "predicate": "send",
+        "item": "tile",
+        "value": "24",
+        "recipient": "Leon"
+      },
+      "state": "supported"
+    },
+    {
+      "id": "a02",
+      "left": {
+        "kind": "count",
+        "owner": "Anika",
+        "predicate": "send",
+        "item": "tile",
+        "value": "24",
+        "recipient": "Leon"
+      },
+      "right": {
+        "kind": "count",
+        "owner": "Anika",
+        "predicate": "send",
+        "item": "tile",
+        "value": "25",
+        "recipient": "Leon"
+      },
+      "state": "conflict"
+    },
+    {
+      "id": "a03",
+      "left": {
+        "kind": "count",
+        "owner": "Anika",
+        "predicate": "send",
+        "item": "tile",
+        "value": "24",
+        "recipient": "Leon"
+      },
+      "right": {
+        "kind": "count",
+        "owner": "Leon",
+        "predicate": "send",
+        "item": "tile",
+        "value": "9",
+        "recipient": "Anika"
+      },
+      "state": "insufficient"
+    },
+    {
+      "id": "a04",
+      "left": {
+        "kind": "count",
+        "owner": "Anika",
+        "predicate": "send",
+        "item": "tile",
+        "value": "24",
+        "recipient": "Leon"
+      },
+      "right": {
+        "kind": "count",
+        "owner": "Anika",
+        "predicate": "send",
+        "item": "tile",
+        "value": "27",
+        "recipient": "Kai"
+      },
+      "state": "insufficient"
+    },
+    {
+      "id": "a05",
+      "left": {
+        "kind": "count",
+        "owner": "Anika",
+        "predicate": "send",
+        "item": "tile",
+        "value": "24",
+        "recipient": "Leon"
+      },
+      "right": {
+        "kind": "count",
+        "owner": "Anika",
+        "predicate": "send",
+        "item": "brick",
+        "value": "24",
+        "recipient": "Leon"
+      },
+      "state": "insufficient"
+    },
+    {
+      "id": "a06",
+      "left": {
+        "kind": "count",
+        "owner": "Anika",
+        "predicate": "send",
+        "item": "tile",
+        "value": "24",
+        "recipient": "Leon"
+      },
+      "right": {
+        "kind": "rate",
+        "owner": "Anika",
+        "predicate": "send",
+        "item": "tile",
+        "value": "24",
+        "recipient": "Leon",
+        "denominator": "box"
+      },
+      "state": "insufficient"
+    },
+    {
+      "id": "a07",
+      "left": {
+        "kind": "count",
+        "owner": "Anika",
+        "predicate": "send",
+        "item": "tile",
+        "value": "24",
+        "recipient": "Leon"
+      },
+      "right": {
+        "kind": "count",
+        "owner": "Anika",
+        "predicate": "promise",
+        "item": "tile",
+        "value": "36",
+        "recipient": "Leon"
+      },
+      "state": "insufficient"
+    },
+    {
+      "id": "a08",
+      "left": {
+        "kind": "measure",
+        "owner": "Aster",
+        "predicate": "carry",
+        "item": "rice",
+        "value": "7/4",
+        "unit": "kilogram"
+      },
+      "right": {
+        "kind": "measure",
+        "owner": "Aster",
+        "predicate": "carry",
+        "item": "rice",
+        "value": "1750",
+        "unit": "gram"
+      },
+      "state": "supported"
+    },
+    {
+      "id": "a09",
+      "left": {
+        "kind": "measure",
+        "owner": "Aster",
+        "predicate": "carry",
+        "item": "rice",
+        "value": "7/4",
+        "unit": "kilogram"
+      },
+      "right": {
+        "kind": "measure",
+        "owner": "Aster",
+        "predicate": "carry",
+        "item": "rice",
+        "value": "175",
+        "unit": "gram"
+      },
+      "state": "conflict"
+    },
+    {
+      "id": "a10",
+      "left": {
+        "kind": "measure",
+        "owner": "Aster",
+        "predicate": "carry",
+        "item": "rice",
+        "value": "7/4",
+        "unit": "kilogram"
+      },
+      "right": {
+        "kind": "measure",
+        "owner": "Aster",
+        "predicate": "carry",
+        "item": "rice",
+        "value": "1750",
+        "unit": "milliliter"
+      },
+      "state": "insufficient"
+    },
+    {
+      "id": "a11",
+      "left": {
+        "kind": "rate",
+        "owner": "Mill",
+        "predicate": "process",
+        "item": "oat",
+        "value": "180",
+        "unit": "kilogram",
+        "denominator": "time",
+        "denominator_unit": "hour"
+      },
+      "right": {
+        "kind": "rate",
+        "owner": "Mill",
+        "predicate": "process",
+        "item": "oat",
+        "value": "3",
+        "unit": "kilogram",
+        "denominator": "time",
+        "denominator_unit": "minute"
+      },
+      "state": "supported"
+    },
+    {
+      "id": "a12",
+      "left": {
+        "kind": "rate",
+        "owner": "Mill",
+        "predicate": "process",
+        "item": "oat",
+        "value": "180",
+        "unit": "kilogram",
+        "denominator": "time",
+        "denominator_unit": "hour"
+      },
+      "right": {
+        "kind": "rate",
+        "owner": "Mill",
+        "predicate": "process",
+        "item": "oat",
+        "value": "3000",
+        "unit": "gram",
+        "denominator": "time",
+        "denominator_unit": "minute"
+      },
+      "state": "supported"
+    },
+    {
+      "id": "a13",
+      "left": {
+        "kind": "rate",
+        "owner": "Mill",
+        "predicate": "process",
+        "item": "oat",
+        "value": "180",
+        "unit": "kilogram",
+        "denominator": "time",
+        "denominator_unit": "hour"
+      },
+      "right": {
+        "kind": "rate",
+        "owner": "Mill",
+        "predicate": "process",
+        "item": "oat",
+        "value": "3",
+        "unit": "gram",
+        "denominator": "time",
+        "denominator_unit": "minute"
+      },
+      "state": "conflict"
+    },
+    {
+      "id": "a14",
+      "left": {
+        "kind": "rate",
+        "owner": "Mill",
+        "predicate": "process",
+        "item": "oat",
+        "value": "180",
+        "unit": "kilogram",
+        "denominator": "time",
+        "denominator_unit": "hour"
+      },
+      "right": {
+        "kind": "rate",
+        "owner": "Mill",
+        "predicate": "process",
+        "item": "oat",
+        "value": "180",
+        "unit": "kilogram",
+        "denominator": "batch",
+        "denominator_unit": ""
+      },
+      "state": "insufficient"
+    },
+    {
+      "id": "a15",
+      "left": {
+        "kind": "ratio",
+        "owner": "Eli",
+        "predicate": "pack",
+        "item": "basket",
+        "value": "5/3",
+        "comparator": "Nora"
+      },
+      "right": {
+        "kind": "ratio",
+        "owner": "Nora",
+        "predicate": "pack",
+        "item": "basket",
+        "value": "3/5",
+        "comparator": "Eli"
+      },
+      "state": "supported"
+    },
+    {
+      "id": "a16",
+      "left": {
+        "kind": "ratio",
+        "owner": "Eli",
+        "predicate": "pack",
+        "item": "basket",
+        "value": "5/3",
+        "comparator": "Nora"
+      },
+      "right": {
+        "kind": "ratio",
+        "owner": "Nora",
+        "predicate": "pack",
+        "item": "basket",
+        "value": "5/3",
+        "comparator": "Eli"
+      },
+      "state": "conflict"
+    },
+    {
+      "id": "a17",
+      "left": {
+        "kind": "ratio",
+        "owner": "Eli",
+        "predicate": "pack",
+        "item": "basket",
+        "value": "5/3",
+        "comparator": "Nora"
+      },
+      "right": {
+        "kind": "ratio",
+        "owner": "Eli",
+        "predicate": "pack",
+        "item": "basket",
+        "value": "10/6",
+        "comparator": "Nora"
+      },
+      "state": "supported"
+    },
+    {
+      "id": "a18",
+      "left": {
+        "kind": "ratio",
+        "owner": "Eli",
+        "predicate": "pack",
+        "item": "basket",
+        "value": "5/3",
+        "comparator": "Nora"
+      },
+      "right": {
+        "kind": "ratio",
+        "owner": "Eli",
+        "predicate": "pack",
+        "item": "basket",
+        "value": "7/3",
+        "comparator": "Tess"
+      },
+      "state": "insufficient"
+    },
+    {
+      "id": "a19",
+      "left": {
+        "kind": "delta",
+        "owner": "Ivo",
+        "predicate": "walk",
+        "item": "distance",
+        "value": "-3/2",
+        "unit": "kilometer",
+        "comparator": "Rui"
+      },
+      "right": {
+        "kind": "delta",
+        "owner": "Rui",
+        "predicate": "walk",
+        "item": "distance",
+        "value": "1500",
+        "unit": "meter",
+        "comparator": "Ivo"
+      },
+      "state": "supported"
+    },
+    {
+      "id": "a20",
+      "left": {
+        "kind": "delta",
+        "owner": "Ivo",
+        "predicate": "walk",
+        "item": "distance",
+        "value": "-3/2",
+        "unit": "kilometer",
+        "comparator": "Rui"
+      },
+      "right": {
+        "kind": "delta",
+        "owner": "Rui",
+        "predicate": "walk",
+        "item": "distance",
+        "value": "-1500",
+        "unit": "meter",
+        "comparator": "Ivo"
+      },
+      "state": "conflict"
+    },
+    {
+      "id": "a21",
+      "left": {
+        "kind": "delta",
+        "owner": "Ivo",
+        "predicate": "walk",
+        "item": "distance",
+        "value": "-3/2",
+        "unit": "kilometer",
+        "comparator": "Rui"
+      },
+      "right": {
+        "kind": "delta",
+        "owner": "Ivo",
+        "predicate": "walk",
+        "item": "distance",
+        "value": "3/2",
+        "unit": "kilometer",
+        "comparator": "Rui"
+      },
+      "state": "conflict"
+    },
+    {
+      "id": "a22",
+      "left": {
+        "kind": "delta",
+        "owner": "Ivo",
+        "predicate": "walk",
+        "item": "distance",
+        "value": "-3/2",
+        "unit": "kilometer",
+        "comparator": "Rui"
+      },
+      "right": {
+        "kind": "delta",
+        "owner": "Ivo",
+        "predicate": "walk",
+        "item": "distance",
+        "value": "-1500",
+        "unit": "meter",
+        "comparator": "Rui"
+      },
+      "state": "supported"
+    },
+    {
+      "id": "a23",
+      "left": {
+        "kind": "identifier",
+        "owner": "Juno",
+        "predicate": "wear",
+        "item": "bib",
+        "value": "0082"
+      },
+      "right": {
+        "kind": "identifier",
+        "owner": "Juno",
+        "predicate": "wear",
+        "item": "bib",
+        "value": "82"
+      },
+      "state": "conflict"
+    },
+    {
+      "id": "a24",
+      "left": {
+        "kind": "identifier",
+        "owner": "Juno",
+        "predicate": "wear",
+        "item": "bib",
+        "value": "0082"
+      },
+      "right": {
+        "kind": "identifier",
+        "owner": "Juno",
+        "predicate": "wear",
+        "item": "bib",
+        "value": "0082"
+      },
+      "state": "supported"
+    },
+    {
+      "id": "a25",
+      "left": {
+        "kind": "identifier",
+        "owner": "Juno",
+        "predicate": "wear",
+        "item": "bib",
+        "value": "0082"
+      },
+      "right": {
+        "kind": "identifier",
+        "owner": "Chao",
+        "predicate": "wear",
+        "item": "bib",
+        "value": "82"
+      },
+      "state": "insufficient"
+    }
+  ],
+  "passages": [
+    {
+      "id": "p01",
+      "owner": "Nadia",
+      "rival": "Felix",
+      "lines": [
+        "Nadia hauled the drums.",
+        "Felix hauled the crates.",
+        "The drums reached Hartwell.",
+        "The crates reached Burley.",
+        "The load at Hartwell weighed 360 kilograms.",
+        "The load at Burley weighed 290 kilograms."
+      ],
+      "anchor": "360 kilograms",
+      "state": "linked",
+      "path": [
+        0,
+        2,
+        4
+      ]
+    },
+    {
+      "id": "p02",
+      "owner": "Nadia",
+      "rival": "Felix",
+      "lines": [
+        "Nadia hauled the drums.",
+        "Felix hauled the crates.",
+        "The drums reached Hartwell.",
+        "The crates reached Burley.",
+        "The load at Hartwell weighed 360 kilograms.",
+        "The load at Burley weighed 290 kilograms."
+      ],
+      "anchor": "290 kilograms",
+      "state": "insufficient",
+      "path": []
+    },
+    {
+      "id": "p03",
+      "owner": "Felix",
+      "rival": "Nadia",
+      "lines": [
+        "The load at Burley weighed 290 kilograms.",
+        "The load at Hartwell weighed 360 kilograms.",
+        "Nadia hauled the drums.",
+        "The crates reached Burley.",
+        "The drums reached Hartwell.",
+        "Felix hauled the crates."
+      ],
+      "anchor": "290 kilograms",
+      "state": "linked",
+      "path": [
+        5,
+        3,
+        0
+      ]
+    },
+    {
+      "id": "p04",
+      "owner": "Nadia",
+      "rival": "Felix",
+      "lines": [
+        "Nadia hauled the drums.",
+        "Felix hauled the crates.",
+        "The crates reached Burley.",
+        "The load at Hartwell weighed 360 kilograms."
+      ],
+      "anchor": "360 kilograms",
+      "state": "insufficient",
+      "path": []
+    },
+    {
+      "id": "p05",
+      "owner": "Nadia",
+      "rival": "Felix",
+      "lines": [
+        "Nadia hauled the drums.",
+        "Felix hauled the crates.",
+        "The drums never reached Hartwell.",
+        "The load at Hartwell weighed 360 kilograms."
+      ],
+      "anchor": "360 kilograms",
+      "state": "insufficient",
+      "path": []
+    },
+    {
+      "id": "p06",
+      "owner": "Nadia",
+      "rival": "Felix",
+      "lines": [
+        "Nadia hauled the drums.",
+        "Felix hauled the crates.",
+        "The drums reached Hartwell.",
+        "The crates also reached Hartwell.",
+        "The load at Hartwell weighed 360 kilograms."
+      ],
+      "anchor": "360 kilograms",
+      "state": "insufficient",
+      "path": []
+    },
+    {
+      "id": "p07",
+      "owner": "Pavel",
+      "rival": "Farah",
+      "lines": [
+        "The barrels were shipped by Farah.",
+        "The cartons were shipped by Pavel.",
+        "The cartons were delivered to the upper wharf.",
+        "The barrels were delivered to the lower wharf.",
+        "The cargo on the lower wharf weighed 830 kg.",
+        "The cargo on the upper wharf weighed 116 kg."
+      ],
+      "anchor": "116 kg",
+      "state": "linked",
+      "path": [
+        1,
+        2,
+        5
+      ]
+    },
+    {
+      "id": "p08",
+      "owner": "Farah",
+      "rival": "Pavel",
+      "lines": [
+        "The barrels were shipped by Farah.",
+        "The cartons were shipped by Pavel.",
+        "The cartons were delivered to the upper wharf.",
+        "The barrels were delivered to the lower wharf.",
+        "The cargo on the lower wharf weighed 830 kg.",
+        "The cargo on the upper wharf weighed 116 kg."
+      ],
+      "anchor": "116 kg",
+      "state": "insufficient",
+      "path": []
+    },
+    {
+      "id": "p09",
+      "owner": "Farah",
+      "rival": "Pavel",
+      "lines": [
+        "The barrels were shipped by Farah.",
+        "The cartons were shipped by Pavel.",
+        "The barrels were delivered to the lower wharf.",
+        "The cartons were delivered to the upper wharf.",
+        "The cargo on the lower wharf weighed 830 kg."
+      ],
+      "anchor": "830 kg",
+      "state": "linked",
+      "path": [
+        0,
+        2,
+        4
+      ]
+    },
+    {
+      "id": "p10",
+      "owner": "Pavel",
+      "rival": "Farah",
+      "lines": [
+        "The barrels were shipped by Farah.",
+        "The cartons were shipped to Pavel.",
+        "The cartons were delivered to the upper wharf.",
+        "The cargo on the upper wharf weighed 116 kg."
+      ],
+      "anchor": "116 kg",
+      "state": "insufficient",
+      "path": []
+    },
+    {
+      "id": "p11",
+      "owner": "Pavel",
+      "rival": "Farah",
+      "lines": [
+        "The barrels were shipped by Farah.",
+        "The cartons were shipped by Pavel.",
+        "The cartons were shipped from the upper wharf to the port.",
+        "The cargo on the upper wharf weighed 116 kg."
+      ],
+      "anchor": "116 kg",
+      "state": "insufficient",
+      "path": []
+    },
+    {
+      "id": "p12",
+      "owner": "Farah",
+      "rival": "Pavel",
+      "lines": [
+        "Farah photographed the barrels.",
+        "The cartons were shipped by Pavel.",
+        "The barrels were delivered to the lower wharf.",
+        "The cargo on the lower wharf weighed 830 kg."
+      ],
+      "anchor": "830 kg",
+      "state": "insufficient",
+      "path": []
+    },
+    {
+      "id": "p13",
+      "owner": "Jules",
+      "rival": "Mai",
+      "lines": [
+        "Jules pumped the brine into a conduit.",
+        "Mai pumped the syrup into a pipe.",
+        "The brine flowed into the eastern tank.",
+        "The syrup flowed into the western tank.",
+        "The eastern tank held 420 liters.",
+        "The western tank held 570 liters."
+      ],
+      "anchor": "420 liters",
+      "state": "linked",
+      "path": [
+        0,
+        2,
+        4
+      ]
+    },
+    {
+      "id": "p14",
+      "owner": "Mai",
+      "rival": "Jules",
+      "lines": [
+        "Mai pumped the syrup into a pipe.",
+        "The western tank held 570 liters.",
+        "The brine flowed into the eastern tank.",
+        "Jules pumped the brine into a conduit.",
+        "The syrup flowed into the western tank."
+      ],
+      "anchor": "570 liters",
+      "state": "linked",
+      "path": [
+        0,
+        4,
+        1
+      ]
+    },
+    {
+      "id": "p15",
+      "owner": "Jules",
+      "rival": "Mai",
+      "lines": [
+        "Jules pumped the brine into a conduit.",
+        "Mai pumped the syrup into a pipe.",
+        "The brine flowed out of the eastern tank.",
+        "The eastern tank held 420 liters."
+      ],
+      "anchor": "420 liters",
+      "state": "insufficient",
+      "path": []
+    },
+    {
+      "id": "p16",
+      "owner": "Mai",
+      "rival": "Jules",
+      "lines": [
+        "Jules pumped the brine into a conduit.",
+        "Mai pumped the syrup into a pipe.",
+        "The syrup flowed into the western tank.",
+        "The western tank had a capacity of 570 liters."
+      ],
+      "anchor": "570 liters",
+      "state": "insufficient",
+      "path": []
+    },
+    {
+      "id": "p17",
+      "owner": "Cam",
+      "rival": "Olga",
+      "lines": [
+        "Cam sent the wool.",
+        "Olga sent the silk.",
+        "The silk arrived at Northport.",
+        "The wool arrived at Westport.",
+        "The shipment in Westport weighed 45 kilograms."
+      ],
+      "anchor": "45 kilograms",
+      "state": "linked",
+      "path": [
+        0,
+        3,
+        4
+      ]
+    },
+    {
+      "id": "p18",
+      "owner": "Cam",
+      "rival": "Olga",
+      "lines": [
+        "Cam did not send the wool.",
+        "Olga sent the silk.",
+        "The silk arrived at Northport.",
+        "The wool arrived at Westport.",
+        "The shipment in Westport weighed 45 kilograms."
+      ],
+      "anchor": "45 kilograms",
+      "state": "insufficient",
+      "path": []
+    },
+    {
+      "id": "p19",
+      "owner": "Cam",
+      "rival": "Olga",
+      "lines": [
+        "Cam sent the wool.",
+        "Olga also sent wool.",
+        "The wool arrived at Westport.",
+        "The shipment in Westport weighed 45 kilograms."
+      ],
+      "anchor": "45 kilograms",
+      "state": "insufficient",
+      "path": []
+    },
+    {
+      "id": "p20",
+      "owner": "Cam",
+      "rival": "Olga",
+      "lines": [
+        "Cam sent the wool.",
+        "Olga sent the silk.",
+        "The silk arrived at Northport.",
+        "The wool arrived at Westport.",
+        "The shipment in Westport did not weigh 45 kilograms."
+      ],
+      "anchor": "45 kilograms",
+      "state": "insufficient",
+      "path": []
+    },
+    {
+      "id": "p21",
+      "owner": "Dan",
+      "rival": "Rosa",
+      "lines": [
+        "Rosa transported the timber while Dan transported the gravel.",
+        "The gravel went to the south yard.",
+        "The timber went to the north yard.",
+        "The freight at the south yard weighed 8 tonnes.",
+        "The freight at the north yard weighed 13 tonnes."
+      ],
+      "anchor": "8 tonnes",
+      "state": "linked",
+      "path": [
+        0,
+        1,
+        3
+      ]
+    },
+    {
+      "id": "p22",
+      "owner": "Rosa",
+      "rival": "Dan",
+      "lines": [
+        "The freight at the north yard weighed 13 tonnes.",
+        "The gravel went to the south yard.",
+        "Rosa transported the timber while Dan transported the gravel.",
+        "The freight at the south yard weighed 8 tonnes.",
+        "The timber went to the north yard."
+      ],
+      "anchor": "13 tonnes",
+      "state": "linked",
+      "path": [
+        2,
+        4,
+        0
+      ]
+    },
+    {
+      "id": "p23",
+      "owner": "Rosa",
+      "rival": "Dan",
+      "lines": [
+        "Rosa transported the timber while Dan transported the gravel.",
+        "The gravel went to the south yard.",
+        "The timber went to the north yard.",
+        "The freight at the south yard weighed 8 tonnes.",
+        "The freight at the north yard weighed 13 tonnes."
+      ],
+      "anchor": "8 tonnes",
+      "state": "insufficient",
+      "path": []
+    },
+    {
+      "id": "p24",
+      "owner": "Dan",
+      "rival": "Rosa",
+      "lines": [
+        "Rosa transported the timber while Dan transported the gravel.",
+        "The gravel went to a yard.",
+        "The timber went to the north yard.",
+        "The freight at the south yard weighed 8 tonnes.",
+        "The freight at the north yard weighed 13 tonnes."
+      ],
+      "anchor": "8 tonnes",
+      "state": "insufficient",
+      "path": []
+    },
+    {
+      "id": "p25",
+      "owner": "Ari",
+      "rival": "Hana",
+      "lines": [
+        "Hana carried the rugs.",
+        "Ari carried the mats.",
+        "The mats were taken to Elmont.",
+        "The rugs were taken to Fenwick.",
+        "The load at Elmont weighed 62 kg."
+      ],
+      "anchor": "62 kg",
+      "state": "linked",
+      "path": [
+        1,
+        2,
+        4
+      ]
+    },
+    {
+      "id": "p26",
+      "owner": "Zain",
+      "rival": "Leila",
+      "lines": [
+        "The bundles were moved by Zain.",
+        "Leila moved the chests.",
+        "The bundles arrived at the stone pier.",
+        "The cargo at the stone pier weighed 218 kilograms."
+      ],
+      "anchor": "218 kilograms",
+      "state": "linked",
+      "path": [
+        0,
+        2,
+        3
+      ]
+    }
+  ]
+}

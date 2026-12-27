@@ -1,0 +1,162 @@
+[
+  {
+    "id": "oc01",
+    "source": "Ashford is 3 meters above Belmont.",
+    "answer": "Ashford is three meters above Belmont.",
+    "owner": "Ashford",
+    "base": "Belmont",
+    "left": "3 meters",
+    "right": "three meters",
+    "state": "supported"
+  },
+  {
+    "id": "oc02",
+    "source": "Ashford is 3 meters above Belmont.",
+    "answer": "Belmont is 3 meters below Ashford.",
+    "owner": "Ashford",
+    "base": "Belmont",
+    "left": "3 meters",
+    "right": "3 meters",
+    "state": "supported"
+  },
+  {
+    "id": "oc03",
+    "source": "Maya is 12 centimeters taller than Leon.",
+    "answer": "Leon is 12 centimeters shorter than Maya.",
+    "owner": "Maya",
+    "base": "Leon",
+    "left": "12 centimeters",
+    "right": "12 centimeters",
+    "state": "supported"
+  },
+  {
+    "id": "oc04",
+    "source": "Windermere is 200 meters narrower than Coniston.",
+    "answer": "Coniston is 0.2 kilometers wider than Windermere.",
+    "owner": "Windermere",
+    "base": "Coniston",
+    "left": "200 meters",
+    "right": "0.2 kilometers",
+    "state": "supported"
+  },
+  {
+    "id": "oc05",
+    "source": "Briston is 2 meters below Darley.",
+    "answer": "Briston is 200 centimeters below Darley.",
+    "owner": "Briston",
+    "base": "Darley",
+    "left": "2 meters",
+    "right": "200 centimeters",
+    "state": "supported"
+  },
+  {
+    "id": "oc06",
+    "source": "Ashford is 3 meters above Belmont.",
+    "answer": "Belmont is 3 meters above Ashford.",
+    "owner": "Ashford",
+    "base": "Belmont",
+    "left": "3 meters",
+    "right": "3 meters",
+    "state": "conflict"
+  },
+  {
+    "id": "oc07",
+    "source": "Maya is 12 centimeters taller than Leon.",
+    "answer": "Maya is 12 centimeters shorter than Leon.",
+    "owner": "Maya",
+    "base": "Leon",
+    "left": "12 centimeters",
+    "right": "12 centimeters",
+    "state": "conflict"
+  },
+  {
+    "id": "oc08",
+    "source": "Windermere is 200 meters narrower than Coniston.",
+    "answer": "Coniston is 200 meters narrower than Windermere.",
+    "owner": "Windermere",
+    "base": "Coniston",
+    "left": "200 meters",
+    "right": "200 meters",
+    "state": "conflict"
+  },
+  {
+    "id": "oc09",
+    "source": "Briston is 2 meters below Darley.",
+    "answer": "Briston is 20 centimeters below Darley.",
+    "owner": "Briston",
+    "base": "Darley",
+    "left": "2 meters",
+    "right": "20 centimeters",
+    "state": "conflict"
+  },
+  {
+    "id": "oc10",
+    "source": "Maya is 12 centimeters taller than Leon.",
+    "answer": "Leon is 15 centimeters shorter than Maya.",
+    "owner": "Maya",
+    "base": "Leon",
+    "left": "12 centimeters",
+    "right": "15 centimeters",
+    "state": "conflict"
+  },
+  {
+    "id": "oc11",
+    "source": "Maya is 12 centimeters taller than Leon.",
+    "answer": "Iris is 12 centimeters taller than Leon.",
+    "owner": "Maya",
+    "base": "Leon",
+    "left": "12 centimeters",
+    "right": "12 centimeters",
+    "state": "insufficient"
+  },
+  {
+    "id": "oc12",
+    "source": "Ashford is 3 meters above Belmont.",
+    "answer": "Ashford is 3 meters above Clifton.",
+    "owner": "Ashford",
+    "base": "Belmont",
+    "left": "3 meters",
+    "right": "3 meters",
+    "state": "insufficient"
+  },
+  {
+    "id": "oc13",
+    "source": "Maya is not 12 centimeters taller than Leon.",
+    "answer": "Maya is 12 centimeters shorter than Leon.",
+    "owner": "Maya",
+    "base": "Leon",
+    "left": "12 centimeters",
+    "right": "12 centimeters",
+    "state": "insufficient"
+  },
+  {
+    "id": "oc14",
+    "source": "Ashford is 3 meters above Belmont but below Clifton.",
+    "answer": "Ashford is 3 meters below Clifton.",
+    "owner": "Ashford",
+    "base": "Belmont",
+    "left": "3 meters",
+    "right": "3 meters",
+    "state": "insufficient"
+  },
+  {
+    "id": "oc15",
+    "source": "Maya is 12 centimeters taller than Leon.",
+    "answer": "Maya is 12 kilograms heavier than Leon.",
+    "owner": "Maya",
+    "base": "Leon",
+    "left": "12 centimeters",
+    "right": "12 kilograms",
+    "state": "insufficient"
+  },
+  {
+    "id": "oc16",
+    "source": "Windermere is 200 meters narrower than Coniston.",
+    "answer": "Windermere is 200 meters narrower.",
+    "owner": "Windermere",
+    "base": "Coniston",
+    "left": "200 meters",
+    "right": "200 meters",
+    "state": "insufficient"
+  }
+]

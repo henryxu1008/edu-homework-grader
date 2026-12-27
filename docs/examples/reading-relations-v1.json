@@ -1,0 +1,192 @@
+{
+  "archive": {
+    "bytes": 359498,
+    "manifest_sha256": "ddbef2cb21fd77f928eaa5c48f03e6ecf54681c7359a14c8f75dd33cc1ce5b4c",
+    "sha256": "832f40c8a771b412223b9935950bca8d1eddf184e5f008f3abaa9164fc26a69a"
+  },
+  "files": {
+    "inputs/combined.json": "c347a513298d21b95ef5038b25bcebee2b41b4c842c434ae255c01da668a13dc",
+    "inputs/full.json": "d7abfbdaf2697c302fa2a8af3ad0a0b842f3c48f8ee24971e545600156c32e0b",
+    "results/history.jsonl": "56c97459c9d29c412b8f707a0f09aaf9d65eccedfba266e9e5ea58a988614cbb",
+    "results/report.json": "42e1745105b2e04e47a9900718b2723836425f8a5f13ef398c5414ba2fe70caa",
+    "results/synthetic.json": "9c023136f32f2c9e63ac8ae63a10d5cff1f4ae2cdf50335acaa1438303ac0d04"
+  },
+  "historical": {
+    "answers": 107,
+    "candidate_answers": 1,
+    "controls": {
+      "drop_line": 6,
+      "false_conflict": 0,
+      "false_support": 0,
+      "same_wrong": 2,
+      "swap_owner": 2
+    },
+    "groups": {
+      "other": {
+        "blocked": 1,
+        "candidates": 0,
+        "points": 25,
+        "previous_agreement": 5,
+        "previous_independent_quantity": 1,
+        "reason_missing_span": 17,
+        "reason_no_unique_source": 1,
+        "reason_operation_disagreement": 2,
+        "reason_unbound_count": 1,
+        "reason_unbound_delta": 3,
+        "reason_unbound_ratio": 1,
+        "state_insufficient": 25
+      },
+      "residual": {
+        "blocked": 101,
+        "candidates": 2,
+        "points": 101,
+        "previous_agreement": 79,
+        "previous_independent_quantity": 3,
+        "reason_aligned": 2,
+        "reason_missing_owner": 16,
+        "reason_no_unique_answer": 1,
+        "reason_no_unique_source": 6,
+        "reason_operation_disagreement": 19,
+        "reason_unbound_count": 9,
+        "reason_unbound_delta": 33,
+        "reason_unbound_rate": 2,
+        "reason_unbound_ratio": 8,
+        "reason_unresolved_basis": 5,
+        "state_insufficient": 99,
+        "state_supported": 2
+      },
+      "swapped": {
+        "blocked": 0,
+        "candidates": 0,
+        "points": 72,
+        "previous_agreement": 0,
+        "previous_independent_quantity": 0,
+        "reason_aligned": 2,
+        "reason_no_unique_source": 4,
+        "reason_operation_disagreement": 14,
+        "reason_unbound_count": 8,
+        "reason_unbound_delta": 24,
+        "reason_unbound_rate": 8,
+        "reason_unbound_ratio": 10,
+        "reason_unresolved_basis": 2,
+        "state_conflict": 2,
+        "state_insufficient": 70
+      }
+    },
+    "sources": 52
+  },
+  "study": {
+    "code": {
+      "scripts/capture_event_coref.py": "d2311be6c4867942693b712b3bf9b6fcc9e4795aa8a17384bbeef991637ca780",
+      "scripts/capture_event_gliner.py": "acd718f5f3a76a597d7c214353489f857196fe68c7a42dffff44e4f4109b1f06",
+      "scripts/capture_event_pairs.py": "b8c05aaa9916e99349efaa24db86affe2f7a67a38c9830c3fc3d2dea55a7b306",
+      "scripts/capture_event_qwen.py": "8d23f05d85f54f4659849e32752839adcd355377ac0c2cc798bf1ab9b840e1cb",
+      "scripts/capture_multifact_syntax.py": "da55fcef71e2da93f4d09ea96f786cd6df32a8a16c0ab1703ea5a728651087ba",
+      "scripts/diagnose_events.py": "8173ee2ac439003e3e47976a6a22ef6655daef8b844bff05d16a76c9c4ab4bd1",
+      "scripts/diagnose_multifacts.py": "4ec8ab2949785965580d49e92bbbc3e6aec463977141a58d5d4e1b78a87ef6e1",
+      "scripts/diagnose_relations.py": "aa6fcdc5989fc66a314fdb4116ea5dc60f8925b60b21815299cf82a1889db043",
+      "scripts/event_alignment.py": "f368103a5ae6f00a8bb7b0f507164af95d757333eb49b42084a895aaed494551",
+      "scripts/event_evidence.py": "6770f72c5d205054ebbadebe500ca013475a61ecba9c8b12cd047d055c52bd00",
+      "scripts/event_inputs.py": "73924cfcf41485a0a0c27a236b93a63578111ba4a3f4e4f1e528835db4412646",
+      "scripts/event_pairs.py": "27c438bb9ca3570af658c352ae4fa64a7c94b6338bd5d48d9601fa3bc54dc4ff",
+      "scripts/event_roles.py": "7a9292636f65dd963c0e5dfb00103aabe81dfa3828b50d23db399872354d7e4f",
+      "scripts/event_transfer.py": "3225276c2a48a88521b39e4fde7c34208675da631911cb957d26db89d7241f49",
+      "scripts/freeze_reading_multifacts.py": "a349751e92654fb2444568a43e7e3008b8804de35cb5c6884602e98f5d61c398",
+      "scripts/freeze_relations.py": "570c8bf04f6de5f38e6c73c90c25f91038f61f353d3fa2392b911fc57badf2c4",
+      "scripts/multifact_inputs.py": "1f0b379599f6638d35d6c04c521fa32df44a075a9a0d4587db84501c52f956ea",
+      "scripts/relation_archive.py": "c6a76ab96d5bda3b2a89395f3a69246015cdbf7ca8b27d808982d5cbf76e443e",
+      "scripts/relation_frames.py": "90329e4250bdc33e7d53d6841ced5338504a4b31a8b3680313bf33cc141560aa",
+      "scripts/relation_math.py": "490ac96bb549fabdcabce80321982600677344eca040cb3e2a0016a9d703d4ce",
+      "scripts/relation_paths.py": "d6d2fe7912264e34ecb75d22e6c580e894a845d32802a90e288710e44d0cc59d",
+      "scripts/relation_proof.py": "f6baef791f13691b02cef3cf383eb5e5038a254918f548af146775f482d5da30",
+      "scripts/relation_witness.py": "91c32c3cb4d5c9fdb6b439d2175a0653f5328a72f2f332ea5f69cb5b46da1c53",
+      "scripts/tests/test_relation_archive.py": "1c4d39973afa1b99b873bf5a2709aed34f74f26f5f0cc5d57a9207bc9813729e",
+      "scripts/tests/test_relation_competitors.py": "c395d33cc7e545d2107f98d0c0720967791b34cd76b1165e4acb580f6607ae07",
+      "scripts/tests/test_relation_freeze.py": "0cbd0de83b2a53d53ae30f9fbfc29ae2101fd7308b806ea856ddf4208ad40cc9",
+      "scripts/tests/test_relation_math.py": "a27f3cd679727257541929d290a07b8d93e11b187fdfd37109bdabe907c45de3",
+      "scripts/tests/test_relation_study.py": "bf2e60533b2e3aefefc62eae5ab547cf706030e4cc57ebeeda922f23962df319",
+      "scripts/tests/test_relation_witness.py": "0378a83938d9c80eb5e3adb1244645ce8024a8c94cc1faad4647e83399821bf9",
+      "services/grader/src/edu_grader/reading.py": "6e96ba69db34c9e4fdc57e440f79b3495dd56df37c9f4aaa92c3e214c062a04d",
+      "services/grader/src/edu_grader/reading_alignment.py": "fdda5905801a5b0b8774f31b8a0b7b57aa22fab915c3f0fa1fda36e53ce263fe",
+      "services/grader/src/edu_grader/reading_amounts.py": "2d64bb9c13897f2b433da9d01e0037f9afc2dba5fa4dcd1dcaa46ab26bbc254d",
+      "services/grader/src/edu_grader/reading_answer_slots.py": "8339acb2b46ee2357aa65cb0298b4b94c832d994bf30ad5766ec92c2e4cd5723",
+      "services/grader/src/edu_grader/reading_assignment.py": "f79015f96f69c018bf61efc7e210f68f7431973f272a3edcf575aede22f42a96",
+      "services/grader/src/edu_grader/reading_assistance.py": "e734788d247b7a391a1ca76e2ded736b4326d3b467b385b113fbfb6b5ce5c90d",
+      "services/grader/src/edu_grader/reading_dependencies.py": "59cd998120cc7fd15d2761bd173bd46b4f3fea491b55907af6880e6c6b0cec53",
+      "services/grader/src/edu_grader/reading_event_alignment.py": "5afdcf03917954b06b6c0cfc7a9a5bcf82194c208858f9421fff34f77df20013",
+      "services/grader/src/edu_grader/reading_facts.py": "5d07c87f5ad78519b2ade195bfc19140186d52aa3d1beb3e22ef3c2360b4111d",
+      "services/grader/src/edu_grader/reading_links.py": "495bf93ed71294f409c333e82868bd0acc12b7b6e3e3f70cf1d2a4ca7a4b856a",
+      "services/grader/src/edu_grader/reading_local.py": "22b53a2ed658e63f19e226b06546390ee720096725ca1e673e7d198b9da4eb5a",
+      "services/grader/src/edu_grader/reading_multifact_extraction.py": "a15b288f45d164c0c4f8cfa938383a8cd38258b0b4c6836c256a3d1fdab45fdf",
+      "services/grader/src/edu_grader/reading_multifact_links.py": "4d8811522627799aac44b981a0501a8a99fb8fc642ab58e3a7879613f95d3b45",
+      "services/grader/src/edu_grader/reading_multifact_review.py": "4a72911597c86294286f25f77c0e978a6b7d13626209323e2dab089ea5627974",
+      "services/grader/src/edu_grader/reading_multifacts.py": "0938f497d7acedd5c1d37970431b3c5d7d2869387cdb24f3d196e02b7cef7284",
+      "services/grader/src/edu_grader/reading_nli.py": "5af571da3937de77aaed24da9bee45b5fbb295190a03c6322d654d2a25bf34c7",
+      "services/grader/src/edu_grader/reading_paths.py": "11ba553a25a73a0063b3c0c5d49188155329e8009dffc141931a03e9ef5c3876",
+      "services/grader/src/edu_grader/reading_quantities.py": "c0d0726bebd27500b2b6dce8d6c611fea3be62162433f81ffbc8264b02f05f33",
+      "services/grader/src/edu_grader/reading_review_risks.py": "d018f5248c5cdd6b21758a44b2e816654b18342304f168d3985910421968e394",
+      "services/grader/src/edu_grader/reading_role_review.py": "86aeae0121c19ffde13b3345704ba167ee1db065a54472f870f82ce99fd05a72"
+    },
+    "development_only": true,
+    "fact_schema": "reading-relation-v1",
+    "fixtures": {
+      "reading_relation_answer_syntax_v1.json": "cac73b2a562a063374c41058e9166e07436d6d0b16e7a48127fa6cf64e3ca651",
+      "reading_relation_answers_v1.json": "a4c07fe212e245ade6d98a6d2114f22edb7391cfbc47784a3951f9e5b97aa192",
+      "reading_relation_lexicon_v1.json": "e17cf6dd348e55680e1186c31ae1b7443651656a79db44059aacc8bcb3c72302",
+      "reading_relations_syntax_v1.json": "7b9a98b7a308bdff102b120d5b1baddf384bed0cabff9be2175d874fffdbd50e",
+      "reading_relations_v1.json": "373461396e0b6a16ef066c16902a0a0e1daaecc9fa2a6d5a2b6e911b382ccd61"
+    },
+    "full_syntax_sha256": "d7abfbdaf2697c302fa2a8af3ad0a0b842f3c48f8ee24971e545600156c32e0b",
+    "lexicon_sha256": "c347a513298d21b95ef5038b25bcebee2b41b4c842c434ae255c01da668a13dc",
+    "packages": {
+      "networkx": "3.7",
+      "number-parser": "0.3.2",
+      "pint": "0.26.2",
+      "pydantic": "2.14.4",
+      "scipy": "1.18.1"
+    },
+    "schema_version": "reading-relations-study-v1",
+    "v11_sha256": "00cde18b486dc4101028908e423a9eff74870253fb29c53bffaa90325a123403",
+    "v8_sha256": "9b35192744d45751854d7627d4820a3f440f00f4422456b18f6a959f5f75c62b"
+  },
+  "synthetic": {
+    "combined": {
+      "exact": 26,
+      "expected_insufficient": 15,
+      "expected_linked": 11,
+      "false_conflict": 0,
+      "false_support": 0,
+      "total": 26,
+      "wrong_path": 0
+    },
+    "end_to_end": {
+      "exact": 12,
+      "expected_conflict": 1,
+      "expected_insufficient": 8,
+      "expected_supported": 3,
+      "false_conflict": 0,
+      "false_support": 0,
+      "total": 12,
+      "wrong_path": 0
+    },
+    "relations": {
+      "exact": 25,
+      "expected_conflict": 7,
+      "expected_insufficient": 9,
+      "expected_supported": 9,
+      "false_conflict": 0,
+      "false_support": 0,
+      "total": 25,
+      "wrong_path": 0
+    },
+    "verbnet": {
+      "exact": 24,
+      "expected_insufficient": 15,
+      "expected_linked": 11,
+      "false_conflict": 0,
+      "false_support": 0,
+      "total": 26,
+      "wrong_path": 0
+    }
+  }
+}
