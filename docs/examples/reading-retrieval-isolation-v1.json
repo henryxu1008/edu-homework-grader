@@ -1,0 +1,125 @@
+{
+  "development_only": true,
+  "original_receipt": "6e66da4848f05ebb7cb50bd66f4b1ff5d782045f0700865f98c7fa6637711497",
+  "source_sha256": "98e0624912831d652481e14326cfa762d760a8c19fbc458c7dc9d1e2704c748b",
+  "version": "reading-retrieval-isolation-v1",
+  "without_enhanced_arcs": {
+    "srl": {
+      "counts": {
+        "all_steps": 15,
+        "complete": 9,
+        "complete_pairs": 2,
+        "covered_steps": 52,
+        "extra_support": 0,
+        "local_differences": 0,
+        "missing": 21,
+        "missing_support": 1,
+        "parsed_quantities": 13,
+        "paths": 34,
+        "primary": 10,
+        "question_mentions": 30,
+        "retrieved": 13,
+        "rival_terminal": 0,
+        "steps": 78,
+        "support_required": 8,
+        "terminal": 13
+      },
+      "paths_with_join": {
+        "alias": {
+          "complete": 0,
+          "paths": 7
+        },
+        "bridge": {
+          "complete": 5,
+          "paths": 15
+        },
+        "pronoun": {
+          "complete": 0,
+          "paths": 5
+        },
+        "repeat": {
+          "complete": 4,
+          "paths": 12
+        }
+      }
+    },
+    "srl_coref": {
+      "counts": {
+        "all_steps": 15,
+        "complete": 10,
+        "complete_pairs": 3,
+        "covered_steps": 52,
+        "extra_support": 0,
+        "local_differences": 0,
+        "missing": 21,
+        "missing_support": 0,
+        "parsed_quantities": 13,
+        "paths": 34,
+        "primary": 10,
+        "question_mentions": 30,
+        "retrieved": 13,
+        "rival_terminal": 0,
+        "steps": 78,
+        "support_required": 8,
+        "terminal": 13
+      },
+      "paths_with_join": {
+        "alias": {
+          "complete": 0,
+          "paths": 7
+        },
+        "bridge": {
+          "complete": 5,
+          "paths": 15
+        },
+        "pronoun": {
+          "complete": 1,
+          "paths": 5
+        },
+        "repeat": {
+          "complete": 4,
+          "paths": 12
+        }
+      }
+    },
+    "syntax": {
+      "counts": {
+        "all_steps": 24,
+        "complete": 12,
+        "complete_pairs": 3,
+        "covered_steps": 67,
+        "extra_support": 0,
+        "local_differences": 0,
+        "missing": 22,
+        "missing_support": 0,
+        "parsed_quantities": 12,
+        "paths": 34,
+        "primary": 12,
+        "question_mentions": 30,
+        "retrieved": 12,
+        "rival_terminal": 0,
+        "steps": 78,
+        "support_required": 8,
+        "terminal": 12
+      },
+      "paths_with_join": {
+        "alias": {
+          "complete": 1,
+          "paths": 7
+        },
+        "bridge": {
+          "complete": 6,
+          "paths": 15
+        },
+        "pronoun": {
+          "complete": 1,
+          "paths": 5
+        },
+        "repeat": {
+          "complete": 5,
+          "paths": 12
+        }
+      }
+    }
+  }
+}

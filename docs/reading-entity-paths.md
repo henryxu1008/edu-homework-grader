@@ -2,7 +2,7 @@
 
 基线为 [PR #196](https://github.com/henryxu1008/edu-homework-grader/pull/196) 合并后的 `53efb38`。输入核对见 `3416e55`，证据契约和检索见 `fc6e57d`，离线对照见 `fe83463`。[公开回执](examples/reading-entity-paths-v1.json)记录代码、数据、模型版本及汇总数字。
 
-**34 条目标路径中，基础句法覆盖了 15 条的证据位置，组合检索覆盖了 22 条。** 在 17 篇原文中，两条路径都覆盖的有 9 篇。全部结果只供教师复核。没有调整历史候选、自动分数或生产配置。历史样本已经揭盲，本次开发包含基于失败分析的迭代，不能用它估计新题正确率。
+**34 条目标路径中，完全移除增强依存后的基础句法覆盖了 12 条的证据位置，组合检索覆盖了 22 条。** 在 17 篇原文中，两条路径都覆盖的有 9 篇。全部结果只供教师复核。没有调整历史候选、自动分数或生产配置。历史样本已经揭盲，本次开发包含基于失败分析的迭代，不能用它估计新题正确率。
 
 ## 标注范围和独立性
 
@@ -34,14 +34,16 @@
 
 ## 七组离线对照
 
+合并前独立复核发现，原回执的三组非增强框架在判断同一谓词的影响范围时仍然读取了 pyBART 的增强边。该共享过滤器下三组证据位置覆盖分别是 15、10、11。保留原 ZIP 和回执，使用 [隔离对照回执](examples/reading-retrieval-isolation-v1.json) 补充修正。下表的基础句法、语义角色、语义角色与指代三组在生成框架和检索前均移除了增强边。后两组仍用基础句法核对谓词、论元、范围和数量。其余四组沿用增强输入。
+
 “局部步骤”要求谓词位置、句子编号、省略状态吻合，且两个角色分别覆盖裁定片段。“主线”还要求步骤数和顺序一致，最终数量落入对应的目标片段。“含补充句”再要求额外句子编号集合完全一致。这里比较的是证据位置覆盖，未逐项判定连接语义、角色释义、运算、单位或学生作答的正确性。
 
 | 输入 | 局部步骤 / 78 | 返回路径 / 34 | 主线 / 34 | 含补充句 / 34 | 双路径覆盖 / 17 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 基础句法 | 67 | 15 | 15 | 15 | 3 |
+| 基础句法 | 67 | 12 | 12 | 12 | 3 |
 | 增强句法 | 74 | 20 | 20 | 20 | 8 |
-| 语义角色 | 52 | 14 | 11 | 10 | 2 |
-| 语义角色与指代 | 52 | 14 | 11 | 11 | 3 |
+| 语义角色 | 52 | 13 | 10 | 9 | 2 |
+| 语义角色与指代 | 52 | 13 | 10 | 10 | 3 |
 | 增强句法与指代 | 74 | 20 | 20 | 20 | 8 |
 | 增强句法与语义角色 | 74 | 22 | 22 | 21 | 8 |
 | 三者组合 | 74 | 22 | 22 | 22 | 9 |
@@ -76,6 +78,9 @@ if ((Get-FileHash $inputs).Hash -ne $expected.archive.sha256) { throw 'Input mis
 python scripts/diagnose_paths.py "$e/reading-review-v8.zip" "$e/reading-v11-semantic/reading-events-v1.zip" "$e/reading-v12-evidence/reading-relations-v1.zip" "$e/reading-operand-pilot-v1/operand-pilot-v1.zip" $inputs $run
 if ($LASTEXITCODE) { throw 'Replay failed' }
 if ((Get-FileHash "$run/reading-paths-v1.zip").Hash -ne $expected.archive.sha256) { throw 'Replay mismatch' }
+python scripts/isolate_retrieval.py "$e/reading-review-v8.zip" "$e/reading-v11-semantic/reading-events-v1.zip" "$e/reading-v12-evidence/reading-relations-v1.zip" "$e/reading-operand-pilot-v1/operand-pilot-v1.zip" $inputs "$run/isolation.json"
+if ($LASTEXITCODE) { throw 'Isolated replay failed' }
+if ((Get-Content "$run/isolation.json" -Raw).Replace("`r`n","`n") -cne (Get-Content docs/examples/reading-retrieval-isolation-v1.json -Raw).Replace("`r`n","`n")) { throw 'Isolation mismatch' }
 ```
 
 私有 ZIP 保存 2 份独立标注、2 版裁定、原文与模型输入输出、事实结构、17 份事件记录、238 条对照路径和 86 条历史映射。模型权重不入包。双份归档位于用户文档的 `edu-homework-grader-evals/reading-entity-paths-v1` 与本工作树的 `artifacts/ai-evaluation/reading-v13`。只有去除原文的汇总回执进入 Git。
