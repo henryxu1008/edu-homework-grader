@@ -42,7 +42,7 @@ def test_frozen_synthetic_extraction(study, tmp_path, model, digest, correct):
         pytest.importorskip(module)
     root = Path(__file__).resolve().parents[2]
     receipt = json.loads(
-        (root / "docs/examples/reading-multifacts-v1.json").read_bytes()
+        (root / "docs/examples/reading-multifacts-v2.json").read_bytes()
     )
     assert receipt["schema_version"] == "reading-multifacts-receipt-v1"
     assert receipt["contrasts_sha256"] == study.FIXTURE_SHA256

@@ -1,0 +1,477 @@
+{
+  "archive_sha256": "9b35192744d45751854d7627d4820a3f440f00f4422456b18f6a959f5f75c62b",
+  "baseline_manifest_sha256": "5999aee66858313a0589bbbb51f4a2b00b67f52deb0e20d90f5fda8506e2bbb5",
+  "baseline_revision": "dbdd2b05c53acc6b88a44b46b8ef0bc15136800e",
+  "cohort": {
+    "answers": 71,
+    "complete_points": 99,
+    "dual_points": 86,
+    "original_points": 103,
+    "points": 102,
+    "questions": 45,
+    "reasons": {
+      "insufficient/cardinality": 11,
+      "insufficient/claim": 47,
+      "insufficient/identifier": 1,
+      "insufficient/owner": 7,
+      "insufficient/rate_structure": 1,
+      "insufficient/referent": 23,
+      "insufficient/role": 8,
+      "insufficient/unresolved": 4
+    }
+  },
+  "comparison": "union of v9 and eligible proposals, not replacement scoring",
+  "contrasts_sha256": "33459ffe0855fdd149df29d4c5b5d14add51d630f4f8916f3a66552d80021df9",
+  "development_revision": "bc07f6e3e8e29cbf28ae2486046ecc440ea178ee",
+  "group": "official B",
+  "libraries": {
+    "networkx": "3.7",
+    "number-parser": "0.3.2",
+    "pint": "0.26.2",
+    "scipy": "1.18.1"
+  },
+  "local_bundle": {
+    "file": "reading-multifacts-v2.zip",
+    "manifest_sha256": "6bf0edf2b77bf8753b44f057ed3a3f53ee2c41d3a7969a82238e679e6ebe46b5",
+    "sha256": "4212b8e687d0aa471d1a9a8925760c4f5a2fb76c53f61097cbdf304c33f42f41"
+  },
+  "models": {
+    "sm": {
+      "arms": {
+        "basic": {
+          "annotated": {
+            "answers": 48,
+            "correct": 96,
+            "correct_conflict": 20,
+            "correct_insufficient": 29,
+            "correct_supported": 47,
+            "exact": 48,
+            "exact_by_kind": {
+              "ambiguous": 8,
+              "distractor": 8,
+              "partial": 8,
+              "reordered": 8,
+              "standard": 8,
+              "swapped": 8
+            },
+            "expected_conflict": 20,
+            "expected_insufficient": 29,
+            "expected_supported": 47,
+            "false_conflict": 0,
+            "false_support": 0,
+            "points": 96
+          },
+          "development": {
+            "after_exact": 597,
+            "after_zero_errors": 0,
+            "answers": 688,
+            "before_exact": 597,
+            "before_zero_errors": 0,
+            "blocked": 102,
+            "new_false_support": 0,
+            "new_without_complete_citations": 0,
+            "recovered_answers": 0,
+            "recovered_blocked": 1,
+            "regressed_answers": 0,
+            "remaining_by_assignment": {
+              "citation_path": {
+                "assigned": 5,
+                "no_observations": 20,
+                "unassigned": 27
+              },
+              "outside_named_pair": {
+                "no_observations": 8,
+                "unassigned": 1
+              },
+              "prior_guard": {
+                "assigned": 1,
+                "no_observations": 13,
+                "unassigned": 6
+              },
+              "question_identity": {
+                "no_observations": 7,
+                "unassigned": 4
+              },
+              "unmatched": {
+                "no_observations": 5,
+                "unassigned": 4
+              }
+            },
+            "remaining_reasons": {
+              "citation_path": 52,
+              "outside_named_pair": 9,
+              "prior_guard": 20,
+              "question_identity": 11,
+              "unmatched": 9
+            },
+            "swapped": 36,
+            "swapped_errors": 0,
+            "zero": 476
+          },
+          "extracted": {
+            "answers": 48,
+            "correct": 89,
+            "correct_conflict": 18,
+            "correct_insufficient": 29,
+            "correct_supported": 42,
+            "exact": 42,
+            "exact_by_kind": {
+              "ambiguous": 8,
+              "distractor": 7,
+              "partial": 8,
+              "reordered": 6,
+              "standard": 7,
+              "swapped": 6
+            },
+            "expected_conflict": 20,
+            "expected_insufficient": 29,
+            "expected_supported": 47,
+            "false_conflict": 0,
+            "false_support": 0,
+            "points": 96
+          },
+          "trace_sha256": "5a5fa8aedd392ebd0fa0116e8fc73ca4156afcd2a93ca09132dfb3ff03588bba"
+        },
+        "enhanced": {
+          "annotated": {
+            "answers": 48,
+            "correct": 96,
+            "correct_conflict": 20,
+            "correct_insufficient": 29,
+            "correct_supported": 47,
+            "exact": 48,
+            "exact_by_kind": {
+              "ambiguous": 8,
+              "distractor": 8,
+              "partial": 8,
+              "reordered": 8,
+              "standard": 8,
+              "swapped": 8
+            },
+            "expected_conflict": 20,
+            "expected_insufficient": 29,
+            "expected_supported": 47,
+            "false_conflict": 0,
+            "false_support": 0,
+            "points": 96
+          },
+          "development": {
+            "after_exact": 597,
+            "after_zero_errors": 0,
+            "answers": 688,
+            "before_exact": 597,
+            "before_zero_errors": 0,
+            "blocked": 102,
+            "new_false_support": 0,
+            "new_without_complete_citations": 0,
+            "recovered_answers": 0,
+            "recovered_blocked": 1,
+            "regressed_answers": 0,
+            "remaining_by_assignment": {
+              "citation_path": {
+                "assigned": 5,
+                "no_observations": 20,
+                "unassigned": 27
+              },
+              "outside_named_pair": {
+                "no_observations": 8,
+                "unassigned": 1
+              },
+              "prior_guard": {
+                "assigned": 1,
+                "no_observations": 13,
+                "unassigned": 6
+              },
+              "question_identity": {
+                "no_observations": 7,
+                "unassigned": 4
+              },
+              "unmatched": {
+                "no_observations": 5,
+                "unassigned": 4
+              }
+            },
+            "remaining_reasons": {
+              "citation_path": 52,
+              "outside_named_pair": 9,
+              "prior_guard": 20,
+              "question_identity": 11,
+              "unmatched": 9
+            },
+            "swapped": 36,
+            "swapped_errors": 0,
+            "zero": 476
+          },
+          "extracted": {
+            "answers": 48,
+            "correct": 92,
+            "correct_conflict": 19,
+            "correct_insufficient": 29,
+            "correct_supported": 44,
+            "exact": 45,
+            "exact_by_kind": {
+              "ambiguous": 8,
+              "distractor": 8,
+              "partial": 8,
+              "reordered": 6,
+              "standard": 8,
+              "swapped": 7
+            },
+            "expected_conflict": 20,
+            "expected_insufficient": 29,
+            "expected_supported": 47,
+            "false_conflict": 0,
+            "false_support": 0,
+            "points": 96
+          },
+          "trace_sha256": "0567da87c47652ecf660617c92c4eb16e923cc031368d4056b8eb228f1bcdf87"
+        }
+      },
+      "parser": {
+        "model": "en_core_web_sm",
+        "model_version": "3.8.0",
+        "pybart_version": "2.2.6",
+        "schema_version": "reading-multifact-syntax-v1",
+        "spacy_version": "3.8.21"
+      },
+      "paths": {
+        "blocked": 86,
+        "blocked_linked": 17,
+        "blocked_wrong_owner": 0,
+        "complete": 628,
+        "complete_linked": 125,
+        "complete_wrong_owner": 0
+      },
+      "report_sha256": "a1a50b50586695ca39bd71d05ac9fc6119856baab492abe198bfaa69f8818ee9",
+      "syntax_sha256": "0e9caf7484dacc203e2b1d1c963f9d5cab63cb746f7611760fe9f63ce3ea227a"
+    },
+    "trf": {
+      "arms": {
+        "basic": {
+          "annotated": {
+            "answers": 48,
+            "correct": 96,
+            "correct_conflict": 20,
+            "correct_insufficient": 29,
+            "correct_supported": 47,
+            "exact": 48,
+            "exact_by_kind": {
+              "ambiguous": 8,
+              "distractor": 8,
+              "partial": 8,
+              "reordered": 8,
+              "standard": 8,
+              "swapped": 8
+            },
+            "expected_conflict": 20,
+            "expected_insufficient": 29,
+            "expected_supported": 47,
+            "false_conflict": 0,
+            "false_support": 0,
+            "points": 96
+          },
+          "development": {
+            "after_exact": 597,
+            "after_zero_errors": 0,
+            "answers": 688,
+            "before_exact": 597,
+            "before_zero_errors": 0,
+            "blocked": 102,
+            "new_false_support": 0,
+            "new_without_complete_citations": 0,
+            "recovered_answers": 0,
+            "recovered_blocked": 1,
+            "regressed_answers": 0,
+            "remaining_by_assignment": {
+              "citation_path": {
+                "assigned": 5,
+                "no_observations": 19,
+                "unassigned": 26
+              },
+              "outside_named_pair": {
+                "no_observations": 8,
+                "unassigned": 1
+              },
+              "prior_guard": {
+                "assigned": 2,
+                "no_observations": 13,
+                "unassigned": 5
+              },
+              "question_identity": {
+                "no_observations": 7,
+                "unassigned": 4
+              },
+              "unmatched": {
+                "no_observations": 6,
+                "unassigned": 5
+              }
+            },
+            "remaining_reasons": {
+              "citation_path": 50,
+              "outside_named_pair": 9,
+              "prior_guard": 20,
+              "question_identity": 11,
+              "unmatched": 11
+            },
+            "swapped": 36,
+            "swapped_errors": 0,
+            "zero": 476
+          },
+          "extracted": {
+            "answers": 48,
+            "correct": 91,
+            "correct_conflict": 19,
+            "correct_insufficient": 29,
+            "correct_supported": 43,
+            "exact": 44,
+            "exact_by_kind": {
+              "ambiguous": 8,
+              "distractor": 7,
+              "partial": 8,
+              "reordered": 7,
+              "standard": 7,
+              "swapped": 7
+            },
+            "expected_conflict": 20,
+            "expected_insufficient": 29,
+            "expected_supported": 47,
+            "false_conflict": 0,
+            "false_support": 0,
+            "points": 96
+          },
+          "trace_sha256": "33a0637926c9155f22c7ffaf13d2499c77cb45cbe4d74e27f53124b1b74bdb27"
+        },
+        "enhanced": {
+          "annotated": {
+            "answers": 48,
+            "correct": 96,
+            "correct_conflict": 20,
+            "correct_insufficient": 29,
+            "correct_supported": 47,
+            "exact": 48,
+            "exact_by_kind": {
+              "ambiguous": 8,
+              "distractor": 8,
+              "partial": 8,
+              "reordered": 8,
+              "standard": 8,
+              "swapped": 8
+            },
+            "expected_conflict": 20,
+            "expected_insufficient": 29,
+            "expected_supported": 47,
+            "false_conflict": 0,
+            "false_support": 0,
+            "points": 96
+          },
+          "development": {
+            "after_exact": 597,
+            "after_zero_errors": 0,
+            "answers": 688,
+            "before_exact": 597,
+            "before_zero_errors": 0,
+            "blocked": 102,
+            "new_false_support": 0,
+            "new_without_complete_citations": 0,
+            "recovered_answers": 0,
+            "recovered_blocked": 1,
+            "regressed_answers": 0,
+            "remaining_by_assignment": {
+              "citation_path": {
+                "assigned": 5,
+                "no_observations": 19,
+                "unassigned": 26
+              },
+              "outside_named_pair": {
+                "no_observations": 8,
+                "unassigned": 1
+              },
+              "prior_guard": {
+                "assigned": 2,
+                "no_observations": 13,
+                "unassigned": 5
+              },
+              "question_identity": {
+                "no_observations": 7,
+                "unassigned": 4
+              },
+              "unmatched": {
+                "no_observations": 6,
+                "unassigned": 5
+              }
+            },
+            "remaining_reasons": {
+              "citation_path": 50,
+              "outside_named_pair": 9,
+              "prior_guard": 20,
+              "question_identity": 11,
+              "unmatched": 11
+            },
+            "swapped": 36,
+            "swapped_errors": 0,
+            "zero": 476
+          },
+          "extracted": {
+            "answers": 48,
+            "correct": 94,
+            "correct_conflict": 20,
+            "correct_insufficient": 29,
+            "correct_supported": 45,
+            "exact": 47,
+            "exact_by_kind": {
+              "ambiguous": 8,
+              "distractor": 8,
+              "partial": 8,
+              "reordered": 7,
+              "standard": 8,
+              "swapped": 8
+            },
+            "expected_conflict": 20,
+            "expected_insufficient": 29,
+            "expected_supported": 47,
+            "false_conflict": 0,
+            "false_support": 0,
+            "points": 96
+          },
+          "trace_sha256": "305114ee9d4596038809fa7b7c33ba4f6f9ca1823b0412ca6027a03bd5459023"
+        }
+      },
+      "parser": {
+        "model": "en_core_web_trf",
+        "model_version": "3.8.0",
+        "pybart_version": "2.2.6",
+        "schema_version": "reading-multifact-syntax-v1",
+        "spacy_version": "3.8.21"
+      },
+      "paths": {
+        "blocked": 86,
+        "blocked_linked": 19,
+        "blocked_wrong_owner": 0,
+        "complete": 628,
+        "complete_linked": 127,
+        "complete_wrong_owner": 0
+      },
+      "report_sha256": "8a0b4c2d7da35b7e9c92c96024a68d8fe267137c21b5a1cb20f46454ef8ef78e",
+      "syntax_sha256": "900edbd47eed1787681ccdc7b6bc210654d9a41c3035caf3b79294a5e0babdd2"
+    }
+  },
+  "new_provider_calls": 0,
+  "production_changes": false,
+  "purpose": "offline development only, unblinded v8 and synthetic contrasts",
+  "replication": {
+    "byte_identical": [
+      "report.json",
+      "basic.jsonl",
+      "enhanced.jsonl"
+    ],
+    "distinct_input_paths": 2,
+    "hash_seeds": [
+      42,
+      97
+    ]
+  },
+  "runtime_python": "3.14.6",
+  "schema_version": "reading-multifacts-receipt-v1",
+  "synthetic_groups": 8,
+  "unique_texts": 1113
+}
