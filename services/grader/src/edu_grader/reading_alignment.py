@@ -10,6 +10,7 @@ from .reading import _NEGATION, _clauses, _contains, _words
 from .reading_assistance import _COLORS, AssistanceRequest
 from .reading_amounts import QuantityComparison, Comparison
 from .reading_quantities import (
+    PROPERTY_DIMENSIONS as _DIMENSIONS,
     compare_quantities,
     inspect_quantities,
     starts_with_quantity,
@@ -35,7 +36,8 @@ class Alignment:
 
 
 _PROPERTY = (
-    r"(?:length|height|distance|weight|mass|width|depth|cost|capacity|speed|rate|price|total)"
+    r"(?:length|height|distance|weight|mass|width|depth|thickness|"
+    r"cost|capacity|speed|rate|price|total)"
 )
 _MEASUREMENT = re.compile(
     rf"^(?:s {_PROPERTY} )?"
@@ -51,12 +53,6 @@ _AGENCY = re.compile(
 _LOCATION = re.compile(
     r"\b(north|south|east|west|above|below|beside|behind|under|between|near) "
     r"(?:of )?(.+)$"
-)
-_DIMENSIONS = (
-    {"length", "long"},
-    {"width", "wide"},
-    {"height", "high", "tall"},
-    {"depth", "deep"},
 )
 _MEASURED = re.compile(r"\b(?:measures?|measured|weighed|weighs?|weight|mass)\b")
 _PLACEMENT = re.compile(r"\b(?:left|leaves?|placed|puts?|set|sets|laid|stored|hid|parked)\b")

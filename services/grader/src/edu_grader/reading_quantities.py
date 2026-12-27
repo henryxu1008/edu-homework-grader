@@ -67,11 +67,20 @@ _NUMBER = re.compile(r"\d+(?:\.\d+|/\d+)?")
 _RATE_MARKER = re.compile(r"\b(?:every|per|each) (?=\d)")
 _PERIOD = {"daily": "day", "weekly": "week", "monthly": "month", "yearly": "year"}
 _PART = {"quarter": "1/4", "half": "1/2"}
-_DIMENSION = r"(?:long|wide|high|deep|tall|thick)"
+_DIMENSION_FORMS = (
+    ("length", "long"),
+    ("width", "wide"),
+    ("height", "high", "tall"),
+    ("depth", "deep"),
+    ("thickness", "thick"),
+)
+PROPERTY_DIMENSIONS = tuple(frozenset(group) for group in _DIMENSION_FORMS)
+_DIMENSION_NAMES = {adj: group[0] for group in _DIMENSION_FORMS for adj in group[1:]}
+_DIMENSION = "(?:" + "|".join(_DIMENSION_NAMES) + ")"
 _MIXED = re.compile(r"(?<![\w./])(\d+)(?:(?: ([a-z]+))? and | )(\d+/\d+)\b(?= ([a-z]+)|[.,!?;:]|$)")
 _MEASURE_PAIR = re.compile(
     rf"(?<![\w./])({_NUMBER.pattern}) *({_UNIT_NAME})"
-    rf"( and | |(?: {_DIMENSION})?(?: plus | *\+ *)(?:another )?)"
+    rf"( and | |(?: ({_DIMENSION}))?(?: plus | *\+ *)(?:another )?)"
     rf"({_NUMBER.pattern}) *({_UNIT_NAME})"
 )
 _PROFORM = re.compile(
@@ -179,12 +188,20 @@ def _joined_measure(text: str, registry) -> str:
         prefix,
     ):
         return text
-    if not re.fullmatch(
-        rf"(?: (?:{_DIMENSION}|later|earlier|altogether|in total))?[.,;!?]*",
-        suffix,
-    ):
+    ending = re.fullmatch(
+        rf"(?: (?:({_DIMENSION})|later|earlier|altogether|in total))?[.,;!?]*", suffix
+    )
+    if not ending:
         return text
-    a, first, join, b, second = match.groups()
+    a, first, join, leading, b, second = match.groups()
+    # Pint treats width and height alike. Preserve the property for the later
+    # question check, and never collapse two explicitly different properties.
+    trailing = ending[1]
+    if leading:
+        if trailing and _DIMENSION_NAMES[leading] != _DIMENSION_NAMES[trailing]:
+            raise ValueError("Incompatible measurement properties")
+        if not trailing:
+            suffix = f" {leading}{suffix}"
     left, right = _UNITS_BY_NAME[first], _UNITS_BY_NAME[second]
     if left == right or {left, right} & {"month", "year"}:
         return text

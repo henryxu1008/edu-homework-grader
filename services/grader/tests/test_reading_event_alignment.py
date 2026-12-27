@@ -9,6 +9,7 @@ from test_semantic_review import facts, finding, snapshot
 from triad_sample import EXAMPLES, KINDS, archived_request
 
 from edu_grader.contextual_reading import TextRange
+from edu_grader.reading_dependencies import Document, _events, _fingerprint
 from edu_grader.reading_event_alignment import _observations, _role, assess_event
 from edu_grader.reading_facts import prepare_facts
 from edu_grader.reading_role_review import review_roles, review_with_events
@@ -80,6 +81,54 @@ def test_unquoted_competing_fact_changes_only_the_strength_of_the_finding():
     short, _, _ = paired(1, False)
     assert (full.state, full.reason) == ("conflict", "other_event")
     assert (short.state, short.reason) == ("insufficient", "unbound_event")
+
+
+def _double_object_reply(*, reversed_roles=False, wrong_count=False):
+    # Retain the frozen "Daniel handed Eva several badges" dative parse.
+    # Supply the numeral token and its lemma from the paired count example.
+    req, syntax = archived_request(8)
+    tokens = list(syntax.answer.tokens)
+    if reversed_roles:
+        tokens[0], tokens[2] = (
+            tokens[0].model_copy(update={"lemma": tokens[2].lemma}),
+            tokens[2].model_copy(update={"lemma": tokens[0].lemma}),
+        )
+    source = syntax.source
+    value, _ = source.events[int(wrong_count)].counts[0]
+    number = source.tokens[value]
+    tokens[3] = tokens[3].model_copy(update={"dep": "nummod", "pos": "NUM", "lemma": number.lemma})
+    words = [req.text[a.start : a.end] for a in tokens]
+    words[3] = req.reading_material[number.start : number.end].lower()
+    if reversed_roles:
+        words[0], words[2] = words[2], words[0]
+    req.text = " ".join(words[:-1]) + words[-1]
+    start = 0
+    for i, word in enumerate(words):
+        start = req.text.index(word, start)
+        tokens[i] = tokens[i].model_copy(update={"start": start, "end": start + len(word)})
+        start += len(word)
+    arcs = tuple(tokens)
+    doc = Document(tokens=arcs, events=_events(arcs))
+    syntax = syntax.model_copy(update={"answer": doc, "request_sha256": _fingerprint(req)})
+    _, baseline = snapshot(req.text, req.reading_material, req.rule, req.prompt)
+    return req, syntax, baseline, facts(finding(source_ids=[1, 2]))
+
+
+def test_double_object_vs_prepositional_dative_preserves_prior_decision():
+    req, syntax, baseline, findings = _double_object_reply()
+    old, prior = review_roles(req, baseline, findings)
+    assert old.points[0].semantic.status == "supported" and not old.points[0].risks
+    new, reasons, (decision,) = review_with_events(req, baseline, findings, syntax)
+    assert (decision.state, decision.reason) == ("insufficient", "link_form")
+    assert new == old and reasons == prior
+
+
+@pytest.mark.parametrize("change", ["reversed_roles", "wrong_count"])
+def test_dative_alternation_cannot_hide_a_role_swap_or_wrong_amount(change):
+    req, syntax, baseline, findings = _double_object_reply(**{change: True})
+    new, _, (decision,) = review_with_events(req, baseline, findings, syntax)
+    assert decision.reason != "link_form"
+    assert new.points[0].risks
 
 
 def test_count_matching_is_per_predicate_and_never_grants_credit():

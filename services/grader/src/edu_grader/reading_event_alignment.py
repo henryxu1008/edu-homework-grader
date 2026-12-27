@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from .contextual_reading import TextRange
@@ -135,6 +135,40 @@ def _observations(doc: Document, raw: str, quotes: Sequence[TextRange]) -> list[
     return result
 
 
+def _dative_alternation(
+    request: AssistanceRequest,
+    evidence: DependencyEvidence,
+    ref: _Observation,
+    answer: _Observation,
+) -> bool:
+    """A bare indirect object can be the same recipient as a verb's to-phrase."""
+    if (
+        len(ref.role.links) != 1
+        or len(answer.role.links) != 1
+        or replace(ref.role, links=answer.role.links) != answer.role
+    ):
+        return False
+    ((left, expected),) = ref.role.links
+    ((right, stated),) = answer.role.links
+    if expected != stated or (left is None) == (right is None):
+        return False
+
+    for doc, raw, item in (
+        (evidence.source, request.reading_material, ref),
+        (evidence.answer, request.text, answer),
+    ):
+        event = next(e for e in doc.events if e.predicate == item.predicate)
+        ((prep, target),) = event.links
+        # Neither an object modifier nor a different relation (from, for, ...)
+        # can be silently treated as a recipient of this action.
+        token = doc.tokens[target if prep is None else prep]
+        if token.head != item.predicate or (
+            prep is not None and raw[token.start : token.end].casefold() != "to"
+        ):
+            return False
+    return True
+
+
 def assess_event(
     request: AssistanceRequest,
     evidence: DependencyEvidence,
@@ -177,13 +211,19 @@ def assess_event(
     # assertion is false. A conflict requires a different quantity for that
     # very event in an eligible citation. Never use an uncited distractor.
     matching = [s for s in source if s.role == answer.role]
-    if len(matching) != 1:
+    alternate = not matching and _dative_alternation(request, evidence, ref, answer)
+    if len(matching) != 1 and not alternate:
         return EventDecision("insufficient", "unbound_event", *positions)
-    (witness,) = matching
+    witness = ref if alternate else matching[0]
     result = inspect_quantities(
         request.reading_material[witness.quantity.start : witness.quantity.end],
         request.text[answer.quantity.start : answer.quantity.end],
     )
+    if alternate:
+        # A change of grammatical form does not independently prove the
+        # event. Preserve the prior assessment only for a verified quantity.
+        reason = "link_form" if result.result == "equivalent" else "unbound_event"
+        return EventDecision("insufficient", reason, *positions)
     if result.result == "conflict":
         return EventDecision(
             "conflict",

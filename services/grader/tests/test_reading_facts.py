@@ -209,6 +209,34 @@ def test_dimensionally_equal_values_must_express_the_requested_relation(compleme
     assert not two.risks
 
 
+@pytest.mark.parametrize(
+    "dimension,expression,ok",
+    [
+        ("wide", "50 cm high plus 500 mm wide", False),
+        ("high", "50 cm wide + 500 mm high", False),
+        ("wide", "50 cm high plus 500 mm", False),
+        ("thick", "50 cm deep plus 500 mm", False),
+        ("wide", "50 cm wide plus another 500 mm", True),
+        ("wide", "50 cm + 500 mm wide", True),
+        ("high", "50 cm tall plus 500 mm high", True),
+    ],
+)
+def test_added_measurements_preserve_the_requested_property(dimension, expression, ok):
+    pytest.importorskip("pint")
+    pytest.importorskip("number_parser")
+    reference = f"one meter {dimension}"
+    req, old = snapshot(
+        f"The box was {expression}.",
+        f"The box was {reference}.",
+        rubric(("", reference, "100 cm")),
+        f"How {dimension} was the box?",
+    )
+    for previous in ([], ["quantity"]):
+        old.points[0].risks = previous
+        point = reconcile(req, old, facts(finding())).points[0]
+        assert point.risks == ([] if ok else previous or ["insufficient"])
+
+
 def test_an_alias_used_as_the_answer_still_needs_its_unique_owner_bridge():
     req, old = snapshot(
         "Flo rode Moon. Ben rode Kite.",
