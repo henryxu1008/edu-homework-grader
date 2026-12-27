@@ -100,9 +100,10 @@ async def one(client, text, build=payload, parse=decode):
     start = time.perf_counter()
     result = dict(text=text, events=[], links=[], status="unavailable")
     try:
+        request = build(text)
         async with asyncio.timeout(35):
             async with client.stream(
-                "POST", "/v1/chat/completions", json=build(text)
+                "POST", "/v1/chat/completions", json=request
             ) as reply:
                 reply.raise_for_status()
                 raw = bytearray()
@@ -112,10 +113,23 @@ async def one(client, text, build=payload, parse=decode):
                     raw.extend(block)
         response = json.loads(raw)
         result["raw"] = response
-        result.update(parse(response), status="ok")
+        parsed = parse(response)
+        schema = request["response_format"]["json_schema"]["schema"]["properties"][
+            "events"
+        ]
+        if not schema.get("minItems", 0) <= len(parsed["events"]) <= schema["maxItems"]:
+            raise ValueError("Response cardinality mismatch")
+        result.update(parsed, status="ok")
     except (TimeoutError, httpx.TimeoutException):
         result["status"] = "timeout"
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+    except (
+        httpx.HTTPError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        RecursionError,
+    ):
         result["status"] = "invalid"
     result["seconds"] = round(time.perf_counter() - start, 4)
     return result
@@ -142,6 +156,13 @@ async def capture(
         if hashlib.file_digest(stream, "sha256").hexdigest() != MODEL:
             raise ValueError("Unexpected local weights")
     texts = json.loads(data)
+    if (
+        not isinstance(texts, list)
+        or not texts
+        or not all(isinstance(t, str) and t.strip() for t in texts)
+        or len(set(texts)) != len(texts)
+    ):
+        raise ValueError("Expected unique text inputs")
     run = target.with_suffix(".rows")
     run.mkdir(exist_ok=False)
     rows = [None] * len(texts)
