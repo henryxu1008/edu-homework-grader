@@ -502,7 +502,16 @@ def inspect_quantities(reference: str, claim: str) -> QuantityComparison:
             _, registry = _registry()
         expected = _amounts(left, registry)
         actual = _amounts(right, registry)
-        return compare_amounts(expected, actual)
+        proof = compare_amounts(expected, actual)
+        # Repeated roles have no unique assignment by value alone. Only a
+        # literal match preserves all surrounding bindings, including subjects
+        # before the first amount. Do not discard words via _prepare here.
+        if proof.reason == "ambiguous" and expected == actual:
+            original = " ".join(reference.casefold().split()).removesuffix(".")
+            answer = " ".join(claim.casefold().split()).removesuffix(".")
+            if original == answer:
+                return QuantityComparison("equivalent", "literal", expected, actual)
+        return proof
     except ImportError:
         return QuantityComparison("unknown", "dependency")
     except (PintError, ValueError, ArithmeticError):
