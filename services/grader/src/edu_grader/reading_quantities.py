@@ -104,8 +104,17 @@ def _registry():
     return parse_number, UnitRegistry(non_int_type=Fraction)
 
 
+def _surface(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def same_statement(left: str, right: str) -> bool:
+    """Preserve all words, numeric signs and internal punctuation."""
+    return _surface(left).removesuffix(".") == _surface(right).removesuffix(".")
+
+
 def _prepare(text: str) -> str:
-    text = " ".join(text.casefold().split())
+    text = _surface(text)
     # A pronoun can stand in for an object without introducing a count.
     text = _PROFORM.sub("it", text)
     text = re.sub(r"\b(?:at once|once more)\b", "", text)
@@ -506,11 +515,8 @@ def inspect_quantities(reference: str, claim: str) -> QuantityComparison:
         # Repeated roles have no unique assignment by value alone. Only a
         # literal match preserves all surrounding bindings, including subjects
         # before the first amount. Do not discard words via _prepare here.
-        if proof.reason == "ambiguous" and expected == actual:
-            original = " ".join(reference.casefold().split()).removesuffix(".")
-            answer = " ".join(claim.casefold().split()).removesuffix(".")
-            if original == answer:
-                return QuantityComparison("equivalent", "literal", expected, actual)
+        if proof.reason == "ambiguous" and expected == actual and same_statement(reference, claim):
+            return QuantityComparison("equivalent", "literal", expected, actual)
         return proof
     except ImportError:
         return QuantityComparison("unknown", "dependency")

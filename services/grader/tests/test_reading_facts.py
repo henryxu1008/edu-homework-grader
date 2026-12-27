@@ -76,6 +76,46 @@ def test_a_bare_count_requires_an_explicit_referent_in_the_question(owner, noun,
         assert reconcile(req, old, facts(finding())).points[0].risks
 
 
+@pytest.mark.parametrize(
+    "reference,source,question",
+    [
+        ("6 children", "6 children came.", "How many children came?"),
+        ("six blue birds", "Six blue birds flew away.", "How many blue birds flew away?"),
+        ("three guests", "Three guests sat by the window.", "Who sat by the window?"),
+    ],
+)
+def test_literal_source_keeps_the_anchored_count_separate_from_its_predicate(
+    reference, source, question
+):
+    pytest.importorskip("pint")
+    pytest.importorskip("number_parser")
+    req, old = snapshot(
+        source.lower().removesuffix("."),
+        source,
+        rubric(("", reference, "another wording")),
+        question,
+    )
+    (fact,) = prepare_facts(req, old).points
+    assert align_point(req, fact).amounts.reason == "source_count"
+    for previous in ([], ["quantity"]):
+        old.points[0].risks = previous
+        assert not reconcile(req, old, facts(finding())).points[0].risks
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["6 children left.", "6 children came late.", "6 parents came.", "7 children came."],
+)
+def test_changed_claim_cannot_borrow_the_source_count_boundary(answer):
+    pytest.importorskip("pint")
+    pytest.importorskip("number_parser")
+    req, old = snapshot(
+        answer, "6 children came.", rubric(("", "6 children", "six children")), "Who came?"
+    )
+    old.points[0].risks = []
+    assert reconcile(req, old, facts(finding())).points[0].risks
+
+
 def test_a_changed_referent_is_checked_even_when_the_baseline_did_not_flag_a_quantity():
     pytest.importorskip("pint")
     pytest.importorskip("number_parser")

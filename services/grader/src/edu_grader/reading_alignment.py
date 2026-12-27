@@ -13,6 +13,7 @@ from .reading_quantities import (
     PROPERTY_DIMENSIONS as _DIMENSIONS,
     compare_quantities,
     inspect_quantities,
+    same_statement,
     starts_with_quantity,
     requested_count,
 )
@@ -337,10 +338,39 @@ def _question_count(request: AssistanceRequest, fact: PointFact, proof: Quantity
     return not actual.complement
 
 
+def _source_count(fact: PointFact, proof: QuantityComparison) -> bool:
+    """Reuse a validated noun boundary only inside the same quoted assertion."""
+    if (
+        proof.reason != "referent"
+        or len(proof.expected) != 1
+        or len(proof.actual) != 1
+        or fact.amount_reference != fact.reference
+        or fact.claim.restored
+        or not same_statement(fact.source.text, fact.claim.text)
+    ):
+        return False
+    # SourceFact.read verified the literal reference span. An open-ended
+    # count parser can absorb a following predicate into the noun phrase.
+    # Check the unstemmed words so modifiers and plural forms stay intact.
+    expected, actual = proof.expected[0], proof.actual[0]
+    size = len(expected.complement)
+    return (
+        expected.kind == actual.kind == "count"
+        and not expected.per
+        and not actual.per
+        and expected.value == actual.value
+        and bool(expected.referent)
+        and 0 < size < len(actual.complement)
+        and actual.complement[:size] == expected.complement
+    )
+
+
 def _amount_proof(request: AssistanceRequest, fact: PointFact, data: str) -> QuantityComparison:
     proof = inspect_quantities(fact.amount_reference, data)
     if proof.result != "unknown":
         return proof
+    if _source_count(fact, proof):
+        return QuantityComparison("equivalent", "source_count", proof.expected, proof.actual)
     if _question_count(request, fact, proof):
         result = "equivalent" if proof.expected[0].value == proof.actual[0].value else "conflict"
         return QuantityComparison(result, "question_object", proof.expected, proof.actual)
