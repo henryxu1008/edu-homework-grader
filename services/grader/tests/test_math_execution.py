@@ -82,6 +82,16 @@ def test_worker_start_failure_becomes_review(monkeypatch, tmp_path) -> None:
     )
 
 
+def test_stdio_thread_start_failure_becomes_review(monkeypatch) -> None:
+    def fail_start(*args, **kwargs):
+        raise RuntimeError("cannot start a new thread")
+
+    monkeypatch.setattr(subprocess, "run", fail_start)
+    _assert_review(
+        run_math_expression({**_request(), "max_score": 7}, _limits()), "execution_failure"
+    )
+
+
 @pytest.mark.parametrize(
     ("program", "code"),
     [
@@ -92,6 +102,10 @@ def test_worker_start_failure_becomes_review(monkeypatch, tmp_path) -> None:
             "execution_failure",
         ),
         ("""print('{"equivalent":')""", "execution_failure"),
+        (
+            """print('{"equivalent":false,"equivalent":true,"form_ok":true}')""",
+            "execution_failure",
+        ),
         ("""print('{"equivalent":1,"form_ok":true}')""", "execution_failure"),
         ("""print('{"equivalent":true,"form_ok":true,"score":7}')""", "execution_failure"),
         ("""print('{"equivalent":true,"form_ok":false}')""", "execution_failure"),

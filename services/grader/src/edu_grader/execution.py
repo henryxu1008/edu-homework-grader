@@ -35,6 +35,13 @@ class _MathVerdict(BaseModel):
     form_ok: bool
 
 
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("ambiguous math verdict")
+    return fields
+
+
 def _worker_command(limits: MathExecutionLimits) -> list[str]:
     return [
         sys.executable,
@@ -69,7 +76,9 @@ def run_math_expression(request: dict[str, object], limits: MathExecutionLimits)
         # two booleans, never choose the score, review flag or teacher-facing message.
         if completed.returncode != 0 or len(completed.stdout) > 128:
             return _review_result("execution_failure", "数学判分执行失败。", request)
-        verdict = _MathVerdict.model_validate_json(completed.stdout)
+        verdict = _MathVerdict.model_validate(
+            json.loads(completed.stdout, object_pairs_hook=_unique_fields)
+        )
         if request["required_form"] is None and not verdict.form_ok:
             raise ValueError("unexpected form failure")
         return normalized_expression_result(
@@ -80,7 +89,7 @@ def run_math_expression(request: dict[str, object], limits: MathExecutionLimits)
         )
     except subprocess.TimeoutExpired:
         return _review_result("execution_timeout", "数学判分超过时间限制。", request)
-    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError, RecursionError):
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError, RuntimeError):
         return _review_result("execution_failure", "数学判分执行失败。", request)
 
 
