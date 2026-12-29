@@ -1,0 +1,2 @@
+# Offline linguistic diagnostics only. NumPy is provided by the existing SciPy environment.
+lemminflect==0.2.3 --hash=sha256:1cf470efa783733ca5654cc1a6ee1de774e59031e61bf6210467625e84a8cf1c

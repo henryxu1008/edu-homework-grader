@@ -80,10 +80,12 @@ jobs:
         if: needs.changes.outputs.non_docs == 'true'
         run: |
           python -m pip install --only-binary=:all: -r scripts/requirements-reading-multifacts.txt
+          python -m pip install --only-binary=:all: --no-deps --require-hashes -r scripts/requirements-reading-kernel.txt
           python -m pytest -q services/grader/tests/test_reading_assignment.py \
             services/grader/tests/test_*multifact*.py scripts/tests/test_*multifact*.py \
             scripts/tests/test_event_*.py scripts/tests/test_relation*.py scripts/tests/test_operand*.py \
-            scripts/tests/test_path_*.py scripts/tests/test_*triad*.py scripts/tests/test_response_*.py
+            scripts/tests/test_path_*.py scripts/tests/test_*triad*.py scripts/tests/test_response_*.py \
+            scripts/tests/test_kernel_*.py
 
   migrations:
     needs: changes
