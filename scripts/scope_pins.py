@@ -1,6 +1,8 @@
 """Pre-reveal commitments. Only synthetic cases will be public."""
+
 PARENT = "063b188932d240d5878f12fe1887041418deab1289fdf5072dedb4d483a4420f"
 FRESH = "9a085af81e1bcafa025b515ab6f30beeb60b626b965790e0573c9d1d80bc00f3"
+SYNTAX = "509d10a95a8a402a9b3366b25bc694deec8c3d8a94aa83ccdef19aa5acb32be4"
 GOLD = "6b590a13ec4afb8e0638c21f0d8bd2d527240b6da6236baa5e0d8c4225c401f1"
 PRIVATE = {
     "questions.json": "9cdd652a7c72ed6a86afa4ef626463544535191be8f3be91c138a3a590144331",
