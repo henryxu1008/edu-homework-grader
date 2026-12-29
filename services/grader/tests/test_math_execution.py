@@ -43,6 +43,7 @@ def test_math_worker_returns_deterministic_result() -> None:
 
     assert result.decision == "auto_accepted"
     assert result.score == 1
+    assert "reordering" in result.criteria[0].evidence
 
 
 def test_execution_limits_have_safe_defaults_and_allow_environment_overrides() -> None:
@@ -98,19 +99,26 @@ def test_stdio_thread_start_failure_becomes_review(monkeypatch) -> None:
         ("pass", "execution_resource_limit"),
         ("raise SystemExit(3)", "execution_failure"),
         (
-            """print('{"equivalent":true,"form_ok":true}'); raise SystemExit(1)""",
+            """print('{"equivalent":true,"form_ok":true,"method":"sympy"}'); raise SystemExit(1)""",
             "execution_failure",
         ),
         ("""print('{"equivalent":')""", "execution_failure"),
         (
-            """print('{"equivalent":false,"equivalent":true,"form_ok":true}')""",
+            """print('{"equivalent":false,"equivalent":true,"form_ok":true,"method":"sympy"}')""",
             "execution_failure",
         ),
-        ("""print('{"equivalent":1,"form_ok":true}')""", "execution_failure"),
-        ("""print('{"equivalent":true,"form_ok":true,"score":7}')""", "execution_failure"),
-        ("""print('{"equivalent":true,"form_ok":false}')""", "execution_failure"),
+        ("""print('{"equivalent":1,"form_ok":true,"method":"sympy"}')""", "execution_failure"),
         (
-            """print('{"equivalent":true,"form_ok":true}' + ' ' * (1024 * 1024))""",
+            """print('{"equivalent":true,"form_ok":true,"method":"sympy","score":7}')""",
+            "execution_failure",
+        ),
+        ("""print('{"equivalent":true,"form_ok":false,"method":"sympy"}')""", "execution_failure"),
+        (
+            """print('{"equivalent":false,"form_ok":true,"method":"permutation"}')""",
+            "execution_failure",
+        ),
+        (
+            """print('{"equivalent":true,"form_ok":true,"method":"sympy"}' + ' ' * (1024 * 1024))""",
             "execution_failure",
         ),
     ],
@@ -127,13 +135,33 @@ def test_signal_exit_discards_a_flushed_verdict(monkeypatch) -> None:
     _use_test_worker(
         monkeypatch,
         """import os, signal
-print('{"equivalent":true,"form_ok":true}', flush=True)
+print('{"equivalent":true,"form_ok":true,"method":"sympy"}', flush=True)
 os.kill(os.getpid(), signal.SIGKILL)
 """,
     )
     _assert_review(
         run_math_expression({**_request(), "max_score": 7}, _limits()), "execution_resource_limit"
     )
+
+
+@pytest.mark.parametrize(
+    ("verdict", "decision", "score"),
+    [
+        ('{"equivalent":true,"form_ok":true,"method":"sympy"}', "auto_accepted", 7),
+        ('{"equivalent":true,"form_ok":false,"method":"sympy"}', "partial", 5),
+        ('{"equivalent":false,"form_ok":true,"method":"sympy"}', "auto_rejected", 0),
+    ],
+)
+def test_symbolic_verdict_uses_original_form_and_score_rule(monkeypatch, verdict, decision, score):
+    _use_test_worker(monkeypatch, f"print({verdict!r})")
+    result = run_math_expression(
+        {**_request(), "max_score": 7, "required_form": "expanded", "form_score": 2}, _limits()
+    )
+    assert result.decision == decision
+    assert result.score == score
+    assert result.max_score == 7
+    assert result.requires_review is False
+    assert [criterion.max_score for criterion in result.criteria] == [5, 2]
 
 
 def test_timeout_reaps_child_and_closes_pipes_even_after_partial_output(monkeypatch) -> None:

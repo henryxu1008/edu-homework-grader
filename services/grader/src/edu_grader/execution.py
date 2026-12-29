@@ -6,6 +6,7 @@ import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -33,6 +34,7 @@ class _MathVerdict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     equivalent: bool
     form_ok: bool
+    method: Literal["sympy", "permutation"]
 
 
 def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -72,8 +74,8 @@ def run_math_expression(request: dict[str, object], limits: MathExecutionLimits)
             return _review_result(
                 "execution_resource_limit", "数学判分未能在资源限制内完成。", request
             )
-        # A valid prefix is never a verdict after a crash. The worker can only report
-        # two booleans, never choose the score, review flag or teacher-facing message.
+        # A valid prefix is never a verdict after a crash. The worker cannot choose
+        # the score, review flag or teacher-facing message.
         if completed.returncode != 0 or len(completed.stdout) > 128:
             return _review_result("execution_failure", "数学判分执行失败。", request)
         verdict = _MathVerdict.model_validate(
@@ -81,11 +83,16 @@ def run_math_expression(request: dict[str, object], limits: MathExecutionLimits)
         )
         if request["required_form"] is None and not verdict.form_ok:
             raise ValueError("unexpected form failure")
+        if verdict.method == "permutation" and (
+            not verdict.equivalent or request["required_form"] is not None or form_score != 0
+        ):
+            raise ValueError("inconsistent permutation proof")
         return normalized_expression_result(
             equivalent=verdict.equivalent,
             form_ok=verdict.form_ok,
             form_score=form_score,
             max_score=max_score,
+            permutation_proof=verdict.method == "permutation",
         )
     except subprocess.TimeoutExpired:
         return _review_result("execution_timeout", "数学判分超过时间限制。", request)
