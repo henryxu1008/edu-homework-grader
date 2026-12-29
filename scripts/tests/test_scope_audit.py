@@ -48,8 +48,8 @@ def test_held_seal_and_development(offline):
         "insufficient->insufficient": 34,
     }
     assert report["changes"] == {
-        "insufficient->conflict": 8,
-        "insufficient->equivalent": 8,
+        "insufficient->conflict": 6,
+        "insufficient->equivalent": 6,
     }
     for r in records:
         for run in ("first", "development"):
@@ -171,6 +171,35 @@ def test_history_has_to_join_on_the_same_point(offline):
             [],
             [dict(index=0, decisions=[dict(slot=1)])],
         )
+
+
+@pytest.mark.parametrize(
+    "prep,a,b", [("in", "Rome", "Italy"), ("before", "Monday", "Friday")]
+)
+def test_names_do_not_certify_disjoint_sets(offline, prep, a, b):
+    from scope_compose import _disjoint
+    from kernel_graph import Frame, Argument
+
+    def restrict(name):
+        return Frame(
+            "count", "sell", (0, 4), (Argument("oblique:" + prep, (name,), (6, 10)),)
+        )
+
+    assert not _disjoint(restrict(a), restrict(b))
+
+
+def test_preserve_cross_clause_enhanced_edges(offline):
+    _, _, _, doc = offline
+    from scope_compose import statements
+
+    d = doc(
+        "Ali:PROPN:nsubj:1 sold:VERB:ROOT:1 3:NUM:nummod:3 coins:NOUN:dobj:1 and:CCONJ:cc:1 sold:VERB:conj:1 6:NUM:nummod:7 cards:NOUN:dobj:5 in:ADP:prep:5 Rome:PROPN:pobj:8 .:PUNCT:punct:1"
+    )
+    d.tokens[0]["extra"] = [["nsubj", 5]]
+    assert len(statements(d)[0]) == 2
+    d.tokens[8]["extra"] = [["prep", 1]]
+    facts, gaps = statements(d)
+    assert not facts and gaps
 
 
 def test_output_must_be_fresh(offline, tmp_path):

@@ -25,6 +25,33 @@ def _sentences(doc):
         yield sentence, list(ids)
 
 
+def _crosses(doc):
+    """A shared modifier cannot silently disappear when projecting a clause."""
+    tree = _tree(doc)
+    t = doc.tokens
+    for j, token in enumerate(t):
+        if token["dep"] != "conj" or t[token["head"]]["pos"] not in {"VERB", "AUX"}:
+            continue
+        head = token["head"]
+        right = nx.descendants(tree, j) | {j}
+        for i, word in enumerate(t):
+            for dep, target in word["extra"]:
+                if (i in right) == (target in right):
+                    continue
+                if dep == "conj:and" and i == j and target == head:
+                    continue
+                if (
+                    dep == "nsubj"
+                    and word["dep"] == dep
+                    and word["head"] == head
+                    and target == j
+                    and not doc.find(j, {"nsubj", "nsubjpass"})
+                ):
+                    continue
+                return True
+    return False
+
+
 def _split(doc):
     """Split one dependency constituent, keeping both full subtrees.
 
@@ -182,6 +209,8 @@ def questions(doc):
     allow = True
     kinds = []
     for sentence, global_ids in _sentences(doc):
+        if _crosses(sentence):
+            return _plan("shared_restriction", plan(doc).slots, False)
         parts = _question_parts(sentence)
         for part, local_ids in parts:
             core, extra, indices = (
@@ -240,6 +269,9 @@ def statements(doc):
     found = []
     gaps = []
     for sentence, ids in _sentences(doc):
+        if _crosses(sentence):
+            gaps.append(doc.span(ids))
+            continue
         local, missing = assertion(sentence)
         if not missing:
             found.extend(_typed(doc, f) for f in local)
@@ -258,18 +290,15 @@ def statements(doc):
 
 
 def _disjoint(a, b):
-    """A different explicit value for the same relational key can disambiguate."""
+    """Only explicit opposite relations with the same anchor can compete safely.
+
+    Two different locations can be nested. Two time windows can overlap.
+    """
     keys = {x.role: x.identity for x in a.arguments if x.role.startswith("oblique:")}
     for arg in b.arguments:
         if not arg.role.startswith("oblique:"):
             continue
         for name, entity in keys.items():
-            if (
-                name == arg.role
-                and entity != arg.identity
-                and entity[-1] != arg.identity[-1]
-            ):
-                return True
             markers = {name.split(":")[1], arg.role.split(":")[1]}
             if entity == arg.identity and any(
                 markers == set(pair) for pair in _DIRECTIONS
