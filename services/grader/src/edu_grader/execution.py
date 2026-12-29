@@ -1,10 +1,15 @@
 from __future__ import annotations
 
-import multiprocessing
+import json
 import os
+import subprocess
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
-from multiprocessing.connection import Connection
+
+from pydantic import BaseModel, ConfigDict
+
+from .math_ast import normalized_expression_result
 from .models import Criterion, Feedback, GradingResult
 
 
@@ -24,43 +29,59 @@ def load_math_execution_limits(environment: Mapping[str, str] | None = None) -> 
     )
 
 
+class _MathVerdict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    equivalent: bool
+    form_ok: bool
+
+
+def _worker_command(limits: MathExecutionLimits) -> list[str]:
+    return [
+        sys.executable,
+        "-m",
+        "edu_grader.math_worker",
+        str(limits.cpu_seconds),
+        str(limits.memory_bytes),
+    ]
+
+
 def run_math_expression(request: dict[str, object], limits: MathExecutionLimits) -> GradingResult:
-    context = multiprocessing.get_context("spawn")
-    receiver, sender = context.Pipe(duplex=False)
-    process = context.Process(target=_run_worker, args=(sender, request, limits))
-    process.start()
-    sender.close()
     try:
-        if not _join_worker(process, limits.timeout_seconds):
-            process.terminate()
-            process.join()
-            return _review_result("execution_timeout", "数学判分超过时间限制。", request)
-        if receiver.poll():
-            return GradingResult.model_validate(receiver.recv())
-        return _review_result("execution_resource_limit", "数学判分未能在资源限制内完成。", request)
-    finally:
-        receiver.close()
-        if process.is_alive():
-            process.terminate()
-            process.join()
-
-
-def _join_worker(process: multiprocessing.Process, timeout_seconds: float) -> bool:
-    process.join(timeout_seconds)
-    return not process.is_alive()
-
-
-def _run_worker(
-    sender: Connection, request: dict[str, object], limits: MathExecutionLimits
-) -> None:
-    from .math_worker import grade_in_worker
-
-    try:
-        sender.send(grade_in_worker(request, limits).model_dump())
-    except Exception:
-        sender.send(_review_result("execution_failure", "数学判分执行失败。", request).model_dump())
-    finally:
-        sender.close()
+        form_score = float(request["form_score"])
+        max_score = float(request["max_score"])
+        if form_score > max_score:
+            raise ValueError("form_score cannot exceed max_score")
+        # communicate() drains while the child runs. run() kills and reaps it on timeout,
+        # including a child that wrote only part of its message or never closed stdout.
+        completed = subprocess.run(
+            _worker_command(limits),
+            input=json.dumps(request, allow_nan=False).encode(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=limits.timeout_seconds,
+            check=False,
+        )
+        if completed.returncode < 0 or (completed.returncode == 0 and not completed.stdout):
+            return _review_result(
+                "execution_resource_limit", "数学判分未能在资源限制内完成。", request
+            )
+        # A valid prefix is never a verdict after a crash. The worker can only report
+        # two booleans, never choose the score, review flag or teacher-facing message.
+        if completed.returncode != 0 or len(completed.stdout) > 128:
+            return _review_result("execution_failure", "数学判分执行失败。", request)
+        verdict = _MathVerdict.model_validate_json(completed.stdout)
+        if request["required_form"] is None and not verdict.form_ok:
+            raise ValueError("unexpected form failure")
+        return normalized_expression_result(
+            equivalent=verdict.equivalent,
+            form_ok=verdict.form_ok,
+            form_score=form_score,
+            max_score=max_score,
+        )
+    except subprocess.TimeoutExpired:
+        return _review_result("execution_timeout", "数学判分超过时间限制。", request)
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError, RecursionError):
+        return _review_result("execution_failure", "数学判分执行失败。", request)
 
 
 def _review_result(code: str, message: str, request: dict[str, object]) -> GradingResult:

@@ -277,10 +277,31 @@ def grade_normalized_expression(
     if form_score > max_score:
         raise ValueError("form_score cannot exceed max_score")
 
+    equivalent, form_ok = evaluate_normalized_expression(
+        student_ast, expected_ast, variables, required_form
+    )
+    return normalized_expression_result(
+        equivalent=equivalent, form_ok=form_ok, form_score=form_score, max_score=max_score
+    )
+
+
+def evaluate_normalized_expression(
+    student_ast: dict[str, object],
+    expected_ast: dict[str, object],
+    variables: list[str],
+    required_form: str | None,
+) -> tuple[bool, bool]:
     student = build_expression(student_ast, variables)
     expected = build_expression(expected_ast, variables)
     equivalent = sp.cancel(sp.together(student - expected)) == 0
     form_ok = required_form is None or is_expanded_ast(student_ast)
+    return equivalent, form_ok
+
+
+def normalized_expression_result(
+    *, equivalent: bool, form_ok: bool, form_score: float, max_score: float
+) -> GradingResult:
+    """Apply the rule to a completed evaluation without inspecting either expression."""
     correctness_max = max_score - form_score
     correctness_score = correctness_max if equivalent else 0.0
     awarded_form_score = form_score if equivalent and form_ok else 0.0
