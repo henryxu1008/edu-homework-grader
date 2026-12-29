@@ -37,7 +37,7 @@ def _offset(answer, link):
     return options[0] if len(options) == 1 else None
 
 
-def compare(question: Document, source: Document, answer: Document, record, trace):
+def _observe(question: Document, source: Document, answer: Document, record, trace):
     """Retain upstream coordinates verbatim. Nothing is written to the source trace."""
     if (
         trace["version"] != SCHEMA
@@ -112,3 +112,69 @@ def compare(question: Document, source: Document, answer: Document, record, trac
     return dict(
         source_sha256=record["source_sha256"], positions=result, action="teacher_review"
     )
+
+
+def _whole_nominal(doc, span):
+    ids = _tokens(doc, span)
+    roots = [
+        i for i in ids if doc.tokens[i]["head"] not in ids or doc.tokens[i]["head"] == i
+    ]
+    if len(roots) != 1 or not aligned(doc, span):
+        return False
+    head = roots[0]
+    return (
+        doc.mention(head) == tuple(span)
+        and doc.tokens[head]["dep"] not in {"compound", "amod", "poss", "flat", "conj"}
+        and all(
+            child in ids or doc.tokens[child]["dep"] in {"det", "punct"}
+            for i in ids
+            for child in doc.children[i]
+        )
+    )
+
+
+def _complete(doc, predicate, offset):
+    # No clipped prefixes, extra dependents on the number or nominal
+    # qualifiers of the baseline. An omitted modifier could reverse a bound.
+    (j,) = _tokens(doc, predicate)
+    ids = _tokens(doc, offset["quantity"])
+    return (
+        ids[0] == j + 1
+        and not doc.find(j, {"advmod", "neg", "aux", "auxpass"})
+        and not doc.literal((predicate[1], offset["quantity"][0])).strip()
+        and all(
+            child in ids or doc.span([child]) == tuple(offset["operator"])
+            for i in ids
+            for child in doc.children[i]
+        )
+        and _whole_nominal(doc, offset["baseline"])
+    )
+
+
+def compare(question, source, answer, record, trace):
+    """Keep the frozen fragment comparison separate from conservative review."""
+    result = _observe(question, source, answer, record, trace)
+    for item in result["positions"]:
+        item["fragment"] = item["comparison"]
+        if not item["question_base"]:
+            continue
+        i = item["side"]
+        link = trace["links"][i]
+        target = record["targets"][i]
+        source_predicate = target["path"]["path"]["steps"][-1]["predicate"]
+        reasons = []
+        if not _whole_nominal(question, item["question_base"]):
+            reasons.append("question_baseline")
+        if not _complete(source, source_predicate, item["source_offset"]):
+            reasons.append("source_scope")
+        if not _complete(answer, link["predicate"], item["answer_offset"]):
+            reasons.append("answer_scope")
+        if (
+            not _whole_nominal(answer, link["owner"])
+            or answer.literal(link["owner"]).casefold()
+            != question.literal(target["focus"]).casefold()
+        ):
+            reasons.append("incomplete_owner")
+        if reasons:
+            item.update(comparison="insufficient", missing=reasons)
+    return result

@@ -223,6 +223,41 @@ def bind(doc, scopes, signatures, *, share=True):
     return result
 
 
+def _role_path(doc, owner, stop):
+    """A local role relative to a conjunct head; keep preposition identity."""
+    (i,) = _tokens(doc, owner)
+    role = []
+    while i != stop:
+        t = doc.tokens[i]
+        if i == t["head"]:
+            return None
+        role.append((t["dep"], t["lemma"] if t["pos"] == "ADP" else ""))
+        i = t["head"]
+    return role
+
+
+def _parallel(doc, scopes, links, link):
+    if not link or not link["shared_from"]:
+        return link
+    (peer,) = _tokens(doc, link["shared_from"])
+    (owner,) = _tokens(doc, link["owner"])
+    sibling = next(
+        (
+            x
+            for x in links
+            if x and not x["shared_from"] and x["predicate"] == link["predicate"]
+        ),
+        None,
+    )
+    if sibling is None:
+        return None
+    scope = next(s for s in scopes if owner in s.members)
+    role = _role_path(doc, link["owner"], scope.pivot)
+    if role is None or _role_path(doc, sibling["owner"], peer) != role:
+        return None
+    return link
+
+
 def project(question: Document, answer: Document):
     scopes = components(answer)
     pair = focus(question) or ()
@@ -239,5 +274,6 @@ def project(question: Document, answer: Document):
         answer_sha256=digest(answer.text),
         focus=pair,
         scopes=list(map(asdict, scopes)),
-        links=links,
+        locations=links,
+        links=[_parallel(answer, scopes, links, link) for link in links],
     )

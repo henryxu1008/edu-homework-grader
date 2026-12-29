@@ -155,3 +155,49 @@ def test_ablation_of_baseline_and_sign(study, before, after, expected):
     assert t["action"] == "teacher_review"
     with pytest.raises(ValueError):
         c.compare(q, s, a, record, dict(trace, answer_sha256="old"))
+
+
+def test_cross_role_list_cannot_share_event(study):
+    r, doc, _ = study
+    a = doc(
+        ONE
+        + " and:CCONJ:cc:3 3:NUM:nummod:6 pictures:NOUN:conj:3 of:ADP:prep:6 Zee:PROPN:pobj:7"
+    )
+    t = r.project(doc(PAIR), a)
+    assert all(t["locations"])
+    assert t["links"][0] and not t["links"][1]
+
+
+@pytest.mark.parametrize(
+    "alter", ["less", "almost", "noun_prefix", "noun_suffix", "source_bound"]
+)
+def test_whole_nominals_and_bounds_required(study, alter):
+    r, doc, c = study
+    base = {
+        "noun_prefix": "East:PROPN:compound:6 Port:PROPN:pobj:4",
+        "noun_suffix": "Port:PROPN:compound:6 Station:PROPN:pobj:4",
+    }.get(alter, "Port:PROPN:pobj:4")
+    q = doc(PAIR + " with:ADP:prep:0 " + base)
+    approx = "Ali:PROPN:nsubj:1 is:AUX:ROOT:1 almost:ADV:advmod:3 3:NUM:nummod:4 meters:NOUN:npadvmod:5 above:ADP:prep:1 Port:PROPN:pobj:5"
+    less = "Ali:PROPN:nsubj:1 is:AUX:ROOT:1 less:ADJ:amod:4 than:ADP:quantmod:2 4:NUM:nummod:5 meters:NOUN:npadvmod:6 above:ADP:prep:1 Port:PROPN:pobj:6"
+    s = doc(approx if alter == "source_bound" else DELTA)
+    a = doc({"less": less, "almost": approx}.get(alter, DELTA))
+    trace = r.project(q, a)
+    i = len(s.tokens) - 4
+    target = dict(
+        focus=trace["focus"][0],
+        path=dict(
+            path=dict(
+                steps=[dict(predicate=s.span([1]), target=s.span([i, i + 3]))],
+                observation=dict(anchor=s.span([i])),
+            )
+        ),
+    )
+    record = dict(
+        question_sha256=r.digest(q.text),
+        source_sha256=r.digest(s.text),
+        targets=[target, dict(focus=trace["focus"][1])],
+    )
+    item = c.compare(q, s, a, record, trace)["positions"][0]
+    assert item["fragment"] in {"equal", "different"}
+    assert item["comparison"] == "insufficient" and item["missing"]

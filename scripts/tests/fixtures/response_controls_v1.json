@@ -1,0 +1,642 @@
+[
+  {
+    "question": "How many pages did the scanner and the copier process?",
+    "answer": "The scanner processed 64 pages and the copier processed 38 pages.",
+    "case": "positive",
+    "claims": [
+      {
+        "side": 0,
+        "owner": [
+          4,
+          11
+        ],
+        "number": [
+          22,
+          24
+        ]
+      },
+      {
+        "side": 1,
+        "owner": [
+          39,
+          45
+        ],
+        "number": [
+          56,
+          58
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How many pages did the scanner and the copier process?",
+    "answer": "The scanner processed 38 pages and the copier processed 64 pages.",
+    "case": "swap",
+    "claims": [
+      {
+        "side": 0,
+        "owner": [
+          4,
+          11
+        ],
+        "number": [
+          22,
+          24
+        ]
+      },
+      {
+        "side": 1,
+        "owner": [
+          39,
+          45
+        ],
+        "number": [
+          56,
+          58
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How many pages did the scanner and the copier process?",
+    "answer": "The scanner did not process 64 pages.",
+    "case": "abstain",
+    "claims": []
+  },
+  {
+    "question": "How many liters did the condenser and the purifier collect?",
+    "answer": "The purifier collected 12 liters and the condenser 7.",
+    "case": "positive",
+    "claims": [
+      {
+        "side": 1,
+        "owner": [
+          4,
+          12
+        ],
+        "number": [
+          23,
+          25
+        ]
+      },
+      {
+        "side": 0,
+        "owner": [
+          41,
+          50
+        ],
+        "number": [
+          51,
+          52
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How many liters did the condenser and the purifier collect?",
+    "answer": "The purifier collected 7 liters and the condenser 12.",
+    "case": "swap",
+    "claims": [
+      {
+        "side": 1,
+        "owner": [
+          4,
+          12
+        ],
+        "number": [
+          23,
+          24
+        ]
+      },
+      {
+        "side": 0,
+        "owner": [
+          40,
+          49
+        ],
+        "number": [
+          50,
+          52
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How many liters did the condenser and the purifier collect?",
+    "answer": "One of the two collected 7 liters.",
+    "case": "abstain",
+    "claims": []
+  },
+  {
+    "question": "How long did the rehearsal and the recital last?",
+    "answer": "The rehearsal lasted 45 minutes, while the recital lasted 75 minutes.",
+    "case": "positive",
+    "claims": [
+      {
+        "side": 0,
+        "owner": [
+          4,
+          13
+        ],
+        "number": [
+          21,
+          23
+        ]
+      },
+      {
+        "side": 1,
+        "owner": [
+          43,
+          50
+        ],
+        "number": [
+          58,
+          60
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How long did the rehearsal and the recital last?",
+    "answer": "The recital lasted 45 minutes, while the rehearsal lasted 75 minutes.",
+    "case": "swap",
+    "claims": [
+      {
+        "side": 1,
+        "owner": [
+          4,
+          11
+        ],
+        "number": [
+          19,
+          21
+        ]
+      },
+      {
+        "side": 0,
+        "owner": [
+          41,
+          50
+        ],
+        "number": [
+          58,
+          60
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How long did the rehearsal and the recital last?",
+    "answer": "Neither the rehearsal nor the recital lasted 45 minutes.",
+    "case": "abstain",
+    "claims": []
+  },
+  {
+    "question": "How many samples did Aria and Malik label?",
+    "answer": "Aria labeled twenty samples and Malik labeled fifteen.",
+    "case": "positive",
+    "claims": [
+      {
+        "side": 0,
+        "owner": [
+          0,
+          4
+        ],
+        "number": [
+          13,
+          19
+        ]
+      },
+      {
+        "side": 1,
+        "owner": [
+          32,
+          37
+        ],
+        "number": [
+          46,
+          53
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How many samples did Aria and Malik label?",
+    "answer": "Malik labeled twenty samples and Aria labeled fifteen.",
+    "case": "swap",
+    "claims": [
+      {
+        "side": 1,
+        "owner": [
+          0,
+          5
+        ],
+        "number": [
+          14,
+          20
+        ]
+      },
+      {
+        "side": 0,
+        "owner": [
+          33,
+          37
+        ],
+        "number": [
+          46,
+          53
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How many samples did Aria and Malik label?",
+    "answer": "Someone labeled fifteen samples, but I cannot remember who.",
+    "case": "abstain",
+    "claims": []
+  },
+  {
+    "question": "How much power did the kettle and the toaster draw?",
+    "answer": "The toaster drew 900 watts. The kettle drew 1400 watts.",
+    "case": "positive",
+    "claims": [
+      {
+        "side": 1,
+        "owner": [
+          4,
+          11
+        ],
+        "number": [
+          17,
+          20
+        ]
+      },
+      {
+        "side": 0,
+        "owner": [
+          32,
+          38
+        ],
+        "number": [
+          44,
+          48
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How much power did the kettle and the toaster draw?",
+    "answer": "The toaster drew 1400 watts. The kettle drew 900 watts.",
+    "case": "swap",
+    "claims": [
+      {
+        "side": 1,
+        "owner": [
+          4,
+          11
+        ],
+        "number": [
+          17,
+          21
+        ]
+      },
+      {
+        "side": 0,
+        "owner": [
+          33,
+          39
+        ],
+        "number": [
+          45,
+          48
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How much power did the kettle and the toaster draw?",
+    "answer": "The toaster never drew 900 watts.",
+    "case": "abstain",
+    "claims": []
+  },
+  {
+    "question": "How many stitches did the scarf and the mitten require?",
+    "answer": "It took 320 stitches for the scarf and 180 for the mitten.",
+    "case": "positive",
+    "claims": [
+      {
+        "side": 0,
+        "owner": [
+          29,
+          34
+        ],
+        "number": [
+          8,
+          11
+        ]
+      },
+      {
+        "side": 1,
+        "owner": [
+          51,
+          57
+        ],
+        "number": [
+          39,
+          42
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How many stitches did the scarf and the mitten require?",
+    "answer": "It took 320 stitches for the mitten and 180 for the scarf.",
+    "case": "swap",
+    "claims": [
+      {
+        "side": 1,
+        "owner": [
+          29,
+          35
+        ],
+        "number": [
+          8,
+          11
+        ]
+      },
+      {
+        "side": 0,
+        "owner": [
+          52,
+          57
+        ],
+        "number": [
+          40,
+          43
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How many stitches did the scarf and the mitten require?",
+    "answer": "I used 180 stitches for one of them.",
+    "case": "abstain",
+    "claims": []
+  },
+  {
+    "question": "How many pallets did the forklift and the crane lift per shift?",
+    "answer": "Per shift, the forklift lifted 18 pallets and the crane lifted 23.",
+    "case": "positive",
+    "claims": [
+      {
+        "side": 0,
+        "owner": [
+          15,
+          23
+        ],
+        "number": [
+          31,
+          33
+        ]
+      },
+      {
+        "side": 1,
+        "owner": [
+          50,
+          55
+        ],
+        "number": [
+          63,
+          65
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How many pallets did the forklift and the crane lift per shift?",
+    "answer": "Per shift, the forklift lifted 23 pallets and the crane lifted 18.",
+    "case": "swap",
+    "claims": [
+      {
+        "side": 0,
+        "owner": [
+          15,
+          23
+        ],
+        "number": [
+          31,
+          33
+        ]
+      },
+      {
+        "side": 1,
+        "owner": [
+          50,
+          55
+        ],
+        "number": [
+          63,
+          65
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How many pallets did the forklift and the crane lift per shift?",
+    "answer": "The crane did not lift 23 pallets per shift.",
+    "case": "abstain",
+    "claims": []
+  },
+  {
+    "question": "How many frames per second did the webcam and the camcorder record?",
+    "answer": "The camcorder recorded 60 frames per second, while the webcam recorded 24.",
+    "case": "positive",
+    "claims": [
+      {
+        "side": 1,
+        "owner": [
+          4,
+          13
+        ],
+        "number": [
+          23,
+          25
+        ]
+      },
+      {
+        "side": 0,
+        "owner": [
+          55,
+          61
+        ],
+        "number": [
+          71,
+          73
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How many frames per second did the webcam and the camcorder record?",
+    "answer": "The webcam recorded 60 frames per second, while the camcorder recorded 24.",
+    "case": "swap",
+    "claims": [
+      {
+        "side": 0,
+        "owner": [
+          4,
+          10
+        ],
+        "number": [
+          20,
+          22
+        ]
+      },
+      {
+        "side": 1,
+        "owner": [
+          52,
+          61
+        ],
+        "number": [
+          71,
+          73
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How many frames per second did the webcam and the camcorder record?",
+    "answer": "One device recorded 60 frames per second and the other recorded 24.",
+    "case": "abstain",
+    "claims": []
+  },
+  {
+    "question": "How many points did the archers and the fencers score?",
+    "answer": "The archers scored nine points and the fencers eleven.",
+    "case": "positive",
+    "claims": [
+      {
+        "side": 0,
+        "owner": [
+          4,
+          11
+        ],
+        "number": [
+          19,
+          23
+        ]
+      },
+      {
+        "side": 1,
+        "owner": [
+          39,
+          46
+        ],
+        "number": [
+          47,
+          53
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How many points did the archers and the fencers score?",
+    "answer": "The archers scored eleven points and the fencers nine.",
+    "case": "swap",
+    "claims": [
+      {
+        "side": 0,
+        "owner": [
+          4,
+          11
+        ],
+        "number": [
+          19,
+          25
+        ]
+      },
+      {
+        "side": 1,
+        "owner": [
+          41,
+          48
+        ],
+        "number": [
+          49,
+          53
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How many points did the archers and the fencers score?",
+    "answer": "The archers did not score nine points.",
+    "case": "abstain",
+    "claims": []
+  },
+  {
+    "question": "How many seats did the balcony and the gallery offer?",
+    "answer": "There were 84 seats in the gallery and 112 on the balcony.",
+    "case": "positive",
+    "claims": [
+      {
+        "side": 1,
+        "owner": [
+          27,
+          34
+        ],
+        "number": [
+          11,
+          13
+        ]
+      },
+      {
+        "side": 0,
+        "owner": [
+          50,
+          57
+        ],
+        "number": [
+          39,
+          42
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How many seats did the balcony and the gallery offer?",
+    "answer": "There were 84 seats on the balcony and 112 in the gallery.",
+    "case": "swap",
+    "claims": [
+      {
+        "side": 0,
+        "owner": [
+          27,
+          34
+        ],
+        "number": [
+          11,
+          13
+        ]
+      },
+      {
+        "side": 1,
+        "owner": [
+          50,
+          57
+        ],
+        "number": [
+          39,
+          42
+        ]
+      }
+    ]
+  },
+  {
+    "question": "How many seats did the balcony and the gallery offer?",
+    "answer": "One section had 84 seats and the other had 112.",
+    "case": "abstain",
+    "claims": []
+  }
+]
