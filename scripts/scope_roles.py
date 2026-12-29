@@ -52,6 +52,32 @@ def _cues(doc, slot):
     return result
 
 
+def unit_candidate(doc, slot):
+    """Suggest a quantified unit; never supply a missing denominator to a proof."""
+    if slot.denominator is not None:
+        return dict(
+            head=slot.denominator, method="explicit", span=doc.span([slot.denominator])
+        )
+    candidates = {}
+    for i in slot.scope:
+        t = doc.tokens[i]
+        parent = t["head"]
+        if parent not in slot.scope or doc.tokens[parent]["pos"] != "NOUN":
+            continue
+        if (
+            (t["dep"] == "det" and t["lemma"] in {"each", "every"})
+            or (t["dep"] == "nummod" and t["lemma"] in {"one", "1"})
+            or (t["dep"] == "amod" and t["lemma"] == "single")
+        ):
+            candidates[parent] = dict(
+                head=parent,
+                method="quantified_np",
+                cue=doc.span([i]),
+                span=doc.span([parent]),
+            )
+    return next(iter(candidates.values())) if len(candidates) == 1 else None
+
+
 def hypotheses(q, query, vocabulary):
     result = []
     for slot in query.slots:
@@ -66,6 +92,7 @@ def hypotheses(q, query, vocabulary):
         result.append(
             dict(
                 qualifiers=_cues(q, slot),
+                unit_candidate=unit_candidate(q, slot),
                 frames=roles(q, slot.governor, key, vocabulary, scope),
                 citations={
                     f: q.span([i]) if i is not None else None

@@ -1,0 +1,386 @@
+[
+  {
+    "expected": "equivalent",
+    "variant": "order"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "other_recipient"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "shared_subject"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "coordinated"
+  },
+  {
+    "expected": "conflict",
+    "variant": "reversed_polarity"
+  },
+  {
+    "expected": "conflict",
+    "variant": "wrong_first"
+  },
+  {
+    "expected": "conflict",
+    "variant": "exchange"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "unknown_baseline"
+  },
+  {
+    "expected": "conflict",
+    "variant": "exchange"
+  },
+  {
+    "expected": "conflict",
+    "variant": "wrong_time_value"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "ditransitive"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "partial"
+  },
+  {
+    "expected": "conflict",
+    "variant": "exchange"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "wrong_party"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "joined"
+  },
+  {
+    "expected": "conflict",
+    "variant": "reversed_direction"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "times_first"
+  },
+  {
+    "expected": "conflict",
+    "variant": "exchange"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "aggregate"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "order"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "fronted"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "wrong_action"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "collective"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "absolute_counts"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "wrong_predicate"
+  },
+  {
+    "expected": "conflict",
+    "variant": "one_wrong"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "combined"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "unspecified"
+  },
+  {
+    "expected": "conflict",
+    "variant": "one_wrong"
+  },
+  {
+    "expected": "conflict",
+    "variant": "exchange"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "coordinated"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "coordinated"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "inverse_order"
+  },
+  {
+    "expected": "conflict",
+    "variant": "exchange"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "wrong_source"
+  },
+  {
+    "expected": "conflict",
+    "variant": "one_wrong"
+  },
+  {
+    "expected": "conflict",
+    "variant": "exchange"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "inverse_comparison"
+  },
+  {
+    "expected": "conflict",
+    "variant": "exchange"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "object_substitution"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "one_way"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "other_baseline"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "ordered"
+  },
+  {
+    "expected": "conflict",
+    "variant": "exchange"
+  },
+  {
+    "expected": "conflict",
+    "variant": "exchange"
+  },
+  {
+    "expected": "conflict",
+    "variant": "exchange"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "separate"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "no_days"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "partial"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "only_sum"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "partial"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "relevant"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "reordered"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "split"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "reverse_order"
+  },
+  {
+    "expected": "conflict",
+    "variant": "wrong_each"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "joined"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "conflict_and_omission"
+  },
+  {
+    "expected": "conflict",
+    "variant": "exchange"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "wrong_day"
+  },
+  {
+    "expected": "conflict",
+    "variant": "distractor_number"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "no_interval"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "unknown_assignment"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "aggregate"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "missing_comparison"
+  },
+  {
+    "expected": "conflict",
+    "variant": "one_wrong"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "coordinated"
+  },
+  {
+    "expected": "conflict",
+    "variant": "wrong_second"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "location_absent"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "aggregate"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "sum"
+  },
+  {
+    "expected": "conflict",
+    "variant": "wrong_second"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "action_missing"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "parallel"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "prepositional"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "reverse"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "reverse"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "per_unit"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "split"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "reverse"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "reverse"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "reordered"
+  },
+  {
+    "expected": "conflict",
+    "variant": "wrong_second"
+  },
+  {
+    "expected": "conflict",
+    "variant": "wrong_won"
+  },
+  {
+    "expected": "conflict",
+    "variant": "exchange"
+  },
+  {
+    "expected": "conflict",
+    "variant": "exchange"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "other_event"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "distractor_subject"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "unbound"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "repeated"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "ambiguous"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "missing_object"
+  },
+  {
+    "expected": "conflict",
+    "variant": "exchange"
+  },
+  {
+    "expected": "insufficient",
+    "variant": "combined_rate"
+  },
+  {
+    "expected": "conflict",
+    "variant": "exchange"
+  },
+  {
+    "expected": "equivalent",
+    "variant": "split"
+  }
+]
