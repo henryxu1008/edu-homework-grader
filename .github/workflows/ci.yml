@@ -83,7 +83,7 @@ jobs:
           python -m pytest -q services/grader/tests/test_reading_assignment.py \
             services/grader/tests/test_*multifact*.py scripts/tests/test_*multifact*.py \
             scripts/tests/test_event_*.py scripts/tests/test_relation*.py scripts/tests/test_operand*.py \
-            scripts/tests/test_path_*.py scripts/tests/test_*triad*.py
+            scripts/tests/test_path_*.py scripts/tests/test_*triad*.py scripts/tests/test_response_*.py
 
   migrations:
     needs: changes
