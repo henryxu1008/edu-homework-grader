@@ -30,9 +30,21 @@ def _crosses(doc):
     tree = _tree(doc)
     t = doc.tokens
     for j, token in enumerate(t):
-        if token["dep"] != "conj" or t[token["head"]]["pos"] not in {"VERB", "AUX"}:
+        if token["dep"] != "conj":
             continue
         head = token["head"]
+        parent = t[head]
+        # _split projects coordinated objects and plan projects distributed
+        # subjects. Only the attachment recreated in the new view can cross.
+        nominal = (
+            parent["dep"] in {"dobj", "nsubj"} and t[parent["head"]]["dep"] == "ROOT"
+        )
+        if (
+            not nominal
+            and parent["pos"] not in {"VERB", "AUX"}
+            and parent["dep"] != "ROOT"
+        ):
+            continue
         right = nx.descendants(tree, j) | {j}
         for i, word in enumerate(t):
             for dep, target in word["extra"]:
@@ -41,7 +53,15 @@ def _crosses(doc):
                 if dep == "conj:and" and i == j and target == head:
                     continue
                 if (
-                    dep == "nsubj"
+                    nominal
+                    and i == j
+                    and dep == parent["dep"]
+                    and target == parent["head"]
+                ):
+                    continue
+                if (
+                    not nominal
+                    and dep == "nsubj"
                     and word["dep"] == dep
                     and word["head"] == head
                     and target == j

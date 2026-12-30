@@ -1,6 +1,6 @@
 # 英语阅读的多事件题干与待求变量
 
-基线为 [PR #200](https://github.com/henryxu1008/edu-homework-grader/pull/200) 合并后的 `aae03ae`。上游见 [v16 谓词与事件角色](reading-kernel.md)。查看[本轮回执](examples/reading-scopes-v1.json)和[保留的中间结果](examples/reading-scopes-v1-rc1.json)。
+基线为 [PR #200](https://github.com/henryxu1008/edu-homework-grader/pull/200) 合并后的 `aae03ae`。上游见 [v16 谓词与事件角色](reading-kernel.md)。查看[第 3 版回执](examples/reading-scopes-v1.json)、[第 2 版回执](examples/reading-scopes-v1-rc2.json)和[第 1 版回执](examples/reading-scopes-v1-rc1.json)。
 
 **45 道遗留题的待求变量个数均与两份标注一致。99 个遗留评分点本轮恢复自动判定 0 个。** 对同一道题，数出需要回答几项，识别每项的实体、谓词和限制条件，再到原文与作答绑定同一事件，是三个需要分开验证的步骤。所有产出仅供离线复核，不写入成绩、掌握度或学习事件。
 
@@ -28,6 +28,8 @@
 [首轮提取](../scripts/scope_query.py)沿依存树拆分并列问句，保留每个变量的谓词、主体、基准、分母、疑问词、词元集合和原文位置。普通并列主语可能要求合计，缺少明确的分配证据时只记候选。题干不给作答补数量、主体或缺失基准。
 
 [开发版组合](../scripts/scope_compose.py)增加连续独立问句、并列宾语、共享主语和带介词限定的事件。共享主语必须有相应增强边。仅对完整句重建增强边下标，拆分前检查跨分句的限定语。保留证据在原文中的字符位置。若句法不支持安全分割，仍交教师复核。
+
+第 3 版在拆分并列宾语和分配主语前也检查跨边界的增强依存。只有并列连接和在新视图中重建的同一论元关系可以跨界。若修饰词同时限定两个名词，拆分会丢失其中一侧的限制，题干不允许判定，原文或作答保留证据缺口。回归覆盖局部修饰与共享修饰的最小对照。
 
 ## P34　三方验证
 
@@ -63,9 +65,9 @@
 
 ## 离线重现
 
-Windows 阅读专项通过 747 项，新增 45 项。用阅读与数学两分支的临时合并树断网运行 Linux grader 全部测试和阅读脚本回归，共 1,935 项通过。Windows 在数学分支运行 processor-policy、generator、API 与 grader 全包，2,992 项通过、61 项跳过。52 项缺少可选英语模型，3 项缺少 pyBKT，5 项要求真实服务，1 项要求 POSIX 信号。另有两条依赖弃用警告。专项与全包有交集。未调用 OpenAI、Qwen 或执行付费盲测。
+第 3 版 Windows 阅读专项 751 项通过，含本轮新增 49 项。第 2 版用阅读与数学两分支的临时合并树断网运行 Linux grader 全部测试和阅读脚本回归，共 1,935 项通过。Windows 在数学分支运行 processor-policy、generator、API 与 grader 全包，2,992 项通过、61 项跳过。52 项缺少可选英语模型，3 项缺少 pyBKT，5 项要求真实服务，1 项要求 POSIX 信号。另有两条依赖弃用警告。专项与全包有交集。未调用 OpenAI、Qwen 或执行付费盲测。
 
-哈希种子 153 与干净 Git 导出的 827 生成完全一致的 ZIP、回执及逐条文件。最终 ZIP 共 10 个成员，SHA-256 为 `07b9ab0402ea2cac84be7886ffd9bbcd72f8e68beeb5c48870a44f078e5b11a7`。v16 的 ZIP 和回执以种子 641 独立复现。
+第 3 版用哈希种子 811 从已固定的输入生成，再用种子 919 从 ZIP 回放，两次回执和 ZIP 一致。ZIP 共 10 个成员，SHA-256 为 `aed77ae299ab13a19a63256275666ac0a5f58e480af1579cb6266f36aa18dffc`。与第 2 版相比，脚本摘要与版本元数据更新，全部逐条结果和报告未变。第 2 版的根目录 ZIP 与回执保留不动，原 SHA-256 为 `07b9ab0402ea2cac84be7886ffd9bbcd72f8e68beeb5c48870a44f078e5b11a7`。v16 的 ZIP 和回执以种子 641 独立复现。
 
 在仓库根目录使用现有 Python 测试环境和 `scripts/requirements-reading-multifacts.txt`、`scripts/requirements-reading-kernel.txt` 所列依赖，核对回执中的包版本。不需要模型权重或 API 密钥。若需重新导出 VerbNet，可将 `NLTK_DATA` 指向本地固定语料目录，再用转换器读取 `verbnet3.zip` 写入一个新文件。常规回放使用已归档词库。
 
@@ -73,8 +75,8 @@ Windows 阅读专项通过 747 项，新增 45 项。用阅读与数学两分支
 $e = Join-Path $HOME 'Documents/edu-homework-grader-evals'
 $env:PYTHONPATH = @('apps/api/src','services/generator/src','services/grader/src','packages/processor-policy/src','scripts') -join [IO.Path]::PathSeparator
 $output = Join-Path $e ('scopes-replay-' + [guid]::NewGuid())
-python scripts/diagnose_scopes.py "$e/reading-review-v8.zip" "$e/reading-v11-semantic/reading-events-v1.zip" "$e/reading-v12-evidence/reading-relations-v1.zip" "$e/reading-triad-v1/reading-triad-v1.zip" "$e/reading-kernel-v1/reading-kernel-v1.zip" "$e/reading-scopes-v1/reading-scopes-v1.zip" $output
+python scripts/diagnose_scopes.py "$e/reading-review-v8.zip" "$e/reading-v11-semantic/reading-events-v1.zip" "$e/reading-v12-evidence/reading-relations-v1.zip" "$e/reading-triad-v1/reading-triad-v1.zip" "$e/reading-kernel-v1/reading-kernel-v1.zip" "$e/reading-scopes-v1/revision-3/reading-scopes-v1.zip" $output
 if ($LASTEXITCODE) { throw 'Replay failed' }
 ```
 
-[回放程序](../scripts/diagnose_scopes.py)核对上游归档、117 个文件摘要、匿名题干、分词、标注索引、首次预测以及历史评分点顺序。旧归档只读，禁止复用输出目录。私有归档保留双标、VerbNet 投影、全量预测、逐点评测和两版合成预测。公开文件仅包含摘要、合成题和合成句法。中间版保留在本机 `run-a` 和提交 `98a63ef`，最终版为 revision 2。
+[回放程序](../scripts/diagnose_scopes.py)核对上游归档、117 个文件摘要、匿名题干、分词、标注索引、首次预测以及历史评分点顺序。旧归档只读，禁止复用输出目录。私有归档保留双标、VerbNet 投影、全量预测、逐点评测和两版合成预测。公开文件仅包含摘要、合成题和合成句法。第 1 版保留在本机 `run-a` 和提交 `98a63ef`，第 2 版对应提交 `38503cb`，第 3 版位于 `revision-3`。

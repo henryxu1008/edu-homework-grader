@@ -202,6 +202,69 @@ def test_preserve_cross_clause_enhanced_edges(offline):
     assert not facts and gaps
 
 
+@pytest.mark.parametrize("shared", [False, True])
+def test_object_projection_keeps_shared_restrictions(offline, shared):
+    _, _, project, doc = offline
+    from scope_compose import statements
+
+    d = doc(
+        "Jo:PROPN:nsubj:1 sold:VERB:ROOT:1 3:NUM:nummod:4 red:ADJ:amod:4 "
+        "coins:NOUN:dobj:1 and:CCONJ:cc:4 4:NUM:nummod:7 cards:NOUN:conj:4 .:PUNCT:punct:1"
+    )
+    d.tokens[7]["extra"].append(["dobj", 1])
+    if shared:
+        d.tokens[3]["extra"] = [["amod", 7]]
+    facts, gaps = statements(d)
+    if not shared:
+        assert len(facts) == 2 and not gaps
+        return
+    assert not facts and gaps
+    q = doc(
+        "How:SCONJ:advmod:1 many:ADJ:amod:2 cards:NOUN:dobj:5 did:AUX:aux:5 "
+        "Jo:PROPN:nsubj:5 sell:VERB:ROOT:5 ?:PUNCT:punct:5"
+    )
+    a = doc("Jo:PROPN:nsubj:1 sold:VERB:ROOT:1 4:NUM:nummod:3 cards:NOUN:dobj:1")
+    for s, answer in ((d, a), (a, d)):
+        result = project(q, s, answer)
+        assert result["state"] == "insufficient"
+        assert result["action"] == "teacher_review"
+
+
+@pytest.mark.parametrize(
+    "spec,role,root,modifier",
+    [
+        (
+            "How:SCONJ:advmod:1 many:ADJ:amod:3 red:ADJ:amod:3 coins:NOUN:dobj:10 "
+            "and:CCONJ:cc:3 how:SCONJ:advmod:6 many:ADJ:amod:7 cards:NOUN:conj:3 "
+            "did:AUX:aux:10 Jo:PROPN:nsubj:10 sell:VERB:ROOT:10 ?:PUNCT:punct:10",
+            "dobj",
+            10,
+            2,
+        ),
+        (
+            "How:SCONJ:advmod:1 many:ADJ:amod:2 coins:NOUN:dobj:9 did:AUX:aux:9 "
+            "young:ADJ:amod:5 artists:NOUN:nsubj:9 and:CCONJ:cc:5 actors:NOUN:conj:5 "
+            "each:DET:dep:9 sell:VERB:ROOT:9 ?:PUNCT:punct:9",
+            "nsubj",
+            9,
+            4,
+        ),
+    ],
+)
+def test_nominal_question_preserves_shared_restriction(
+    offline, spec, role, root, modifier
+):
+    _, _, _, doc = offline
+    from scope_compose import questions
+
+    q = doc(spec)
+    q.tokens[7]["extra"].append([role, root])
+    assert questions(q).licensed
+    q.tokens[modifier]["extra"] = [["amod", 7]]
+    blocked = questions(q)
+    assert not blocked.licensed and blocked.kind == "shared_restriction"
+
+
 def test_output_must_be_fresh(offline, tmp_path):
     from diagnose_scopes import save
 

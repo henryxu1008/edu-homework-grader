@@ -1,8 +1,8 @@
 {
   "archive": {
     "bytes": 5657536,
-    "manifest_sha256": "cdc6904e13d09dfade789f0b7330bfbd0599dccb8541619f576e741fd355a4ad",
-    "sha256": "07b9ab0402ea2cac84be7886ffd9bbcd72f8e68beeb5c48870a44f078e5b11a7"
+    "manifest_sha256": "83401c71692b6bf3a1c54016d3b08bb0c76c44d792d9d763ec536de019951672",
+    "sha256": "aed77ae299ab13a19a63256275666ac0a5f58e480af1579cb6266f36aa18dffc"
   },
   "metadata": {
     "action": "teacher_review",
@@ -25,7 +25,7 @@
       "scipy": "1.18.1"
     },
     "prior_receipt": "063b188932d240d5878f12fe1887041418deab1289fdf5072dedb4d483a4420f",
-    "revision": 2,
+    "revision": 3,
     "schema": "reading-scopes-v1",
     "scripts": {
       "scripts/capture_event_coref.py": "d2311be6c4867942693b712b3bf9b6fcc9e4795aa8a17384bbeef991637ca780",
@@ -45,7 +45,7 @@
       "scripts/diagnose_paths.py": "cf65e25011f775fa4d47e59ac48a8c78b66d21a2e217865384664a982d06779b",
       "scripts/diagnose_relations.py": "aa6fcdc5989fc66a314fdb4116ea5dc60f8925b60b21815299cf82a1889db043",
       "scripts/diagnose_responses.py": "985cbfeb3bfcda44f16d9c27b342707448e23da918fdc5cb18bdbdd3f6f07a0c",
-      "scripts/diagnose_scopes.py": "b4b71e3058e59fac02d97aab5b23027b14a96aa6aa571e62ae9759de7603010d",
+      "scripts/diagnose_scopes.py": "227bbdc50961d2c3ffe43d3bc7f0204dda6ec86401dd2b4f2aaf3bba5691c7ae",
       "scripts/diagnose_triads.py": "4d53a7750bfb05cd92aa398b06a41987d7d7ae2c326ef52cb9a3e60d94d965f3",
       "scripts/event_alignment.py": "f368103a5ae6f00a8bb7b0f507164af95d757333eb49b42084a895aaed494551",
       "scripts/event_evidence.py": "6770f72c5d205054ebbadebe500ca013475a61ecba9c8b12cd047d055c52bd00",
@@ -84,7 +84,7 @@
       "scripts/response_roles.py": "ddbdd7715cbf931474bafbf85916ad319e312182701fecea534df0a0911a0896",
       "scripts/scope_audit.py": "29ab6b93de93d881c406fbcdf0ba775f1bd9229aeb73f82749b35e6528b3e908",
       "scripts/scope_bind.py": "c18bfb58474b255c226352b2f6ca0ee9140d8a503e3bd0edfef15ffe1cb0193b",
-      "scripts/scope_compose.py": "19d40982a61c3304d3d8be1ffd70a4dee7a0abbb872ef9eaa0ce37af38db3c8f",
+      "scripts/scope_compose.py": "9f31189355dbd46990dbd3bfc2813c721e6d5de908d6b92f4b684af4011e15fd",
       "scripts/scope_controls.py": "b789ae904c7dc29e90ac71cca72a43aefd5aee9e534992ca403f4f05a5f4e9fa",
       "scripts/scope_pins.py": "d2f28d754b5400942df9010ac80898ae9ae08b5e8ab737e3622c7cbba0d85d04",
       "scripts/scope_query.py": "5d97a35850943d76e17b3120f4cebbbe469082ffc192a3bfc73f27ee22e5f3a5",
@@ -108,7 +108,7 @@
       "scripts/tests/test_path_retrieval.py": "4e81c74a5b754b0c677722a305f95ec90cce980736912e770abb4d1555887f56",
       "scripts/tests/test_response_roles.py": "668da621e304539d1f9a0296b06a70ffe18c28a315afecf21bd6bf8c7a473b4b",
       "scripts/tests/test_response_study.py": "88c01d111b64279a946df115a1adf135026691b7f5799015ee2944edf54a4426",
-      "scripts/tests/test_scope_audit.py": "1c736eba171fcbd8dd7a3081366181d752fa7ff825d56c5a2ec35a315f5aa478",
+      "scripts/tests/test_scope_audit.py": "e39e6af76c5b001a1101619ceaabea0413fa91c3c159928876cca5d15f6fa098",
       "scripts/tests/test_scope_bind.py": "2305aa4dd353e2b9f26d46ac1e208448adf5e8568e99fa35f957cc9b54cf8311",
       "scripts/tests/test_triad_audit.py": "98e22839ce537201fb06d18f1eef78edb08a3d9466a0cd9725bd66426fbf99b1",
       "scripts/tests/test_triad_claims.py": "80a951b5a00619e60abbab76d16a00f761962c8dcd1187c9a539fb47f097b765",
@@ -146,7 +146,7 @@
       "services/grader/src/edu_grader/reading_review_risks.py": "d018f5248c5cdd6b21758a44b2e816654b18342304f168d3985910421968e394",
       "services/grader/src/edu_grader/reading_role_review.py": "86aeae0121c19ffde13b3345704ba167ee1db065a54472f870f82ce99fd05a72"
     },
-    "superseded_candidate": "b3028a8e03c8ae5e63834d7dd371aeb6905434834eab6b7550f9d80107cd6705",
+    "superseded_candidate": "07b9ab0402ea2cac84be7886ffd9bbcd72f8e68beeb5c48870a44f078e5b11a7",
     "verbnet": {
       "corpus": "fa0136a7699c52f0bd532dc5adc0914745aa4369a52ae1465cb11841060ec1de",
       "lemmas": 4384,

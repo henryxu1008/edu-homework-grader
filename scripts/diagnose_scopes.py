@@ -139,8 +139,8 @@ def study(archive, events, relations, triads, parent, folder, output):
     )
     meta = dict(
         schema=SCHEMA,
-        revision=2,
-        superseded_candidate="b3028a8e03c8ae5e63834d7dd371aeb6905434834eab6b7550f9d80107cd6705",
+        revision=3,
+        superseded_candidate="07b9ab0402ea2cac84be7886ffd9bbcd72f8e68beeb5c48870a44f078e5b11a7",
         prior_receipt=PARENT,
         action="teacher_review",
         development_only=True,
