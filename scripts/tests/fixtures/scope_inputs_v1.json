@@ -1,0 +1,482 @@
+[
+  {
+    "question": "How many apricots and how many pears did Leo pick?",
+    "source": "Leo picked 6 pears and 15 apricots.",
+    "answer": "Leo picked 15 apricots and 6 pears."
+  },
+  {
+    "question": "How many coins did Anna give Ben, and how many coins did Ben give Anna?",
+    "source": "Ben gave Anna 3 coins. Later Anna gave Ben 11 coins.",
+    "answer": "Anna gave Ben 11 coins. Ben gave Sara 3 coins."
+  },
+  {
+    "question": "How many marbles did Jade win and how many marbles did Jade lose?",
+    "source": "Jade won 9 marbles in the game. Jade lost 4 marbles in the game.",
+    "answer": "Jade won 9 marbles and lost 4 marbles."
+  },
+  {
+    "question": "How many kites did Evan mend, and how many kites did Ruth mend?",
+    "source": "Evan mended 7 kites. Ruth mended 12 kites.",
+    "answer": "Evan mended 7 kites and Ruth mended 12 kites."
+  },
+  {
+    "question": "How many more pins did Sam knock down than Kim, and how many more pins did Liz knock down than Kim?",
+    "source": "Sam knocked down 6 more pins than Kim. Liz knocked down 2 more pins than Kim.",
+    "answer": "Liz knocked down 2 fewer pins than Kim. Sam knocked down 6 more pins than Kim."
+  },
+  {
+    "question": "How many loaves did Grace bake on Monday? How many loaves did Grace bake on Friday?",
+    "source": "Grace baked 31 loaves on Friday. Grace baked 24 loaves on Monday.",
+    "answer": "Grace baked 23 loaves on Monday and 31 loaves on Friday."
+  },
+  {
+    "question": "How many fewer stamps does Iris have than Dan? How many postcards does Iris have?",
+    "source": "Iris has 17 postcards and 5 fewer stamps than Dan.",
+    "answer": "Iris has 5 postcards and 17 fewer stamps than Dan."
+  },
+  {
+    "question": "How many more pins did Sam knock down than Kim, and how many more pins did Liz knock down than Kim?",
+    "source": "Sam knocked down 6 more pins than Kim. Liz knocked down 2 more pins than Kim.",
+    "answer": "Sam knocked down 6 more pins than Kim. Liz knocked down 2 more pins than another bowler."
+  },
+  {
+    "question": "How many labels does each printer print per minute?",
+    "source": "The red printer prints 60 labels per minute, whereas the blue printer prints 45 labels per minute.",
+    "answer": "The blue printer prints 60 labels per minute and the red printer prints 45 labels per minute."
+  },
+  {
+    "question": "How many bags did Luis pack before lunch, and how many boxes did Helen deliver after lunch?",
+    "source": "Helen delivered 8 boxes after lunch. Luis packed 4 bags after lunch. Luis packed 13 bags before lunch.",
+    "answer": "Luis packed 4 bags before lunch and Helen delivered 8 boxes after lunch."
+  },
+  {
+    "question": "How many coins did Anna give Ben, and how many coins did Ben give Anna?",
+    "source": "Ben gave Anna 3 coins. Later Anna gave Ben 11 coins.",
+    "answer": "Anna gave Ben 11 coins and Ben gave Anna 3 coins."
+  },
+  {
+    "question": "How many kites did Evan mend, and how many kites did Ruth mend?",
+    "source": "Evan mended 7 kites. Ruth mended 12 kites.",
+    "answer": "Ruth mended 12 kites."
+  },
+  {
+    "question": "How many bags did Luis pack before lunch, and how many boxes did Helen deliver after lunch?",
+    "source": "Helen delivered 8 boxes after lunch. Luis packed 4 bags after lunch. Luis packed 13 bags before lunch.",
+    "answer": "Helen delivered 13 boxes after lunch. Luis packed 8 bags before lunch."
+  },
+  {
+    "question": "For each of the two clubs, how many books did the club donate?",
+    "source": "The chess club donated 27 books, but the art club donated 13 books.",
+    "answer": "The chess club donated 27 books. The drama club donated 13 books."
+  },
+  {
+    "question": "How many towels did the inn buy? How many sheets did the inn wash?",
+    "source": "The inn washed 36 sheets and bought 14 towels.",
+    "answer": "The inn bought 14 towels and washed 36 sheets."
+  },
+  {
+    "question": "How many fewer stamps does Iris have than Dan? How many postcards does Iris have?",
+    "source": "Iris has 17 postcards and 5 fewer stamps than Dan.",
+    "answer": "Iris has 5 more stamps than Dan. Iris has 17 postcards."
+  },
+  {
+    "question": "How many loaves did Grace bake on Monday? How many loaves did Grace bake on Friday?",
+    "source": "Grace baked 31 loaves on Friday. Grace baked 24 loaves on Monday.",
+    "answer": "On Monday Grace baked 24 loaves. On Friday Grace baked 31 loaves."
+  },
+  {
+    "question": "How many chairs did Toby put in the hall and how many chairs did Toby put in the library?",
+    "source": "Toby put 16 chairs in the hall and 9 chairs in the library.",
+    "answer": "Toby put 9 chairs in the hall and 16 chairs in the library."
+  },
+  {
+    "question": "How many eggs did the farmer collect from each barn?",
+    "source": "The farmer collected 43 eggs from the north barn. The farmer collected 28 eggs from the south barn.",
+    "answer": "The farmer collected 71 eggs from both barns combined."
+  },
+  {
+    "question": "For each of the two clubs, how many books did the club donate?",
+    "source": "The chess club donated 27 books, but the art club donated 13 books.",
+    "answer": "The art club donated 13 books. The chess club donated 27 books."
+  },
+  {
+    "question": "How many bags did Luis pack before lunch, and how many boxes did Helen deliver after lunch?",
+    "source": "Helen delivered 8 boxes after lunch. Luis packed 4 bags after lunch. Luis packed 13 bags before lunch.",
+    "answer": "After lunch Helen delivered 8 boxes, and before lunch Luis packed 13 bags."
+  },
+  {
+    "question": "How many marbles did Jade win and how many marbles did Jade lose?",
+    "source": "Jade won 9 marbles in the game. Jade lost 4 marbles in the game.",
+    "answer": "Jade won 9 marbles and gave away 4 marbles."
+  },
+  {
+    "question": "How many laps did Owen and Nina each swim?",
+    "source": "Nina swam 18 laps. Owen swam 10 laps.",
+    "answer": "Owen and Nina swam 28 laps together."
+  },
+  {
+    "question": "How many more pins did Sam knock down than Kim, and how many more pins did Liz knock down than Kim?",
+    "source": "Sam knocked down 6 more pins than Kim. Liz knocked down 2 more pins than Kim.",
+    "answer": "Sam knocked down 6 pins. Liz knocked down 2 pins."
+  },
+  {
+    "question": "How many towels did the inn buy? How many sheets did the inn wash?",
+    "source": "The inn washed 36 sheets and bought 14 towels.",
+    "answer": "The inn washed 36 sheets and rented 14 towels."
+  },
+  {
+    "question": "How many kites did Evan mend, and how many kites did Ruth mend?",
+    "source": "Evan mended 7 kites. Ruth mended 12 kites.",
+    "answer": "Ruth mended 11 kites. Evan mended 7 kites."
+  },
+  {
+    "question": "How many tickets did Mei sell? How many visitors did Jack greet?",
+    "source": "Jack greeted 41 visitors. Mei sold 32 tickets. Jack also sold 5 tickets.",
+    "answer": "Jack greeted 41 visitors, and Mei sold 32 tickets."
+  },
+  {
+    "question": "How many eggs did the farmer collect from each barn?",
+    "source": "The farmer collected 43 eggs from the north barn. The farmer collected 28 eggs from the south barn.",
+    "answer": "The farmer collected 43 eggs from one barn and 28 eggs from another barn."
+  },
+  {
+    "question": "How many photos did Bianca and Ravi take apiece?",
+    "source": "Bianca took 22 photos at the fair, and Ravi took 8 photos at the fair.",
+    "answer": "Bianca took 20 photos and Ravi took 8 photos."
+  },
+  {
+    "question": "How many more pins did Sam knock down than Kim, and how many more pins did Liz knock down than Kim?",
+    "source": "Sam knocked down 6 more pins than Kim. Liz knocked down 2 more pins than Kim.",
+    "answer": "Sam knocked down 2 more pins than Kim. Liz knocked down 6 more pins than Kim."
+  },
+  {
+    "question": "How many loaves did Grace bake on Monday? How many loaves did Grace bake on Friday?",
+    "source": "Grace baked 31 loaves on Friday. Grace baked 24 loaves on Monday.",
+    "answer": "Grace baked 31 loaves on Friday and 24 loaves on Monday."
+  },
+  {
+    "question": "How many more pins did Sam knock down than Kim, and how many more pins did Liz knock down than Kim?",
+    "source": "Sam knocked down 6 more pins than Kim. Liz knocked down 2 more pins than Kim.",
+    "answer": "Sam knocked down 6 more pins than Kim, and Liz knocked down 2 more pins than Kim."
+  },
+  {
+    "question": "How many chairs did Toby put in the hall and how many chairs did Toby put in the library?",
+    "source": "Toby put 16 chairs in the hall and 9 chairs in the library.",
+    "answer": "Toby put 9 chairs in the library and 16 chairs in the hall."
+  },
+  {
+    "question": "How many loaves did Grace bake on Monday? How many loaves did Grace bake on Friday?",
+    "source": "Grace baked 31 loaves on Friday. Grace baked 24 loaves on Monday.",
+    "answer": "Grace baked 24 loaves on Friday. Grace baked 31 loaves on Monday."
+  },
+  {
+    "question": "How many eggs did the farmer collect from each barn?",
+    "source": "The farmer collected 43 eggs from the north barn. The farmer collected 28 eggs from the south barn.",
+    "answer": "The farmer collected 28 eggs from the south barn and 43 eggs from the west barn."
+  },
+  {
+    "question": "How many coins did Anna give Ben, and how many coins did Ben give Anna?",
+    "source": "Ben gave Anna 3 coins. Later Anna gave Ben 11 coins.",
+    "answer": "Anna gave 10 coins to Ben. Ben gave 3 coins to Anna."
+  },
+  {
+    "question": "How many laps did Owen and Nina each swim?",
+    "source": "Nina swam 18 laps. Owen swam 10 laps.",
+    "answer": "Owen swam 18 laps. Nina swam 10 laps."
+  },
+  {
+    "question": "How many fewer stamps does Iris have than Dan? How many postcards does Iris have?",
+    "source": "Iris has 17 postcards and 5 fewer stamps than Dan.",
+    "answer": "Iris has 17 postcards. Dan has 5 more stamps than Iris."
+  },
+  {
+    "question": "How many photos did Bianca and Ravi take apiece?",
+    "source": "Bianca took 22 photos at the fair, and Ravi took 8 photos at the fair.",
+    "answer": "Ravi took 22 photos, but Bianca took 8 photos."
+  },
+  {
+    "question": "How many apricots and how many pears did Leo pick?",
+    "source": "Leo picked 6 pears and 15 apricots.",
+    "answer": "Leo picked 15 peaches and 6 pears."
+  },
+  {
+    "question": "How many coins did Anna give Ben, and how many coins did Ben give Anna?",
+    "source": "Ben gave Anna 3 coins. Later Anna gave Ben 11 coins.",
+    "answer": "Ben gave Anna 3 coins."
+  },
+  {
+    "question": "How many fewer stamps does Iris have than Dan? How many postcards does Iris have?",
+    "source": "Iris has 17 postcards and 5 fewer stamps than Dan.",
+    "answer": "Iris has 5 fewer stamps than Max. Iris has 17 postcards."
+  },
+  {
+    "question": "How many bags did Luis pack before lunch, and how many boxes did Helen deliver after lunch?",
+    "source": "Helen delivered 8 boxes after lunch. Luis packed 4 bags after lunch. Luis packed 13 bags before lunch.",
+    "answer": "Luis packed 13 bags before lunch. Helen delivered 8 boxes after lunch."
+  },
+  {
+    "question": "How many coins did Anna give Ben, and how many coins did Ben give Anna?",
+    "source": "Ben gave Anna 3 coins. Later Anna gave Ben 11 coins.",
+    "answer": "Ben gave Anna 11 coins. Anna gave Ben 3 coins."
+  },
+  {
+    "question": "How many tickets did Mei sell? How many visitors did Jack greet?",
+    "source": "Jack greeted 41 visitors. Mei sold 32 tickets. Jack also sold 5 tickets.",
+    "answer": "Jack greeted 32 visitors and Mei sold 41 tickets."
+  },
+  {
+    "question": "How many kites did Evan mend, and how many kites did Ruth mend?",
+    "source": "Evan mended 7 kites. Ruth mended 12 kites.",
+    "answer": "Evan mended 12 kites and Ruth mended 7 kites."
+  },
+  {
+    "question": "How many photos did Bianca and Ravi take apiece?",
+    "source": "Bianca took 22 photos at the fair, and Ravi took 8 photos at the fair.",
+    "answer": "Bianca took 22 photos. Ravi took 8 photos."
+  },
+  {
+    "question": "How many loaves did Grace bake on Monday? How many loaves did Grace bake on Friday?",
+    "source": "Grace baked 31 loaves on Friday. Grace baked 24 loaves on Monday.",
+    "answer": "Grace baked 24 loaves. Grace baked 31 loaves."
+  },
+  {
+    "question": "For each of the two clubs, how many books did the club donate?",
+    "source": "The chess club donated 27 books, but the art club donated 13 books.",
+    "answer": "The art club donated 13 books."
+  },
+  {
+    "question": "How many apricots and how many pears did Leo pick?",
+    "source": "Leo picked 6 pears and 15 apricots.",
+    "answer": "Leo picked 21 pieces of fruit."
+  },
+  {
+    "question": "How many marbles did Jade win and how many marbles did Jade lose?",
+    "source": "Jade won 9 marbles in the game. Jade lost 4 marbles in the game.",
+    "answer": "Jade won 9 marbles."
+  },
+  {
+    "question": "How many tickets did Mei sell? How many visitors did Jack greet?",
+    "source": "Jack greeted 41 visitors. Mei sold 32 tickets. Jack also sold 5 tickets.",
+    "answer": "Mei sold 32 tickets. Jack greeted 41 visitors."
+  },
+  {
+    "question": "How many marbles did Jade win and how many marbles did Jade lose?",
+    "source": "Jade won 9 marbles in the game. Jade lost 4 marbles in the game.",
+    "answer": "Jade lost 4 marbles. Jade won 9 marbles."
+  },
+  {
+    "question": "How many chairs did Toby put in the hall and how many chairs did Toby put in the library?",
+    "source": "Toby put 16 chairs in the hall and 9 chairs in the library.",
+    "answer": "Toby put 16 chairs in the hall. Toby put 9 chairs in the library."
+  },
+  {
+    "question": "How many more pins did Sam knock down than Kim, and how many more pins did Liz knock down than Kim?",
+    "source": "Sam knocked down 6 more pins than Kim. Liz knocked down 2 more pins than Kim.",
+    "answer": "Liz knocked down 2 more pins than Kim. Sam knocked down 6 more pins than Kim."
+  },
+  {
+    "question": "How many laps did Owen and Nina each swim?",
+    "source": "Nina swam 18 laps. Owen swam 10 laps.",
+    "answer": "Owen and Nina each swam 18 laps."
+  },
+  {
+    "question": "For each of the two clubs, how many books did the club donate?",
+    "source": "The chess club donated 27 books, but the art club donated 13 books.",
+    "answer": "The chess club donated 27 books and the art club donated 13 books."
+  },
+  {
+    "question": "How many tickets did Mei sell? How many visitors did Jack greet?",
+    "source": "Jack greeted 41 visitors. Mei sold 32 tickets. Jack also sold 5 tickets.",
+    "answer": "Mei sold 41 tickets."
+  },
+  {
+    "question": "For each of the two clubs, how many books did the club donate?",
+    "source": "The chess club donated 27 books, but the art club donated 13 books.",
+    "answer": "The art club donated 27 books. The chess club donated 13 books."
+  },
+  {
+    "question": "How many loaves did Grace bake on Monday? How many loaves did Grace bake on Friday?",
+    "source": "Grace baked 31 loaves on Friday. Grace baked 24 loaves on Monday.",
+    "answer": "Grace baked 31 loaves on Friday. Grace baked 24 loaves on Tuesday."
+  },
+  {
+    "question": "How many tickets did Mei sell? How many visitors did Jack greet?",
+    "source": "Jack greeted 41 visitors. Mei sold 32 tickets. Jack also sold 5 tickets.",
+    "answer": "Mei sold 5 tickets. Jack greeted 41 visitors."
+  },
+  {
+    "question": "How many labels does each printer print per minute?",
+    "source": "The red printer prints 60 labels per minute, whereas the blue printer prints 45 labels per minute.",
+    "answer": "The red printer prints 60 labels. The blue printer prints 45 labels."
+  },
+  {
+    "question": "How many laps did Owen and Nina each swim?",
+    "source": "Nina swam 18 laps. Owen swam 10 laps.",
+    "answer": "One swimmer swam 18 laps and the other swimmer swam 10 laps."
+  },
+  {
+    "question": "How many kites did Evan mend, and how many kites did Ruth mend?",
+    "source": "Evan mended 7 kites. Ruth mended 12 kites.",
+    "answer": "Evan and Ruth mended 19 kites in total."
+  },
+  {
+    "question": "How many fewer stamps does Iris have than Dan? How many postcards does Iris have?",
+    "source": "Iris has 17 postcards and 5 fewer stamps than Dan.",
+    "answer": "Iris has 17 postcards. Iris has 5 stamps."
+  },
+  {
+    "question": "How many apricots and how many pears did Leo pick?",
+    "source": "Leo picked 6 pears and 15 apricots.",
+    "answer": "Leo picked 15 apricots. Leo picked 7 pears."
+  },
+  {
+    "question": "How many laps did Owen and Nina each swim?",
+    "source": "Nina swam 18 laps. Owen swam 10 laps.",
+    "answer": "Owen swam 10 laps while Nina swam 18 laps."
+  },
+  {
+    "question": "How many towels did the inn buy? How many sheets did the inn wash?",
+    "source": "The inn washed 36 sheets and bought 14 towels.",
+    "answer": "The inn bought 14 towels. The inn washed 30 sheets."
+  },
+  {
+    "question": "How many chairs did Toby put in the hall and how many chairs did Toby put in the library?",
+    "source": "Toby put 16 chairs in the hall and 9 chairs in the library.",
+    "answer": "Toby put 16 chairs in the hall. Toby put 9 chairs elsewhere."
+  },
+  {
+    "question": "How many chairs did Toby put in the hall and how many chairs did Toby put in the library?",
+    "source": "Toby put 16 chairs in the hall and 9 chairs in the library.",
+    "answer": "Toby put a total of 25 chairs in the two rooms."
+  },
+  {
+    "question": "For each of the two clubs, how many books did the club donate?",
+    "source": "The chess club donated 27 books, but the art club donated 13 books.",
+    "answer": "The two clubs donated 40 books."
+  },
+  {
+    "question": "How many chairs did Toby put in the hall and how many chairs did Toby put in the library?",
+    "source": "Toby put 16 chairs in the hall and 9 chairs in the library.",
+    "answer": "Toby put 8 chairs in the library. Toby put 16 chairs in the hall."
+  },
+  {
+    "question": "How many bags did Luis pack before lunch, and how many boxes did Helen deliver after lunch?",
+    "source": "Helen delivered 8 boxes after lunch. Luis packed 4 bags after lunch. Luis packed 13 bags before lunch.",
+    "answer": "Luis packed 13 bags before lunch. Helen carried 8 boxes after lunch."
+  },
+  {
+    "question": "How many laps did Owen and Nina each swim?",
+    "source": "Nina swam 18 laps. Owen swam 10 laps.",
+    "answer": "Nina and Owen swam 18 and 10 laps, respectively."
+  },
+  {
+    "question": "How many coins did Anna give Ben, and how many coins did Ben give Anna?",
+    "source": "Ben gave Anna 3 coins. Later Anna gave Ben 11 coins.",
+    "answer": "Ben gave 3 coins to Anna. Anna gave 11 coins to Ben."
+  },
+  {
+    "question": "How many photos did Bianca and Ravi take apiece?",
+    "source": "Bianca took 22 photos at the fair, and Ravi took 8 photos at the fair.",
+    "answer": "Ravi took 8 photos and Bianca took 22 photos."
+  },
+  {
+    "question": "How many towels did the inn buy? How many sheets did the inn wash?",
+    "source": "The inn washed 36 sheets and bought 14 towels.",
+    "answer": "The inn washed 36 sheets. The inn bought 14 towels."
+  },
+  {
+    "question": "How many labels does each printer print per minute?",
+    "source": "The red printer prints 60 labels per minute, whereas the blue printer prints 45 labels per minute.",
+    "answer": "The red printer prints 60 labels a minute and the blue printer prints 45 labels a minute."
+  },
+  {
+    "question": "How many fewer stamps does Iris have than Dan? How many postcards does Iris have?",
+    "source": "Iris has 17 postcards and 5 fewer stamps than Dan.",
+    "answer": "Iris has 5 fewer stamps than Dan. Iris has 17 postcards."
+  },
+  {
+    "question": "How many eggs did the farmer collect from each barn?",
+    "source": "The farmer collected 43 eggs from the north barn. The farmer collected 28 eggs from the south barn.",
+    "answer": "The farmer collected 28 eggs from the south barn and 43 eggs from the north barn."
+  },
+  {
+    "question": "How many labels does each printer print per minute?",
+    "source": "The red printer prints 60 labels per minute, whereas the blue printer prints 45 labels per minute.",
+    "answer": "The blue printer prints 45 labels per minute. The red printer prints 60 labels per minute."
+  },
+  {
+    "question": "How many kites did Evan mend, and how many kites did Ruth mend?",
+    "source": "Evan mended 7 kites. Ruth mended 12 kites.",
+    "answer": "Ruth mended 12 kites, and Evan mended 7 kites."
+  },
+  {
+    "question": "How many labels does each printer print per minute?",
+    "source": "The red printer prints 60 labels per minute, whereas the blue printer prints 45 labels per minute.",
+    "answer": "The red printer prints 60 labels per minute. The blue printer prints 40 labels per minute."
+  },
+  {
+    "question": "How many marbles did Jade win and how many marbles did Jade lose?",
+    "source": "Jade won 9 marbles in the game. Jade lost 4 marbles in the game.",
+    "answer": "Jade lost 4 marbles but won 8 marbles."
+  },
+  {
+    "question": "How many eggs did the farmer collect from each barn?",
+    "source": "The farmer collected 43 eggs from the north barn. The farmer collected 28 eggs from the south barn.",
+    "answer": "The farmer collected 28 eggs from the north barn. The farmer collected 43 eggs from the south barn."
+  },
+  {
+    "question": "How many marbles did Jade win and how many marbles did Jade lose?",
+    "source": "Jade won 9 marbles in the game. Jade lost 4 marbles in the game.",
+    "answer": "Jade won 4 marbles. Jade lost 9 marbles."
+  },
+  {
+    "question": "How many bags did Luis pack before lunch, and how many boxes did Helen deliver after lunch?",
+    "source": "Helen delivered 8 boxes after lunch. Luis packed 4 bags after lunch. Luis packed 13 bags before lunch.",
+    "answer": "Luis packed 4 bags after lunch and Helen delivered 8 boxes after lunch."
+  },
+  {
+    "question": "How many tickets did Mei sell? How many visitors did Jack greet?",
+    "source": "Jack greeted 41 visitors. Mei sold 32 tickets. Jack also sold 5 tickets.",
+    "answer": "Jack sold 5 tickets and greeted 41 visitors."
+  },
+  {
+    "question": "How many photos did Bianca and Ravi take apiece?",
+    "source": "Bianca took 22 photos at the fair, and Ravi took 8 photos at the fair.",
+    "answer": "Bianca took 22 photos. Someone took 8 photos."
+  },
+  {
+    "question": "How many eggs did the farmer collect from each barn?",
+    "source": "The farmer collected 43 eggs from the north barn. The farmer collected 28 eggs from the south barn.",
+    "answer": "The farmer collected 43 eggs from the north barn and collected 28 eggs from the south barn."
+  },
+  {
+    "question": "How many photos did Bianca and Ravi take apiece?",
+    "source": "Bianca took 22 photos at the fair, and Ravi took 8 photos at the fair.",
+    "answer": "Bianca and Ravi took 22 photos and 8 photos."
+  },
+  {
+    "question": "How many towels did the inn buy? How many sheets did the inn wash?",
+    "source": "The inn washed 36 sheets and bought 14 towels.",
+    "answer": "The inn bought 14 towels and washed 36 items."
+  },
+  {
+    "question": "How many apricots and how many pears did Leo pick?",
+    "source": "Leo picked 6 pears and 15 apricots.",
+    "answer": "Leo picked 15 pears and 6 apricots."
+  },
+  {
+    "question": "How many labels does each printer print per minute?",
+    "source": "The red printer prints 60 labels per minute, whereas the blue printer prints 45 labels per minute.",
+    "answer": "The two printers print 105 labels per minute in total."
+  },
+  {
+    "question": "How many towels did the inn buy? How many sheets did the inn wash?",
+    "source": "The inn washed 36 sheets and bought 14 towels.",
+    "answer": "The inn bought 36 towels and washed 14 sheets."
+  },
+  {
+    "question": "How many apricots and how many pears did Leo pick?",
+    "source": "Leo picked 6 pears and 15 apricots.",
+    "answer": "Leo picked 6 pears. Leo picked 15 apricots."
+  }
+]
